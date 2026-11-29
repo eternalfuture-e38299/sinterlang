@@ -34,11 +34,17 @@
   移除过时的 `sinterc` 说明。三处 snippet 表（自托管 LSP / C++ LSP / CLion Live Template）
   保持一致，27 条校验通过。
 - **官方网站标准 M3E**：改用 Google 官方 `@material/web` 组件与
-  `@material/material-color-utilities` 动态取色（默认蓝、跟随系统深浅色）；Playground
-  优先使用 `wasm32-freestanding` 编译的真实 WASM 编译器，离线/不支持时回退 JS。
+  `@material/material-color-utilities` 动态取色（默认蓝、跟随系统深浅色）；
+  Playground 运行的是**真实的 Sinter 编译器**（见下条）。
 - **官方网站与安装**：新增 `site/` 静态网站（M3E 风格、7 种语言、自定义主题色、
-  在线 Sinter 子集编译器），由 `.github/workflows/pages.yml` 部署到 GitHub Pages；
+  真实编译器 Playground），由 `.github/workflows/pages.yml` 部署到 GitHub Pages；
   `install.sh` 自动安装工具链与 std / 内置包，发布包内含安装脚本与 std 源码。
+- **浏览器内运行真实编译器**：新增 `src/wasm` 包装包，链接与原生 `sinter` 完全相同的
+  `compiler` 库（词法 / 语法 / 语义 / C 代码生成），只替换命令行外壳；用
+  `zig cc -target wasm32-wasi` 编成 `site/wasm/sinter_wasm.wasm`。浏览器通过
+  `@bjorn3/browser_wasi_shim` 提供 WASI 与内存文件系统，挂载用户源码与 `packages/std`，
+  调用 `compiler.emitDir` 生成真正的 C 并原样显示诊断，代码不离开浏览器。
+  `tool/build_wasm.sh` 可一键重新生成；运行时为 WASI 增加了 `__wasi__` 守卫（无 `execinfo`）。
 - **`.sinterlib` 生成约束**：只有 `artifact = "shared"` 且确实有可导出入口（公开函数 / 类型，
   或用 Sinter 实现的有函数体 `bind C fun`）时才生成 `.sinterlib`。其它 artifact 不生成；
   纯绑定的无函数体 `bind C fun` 不再被当作导出项写进去。过期的 `exports.sinterlib` 会被清理。
@@ -261,6 +267,21 @@
   for `embed C header` and Sinter-implemented `bind C fun`; it also accepts lowercase `embed c`.
   The Kate plugin is 1.1.0, its syntax file recognises `.sinterlib`, and the stale `sinterc`
   reference is gone. The three snippet tables stay in sync (27 checked).
+- **Standard M3E website**: the site now uses Google's official `@material/web` components
+  and `@material/material-color-utilities` dynamic color (Material blue by default, light/dark
+  follows the operating system). The playground runs the **real Sinter compiler** (see below).
+- **Website and installation**: new static `site/` (M3E, 7 languages, custom theme color,
+  real-compiler playground), deployed to GitHub Pages by `.github/workflows/pages.yml`.
+  `install.sh` builds the toolchain and installs std plus the built-in packages, and release
+  bundles ship the installer and the std sources.
+- **The real compiler in the browser**: the new `src/wasm` package links the exact same
+  `compiler` library as the native `sinter` binary (lexer, parser, semantic model, C code
+  generator) and only replaces the CLI shell. It is built to `site/wasm/sinter_wasm.wasm` with
+  `zig cc -target wasm32-wasi`; the page provides WASI and an in-memory filesystem through
+  `@bjorn3/browser_wasi_shim`, mounts the user's source plus `packages/std`, and calls
+  `compiler.emitDir` to produce genuine C and the real diagnostics. Nothing is uploaded.
+  `tool/build_wasm.sh` reproduces the build; the runtime gained `__wasi__` guards so it no
+  longer needs `execinfo`.
 - **`.sinterlib` generation rules**: a `.sinterlib` is produced only for `artifact = "shared"`
   packages that actually have an exported entry (public functions/types or Sinter-implemented
   `bind C fun` bodies). Other artifact kinds generate none, and bodyless `bind C fun` bindings are

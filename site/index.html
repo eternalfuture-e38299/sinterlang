@@ -1,134 +1,180 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sinter — a modern language that compiles to plain C</title>
   <meta name="description" content="Sinter: static types, classes, RAII, generics and C interoperability, compiling to portable C99.">
+  <meta name="theme-color" content="#0b57d0">
   <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&display=swap">
   <link rel="stylesheet" href="styles.css">
   <script type="module">
-    // Google official Material 3 web components (standard M3E look and feel).
-    // One official bundle registers all Material 3 components once, avoiding
-    // duplicate custom-element definitions from separate CDN entries.
+    // Google's official Material 3 web components. A single bundle registers
+    // every component once; failures degrade to the token-based CSS fallback.
     try { await import('https://esm.sh/@material/web@2.3.0/all.js'); }
-    catch (_) { /* graceful CSS fallback when offline */ }
+    catch (_) { /* offline: CSS fallback keeps the page usable */ }
     const { initMaterial } = await import('./m3.js');
-    await initMaterial(localStorage.getItem('sinter-color'));
-    await import('./i18n.js');
-    await import('./playground.js');
+    await initMaterial();
     await import('./app.js');
   </script>
 </head>
 <body>
-  <header class="appbar">
-    <div class="brand"><img src="assets/logo.svg" alt=""><span>Sinter</span></div>
-    <nav>
-      <a href="#guide" data-i18n="nav.guide">Guide</a>
-      <a href="#playground" data-i18n="nav.playground">Playground</a>
-      <a href="#install" data-i18n="nav.install">Install</a>
-      <a href="#docs" data-i18n="nav.docs">Docs</a>
-    </nav>
-    <div class="controls">
-      <md-outlined-select id="lang-select" label="Language" aria-label="Language"></md-outlined-select>
-      <input type="color" id="theme-color" value="#0b57d0" aria-label="Theme color" title="Theme color">
+  <header class="app-bar">
+    <div class="app-bar-inner">
+      <a class="brand" href="#top" aria-label="Sinter">
+        <img src="assets/logo.svg" alt="">
+        <span class="brand-name">Sinter</span>
+      </a>
+      <nav class="app-nav" aria-label="Primary">
+        <a class="nav-link" href="#guide" data-i18n="nav.guide">Guide</a>
+        <a class="nav-link" href="#playground" data-i18n="nav.playground">Playground</a>
+        <a class="nav-link" href="#install" data-i18n="nav.install">Install</a>
+        <a class="nav-link" href="#docs" data-i18n="nav.docs">Docs</a>
+      </nav>
+      <div class="app-actions">
+        <md-outlined-select id="lang-select" label="Language" data-i18n-label="lang.label" data-i18n-aria="lang.label"></md-outlined-select>
+        <md-icon-button id="palette-btn" data-i18n-aria="theme.palette" title="Theme color">
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.42-4.03-8-9-8Zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg>
+        </md-icon-button>
+      </div>
     </div>
   </header>
 
-  <main>
+  <main id="top">
     <section class="hero">
-      <div>
-        <p class="tag" data-i18n="hero.tag">A modern language that compiles to plain C</p>
-        <h1>Sinter</h1>
-        <p class="desc" data-i18n="hero.desc">Static types, classes, RAII, generics and C interoperability — with no proprietary VM and no garbage collector. The output is ordinary C you can build anywhere.</p>
+      <div class="hero-copy">
+        <md-assist-chip label="C99" class="hero-chip">
+          <svg slot="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9.4 16.6 4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4Zm5.2 0 4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4Z"/></svg>
+        </md-assist-chip>
+        <h1 class="display" data-i18n="hero.tag">A modern language that compiles to plain C</h1>
+        <p class="hero-desc" data-i18n="hero.desc">Static types, classes, RAII, generics and C interoperability — with no proprietary VM and no garbage collector. The output is ordinary C you can build anywhere.</p>
         <div class="hero-actions">
-          <a class="btn btn-filled" href="#install"><span data-i18n="hero.start">Get started</span></a>
-          <a class="btn btn-tonal" href="#playground"><span data-i18n="hero.try">Try online</span></a>
+          <md-filled-button id="get-started"><span data-i18n="hero.start">Get started</span></md-filled-button>
+          <md-filled-tonal-button id="try-online"><span data-i18n="hero.try">Try online</span></md-filled-tonal-button>
         </div>
-        <span class="version-pill" data-i18n="hero.version">Version 1.1.0</span>
+        <md-assist-chip class="version-chip" label="Sinter 1.1.0" data-i18n-label="hero.version"></md-assist-chip>
       </div>
       <div class="hero-art">
-        <div class="code-card"><pre><code>module hello
+        <div class="code-window">
+          <div class="code-window-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="code-window-title">hello.sinter</span>
+          </div>
+          <pre><code><span class="tok-kw">module</span> hello
 
-import std
+<span class="tok-kw">import</span> std
 
-fun main(): void {
-    println("hello, sinter")
-}</code></pre></div>
+<span class="tok-kw">fun</span> <span class="tok-fn">main</span>(): <span class="tok-type">void</span> {
+    <span class="tok-fn">println</span>(<span class="tok-str">"hello, sinter"</span>)
+}</code></pre>
+        </div>
       </div>
     </section>
 
     <section id="features">
-      <h2 data-i18n="feat.title">Why Sinter</h2>
-      <div class="grid">
-        <div class="card"><h3 data-i18n="f1.t">Real native output</h3><p data-i18n="f1.d">Generates C99 and per-module headers. The C toolchain does the optimization.</p></div>
-        <div class="card"><h3 data-i18n="f2.t">Full-featured libraries</h3><p data-i18n="f2.d">Shared libraries export classes, structs, enums and methods through a declaration-only .sinterlib.</p></div>
-        <div class="card"><h3 data-i18n="f3.t">C, first class</h3><p data-i18n="f3.d">embed C blocks, bind C bindings, and bind C functions with bodies implemented in Sinter.</p></div>
-        <div class="card"><h3 data-i18n="f4.t">Rich standard library</h3><p data-i18n="f4.d">std covers strings, containers, files, net, crypto, MD5 and a dlopen-style dynamic loader.</p></div>
-        <div class="card"><h3 data-i18n="f5.t">Editor support</h3><p data-i18n="f5.d">CLion and Kate plugins: completion, navigation, rename, inspections and build/run actions.</p></div>
-        <div class="card"><h3 data-i18n="f6.t">Portable everywhere</h3><p data-i18n="f6.d">13 cross-compile targets; exported projects contain only relative paths.</p></div>
+      <h2 class="headline" data-i18n="feat.title">Why Sinter</h2>
+      <div class="card-grid">
+        <article class="card">
+          <span class="card-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M9.4 16.6 4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4Zm5.2 0 4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4Z"/></svg></span>
+          <h3 data-i18n="f1.t">Real native output</h3><p data-i18n="f1.d">Generates C99 and per-module headers. The C toolchain does the optimization.</p>
+        </article>
+        <article class="card">
+          <span class="card-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M4 6h16v2H4V6Zm0 5h16v2H4v-2Zm0 5h10v2H4v-2Z"/></svg></span>
+          <h3 data-i18n="f2.t">Full-featured libraries</h3><p data-i18n="f2.d">Shared libraries export classes, structs, enums and methods through a declaration-only .sinterlib.</p>
+        </article>
+        <article class="card">
+          <span class="card-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M9 3v2H7a2 2 0 0 0-2 2v3H3v2h2v3a2 2 0 0 0 2 2h2v2h2v-2h3a2 2 0 0 0 2-2v-3h2v-2h-2V7a2 2 0 0 0-2-2h-3V3H9Z"/></svg></span>
+          <h3 data-i18n="f3.t">C, first class</h3><p data-i18n="f3.d">embed C blocks, bind C bindings, and bind C functions with bodies implemented in Sinter.</p>
+        </article>
+        <article class="card">
+          <span class="card-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Zm0 4.2 5 2.5V12c0 3.5-2.2 6.7-5 7.4-2.8-.7-5-3.9-5-7.4V8.7l5-2.5Z"/></svg></span>
+          <h3 data-i18n="f4.t">Rich standard library</h3><p data-i18n="f4.d">std covers strings, containers, files, net, crypto, MD5 and a dlopen-style dynamic loader.</p>
+        </article>
+        <article class="card">
+          <span class="card-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Zm0 14H4V8h16v10Z"/></svg></span>
+          <h3 data-i18n="f5.t">Editor support</h3><p data-i18n="f5.d">CLion and Kate plugins: completion, navigation, rename, inspections and build/run actions.</p>
+        </article>
+        <article class="card">
+          <span class="card-icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm6.9 6h-2.6a15 15 0 0 0-1.3-3.2A8 8 0 0 1 18.9 8ZM12 4c.8 1.2 1.4 2.5 1.8 4h-3.6c.4-1.5 1-2.8 1.8-4ZM4.3 14a8 8 0 0 1 0-4h3a19 19 0 0 0 0 4h-3Zm.8 2h2.6c.3 1.1.8 2.2 1.3 3.2A8 8 0 0 1 5.1 16Zm2.6-8H5.1a8 8 0 0 1 3.9-3.2A15 15 0 0 0 7.7 8ZM12 20c-.8-1.2-1.4-2.5-1.8-4h3.6c-.4 1.5-1 2.8-1.8 4Zm2.2-6H9.8a17 17 0 0 1 0-4h4.4a17 17 0 0 1 0 4Zm.8 5.2c.5-1 .9-2.1 1.3-3.2h2.6a8 8 0 0 1-3.9 3.2ZM16.7 14a19 19 0 0 0 0-4h3a8 8 0 0 1 0 4h-3Z"/></svg></span>
+          <h3 data-i18n="f6.t">Portable everywhere</h3><p data-i18n="f6.d">13 cross-compile targets; exported projects contain only relative paths.</p>
+        </article>
       </div>
     </section>
 
     <section id="install">
-      <div class="install">
-        <h2 data-i18n="install.title">Install</h2>
-        <p data-i18n="install.desc">One script builds the toolchain and installs std plus all built-in packages.</p>
-        <div class="codebox">
-          <pre id="install-cmd">git clone https://github.com/eternalfuture-e38299/sinterlang.git
+      <div class="install-card">
+        <div class="install-copy">
+          <h2 class="headline" data-i18n="install.title">Install</h2>
+          <p data-i18n="install.desc">One script builds the toolchain and installs std plus all built-in packages.</p>
+          <p class="install-after" data-i18n="install.after">Then add to your shell:</p>
+        </div>
+        <div class="install-code">
+          <div class="code-box">
+            <pre id="install-cmd">git clone https://github.com/eternalfuture-e38299/sinterlang.git
 cd sinterlang/Sinter
 sh install.sh</pre>
-          <md-filled-tonal-button id="copy-install"><span data-i18n="install.copy">Copy</span></md-filled-tonal-button>
-        </div>
-        <p data-i18n="install.after">Then add to your shell:</p>
-        <div class="codebox"><pre>export PATH="$HOME/.sinter/bin:$PATH"
+            <md-filled-tonal-button id="copy-install"><span data-i18n="install.copy">Copy</span></md-filled-tonal-button>
+          </div>
+          <div class="code-box">
+            <pre>export PATH="$HOME/.sinter/bin:$PATH"
 export SINTER_HOME="$HOME/.sinter"
-export SINTER_STD="$HOME/.sinter/packages/std/1.6.0"</pre></div>
+export SINTER_STD="$HOME/.sinter/packages/std/1.6.0"</pre>
+          </div>
+        </div>
       </div>
     </section>
 
     <section id="playground">
-      <h2 data-i18n="play.title">Online playground</h2>
-      <p data-i18n="play.desc">A lightweight in-browser compiler for the Sinter subset. It shows the generated C and runs the equivalent code locally — nothing is uploaded.</p>
-      <div class="play">
-        <div class="panel">
-          <div class="panel-head">
-            <h3>Sinter</h3>
-            <span class="spacer"></span>
-            <span id="backend" class="version-pill" style="margin:0">JS</span>
-            <select id="example-select" aria-label="Example"></select>
-            <md-filled-button id="run-btn" data-i18n="play.run">Run</md-filled-button>
+      <h2 class="headline" data-i18n="play.title">Online playground</h2>
+      <p class="section-desc" data-i18n="play.desc">The real Sinter compiler, compiled to WebAssembly, runs entirely in your browser.</p>
+
+      <div class="play-toolbar">
+        <md-outlined-select id="example-select" label="Example" data-i18n-label="play.example" data-i18n-aria="play.example"></md-outlined-select>
+        <span class="toolbar-spacer"></span>
+        <span class="wasm-badge" id="wasm-badge">WASM</span>
+        <md-outlined-button id="download-btn" disabled>
+          <svg slot="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 16 7 11l1.4-1.4 2.6 2.6V4h2v8.2l2.6-2.6L17 11l-5 5Zm-6 4v-2h12v2H6Z"/></svg>
+          <span data-i18n="play.download">Download .c</span>
+        </md-outlined-button>
+        <md-filled-button id="compile-btn">
+          <svg slot="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7L8 5Z"/></svg>
+          <span data-i18n="play.compile">Compile</span>
+        </md-filled-button>
+      </div>
+
+      <md-linear-progress id="compile-progress" indeterminate hidden></md-linear-progress>
+
+      <div class="play-grid">
+        <md-outlined-text-field id="code" class="code-field" type="textarea" rows="16" spellcheck="false"></md-outlined-text-field>
+        <div class="output-pane">
+          <md-tabs id="output-tabs" aria-label="Compiler output">
+            <md-primary-tab id="tab-c" active><span data-i18n="play.generated">Generated C</span></md-primary-tab>
+            <md-primary-tab id="tab-diag"><span data-i18n="play.diagnostics">Diagnostics</span></md-primary-tab>
+          </md-tabs>
+          <div class="output-body">
+            <pre class="output-code" id="generated-c"></pre>
+            <pre class="output-code output-diag" id="diagnostics" hidden></pre>
+            <div class="output-status" id="status"></div>
           </div>
-          <textarea id="code" spellcheck="false">module demo
-
-import std
-
-fun main(): void {
-    println("hello, sinter")
-}</textarea>
-          <p class="note" data-i18n="play.note">Demo compiler: supports variables, arithmetic, println, if/else, while and for ranges. The full language needs the native toolchain.</p>
-        </div>
-        <div class="panel">
-          <div class="panel-head"><h3 data-i18n="play.output">Output</h3></div>
-          <pre class="out" id="output">hello, sinter</pre>
-          <div class="panel-head" style="margin-top:14px"><h3 data-i18n="play.generated">Generated C</h3></div>
-          <pre class="out" id="generated-c"></pre>
         </div>
       </div>
     </section>
 
     <section id="guide">
-      <h2 data-i18n="guide.title">Language at a glance</h2>
-      <div class="tabs" id="guide-tabs">
-        <button class="tab active" data-tab="hello" data-i18n="guide.hello">Hello world</button>
-        <button class="tab" data-tab="types" data-i18n="guide.types">Types and variables</button>
-        <button class="tab" data-tab="control" data-i18n="guide.control">Control flow</button>
-        <button class="tab" data-tab="fun" data-i18n="guide.fun">Functions</button>
-        <button class="tab" data-tab="class" data-i18n="guide.class">Classes</button>
-        <button class="tab" data-tab="dl" data-i18n="guide.dl">Dynamic library</button>
-        <button class="tab" data-tab="c" data-i18n="guide.c">C interop</button>
-      </div>
-      <div id="guide-panels">
+      <h2 class="headline" data-i18n="guide.title">Language at a glance</h2>
+      <md-tabs id="guide-tabs" aria-label="Language examples">
+        <md-primary-tab data-panel="hello" active><span data-i18n="guide.hello">Hello world</span></md-primary-tab>
+        <md-primary-tab data-panel="types"><span data-i18n="guide.types">Types and variables</span></md-primary-tab>
+        <md-primary-tab data-panel="control"><span data-i18n="guide.control">Control flow</span></md-primary-tab>
+        <md-primary-tab data-panel="fun"><span data-i18n="guide.fun">Functions</span></md-primary-tab>
+        <md-primary-tab data-panel="class"><span data-i18n="guide.class">Classes</span></md-primary-tab>
+        <md-primary-tab data-panel="dl"><span data-i18n="guide.dl">Dynamic library</span></md-primary-tab>
+        <md-primary-tab data-panel="c"><span data-i18n="guide.c">C interop</span></md-primary-tab>
+      </md-tabs>
+      <div id="guide-panels" class="guide-panels">
         <pre class="snippet" data-panel="hello">module hello
 
 import std
@@ -229,17 +275,46 @@ fun main(): void {
     </section>
 
     <section id="docs">
-      <h2 data-i18n="docs.title">Documentation</h2>
-      <p data-i18n="docs.desc">Start with the language guide, then self-hosting and package layout.</p>
-      <div class="links">
-        <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/Sinter/docs/LANGUAGE.md"><span data-i18n="docs.lang">Language guide</span><small>docs/LANGUAGE.md</small></a>
-        <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/Sinter/docs/SELFHOST.md"><span data-i18n="docs.selfhost">Self-hosting</span><small>docs/SELFHOST.md</small></a>
-        <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/Sinter/docs/SELFHOST_PACKAGES.md"><span data-i18n="docs.pkg">Packages &amp; dynamic libraries</span><small>docs/SELFHOST_PACKAGES.md</small></a>
-        <a href="https://github.com/eternalfuture-e38299/sinterlang"><small>Source &amp; releases</small><small>github.com/eternalfuture-e38299/sinterlang</small></a>
-      </div>
+      <h2 class="headline" data-i18n="docs.title">Documentation</h2>
+      <p class="section-desc" data-i18n="docs.desc">Start with the language guide, then self-hosting and package layout.</p>
+      <md-list class="doc-list">
+        <md-list-item href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/Sinter/docs/LANGUAGE.md" target="_blank">
+          <span slot="headline" data-i18n="docs.lang">Language guide</span>
+          <span slot="supporting-text">docs/LANGUAGE.md</span>
+          <span slot="trailing-supporting-text">↗</span>
+        </md-list-item>
+        <md-list-item href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/Sinter/docs/SELFHOST.md" target="_blank">
+          <span slot="headline" data-i18n="docs.selfhost">Self-hosting</span>
+          <span slot="supporting-text">docs/SELFHOST.md</span>
+          <span slot="trailing-supporting-text">↗</span>
+        </md-list-item>
+        <md-list-item href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/Sinter/docs/SELFHOST_PACKAGES.md" target="_blank">
+          <span slot="headline" data-i18n="docs.pkg">Packages &amp; dynamic libraries</span>
+          <span slot="supporting-text">docs/SELFHOST_PACKAGES.md</span>
+          <span slot="trailing-supporting-text">↗</span>
+        </md-list-item>
+        <md-list-item href="https://github.com/eternalfuture-e38299/sinterlang" target="_blank">
+          <span slot="headline" data-i18n="docs.source">Source &amp; releases</span>
+          <span slot="supporting-text" data-i18n="docs.sourceSub">github.com/eternalfuture-e38299/sinterlang</span>
+          <span slot="trailing-supporting-text">↗</span>
+        </md-list-item>
+      </md-list>
     </section>
   </main>
 
-  <footer><span data-i18n="footer.note">Open source, MIT licensed.</span></footer>
+  <footer>
+    <span data-i18n="footer.note">Open source, MIT licensed.</span>
+  </footer>
+
+  <md-dialog id="palette-dialog">
+    <div slot="headline" data-i18n="theme.seedTitle">Theme color</div>
+    <div slot="content">
+      <p class="dialog-hint" data-i18n="theme.seedHint">Material 3 generates the whole palette from one seed.</p>
+      <div class="seed-grid" id="seed-grid"></div>
+    </div>
+    <div slot="actions">
+      <md-text-button id="palette-close" data-i18n="action.close">Close</md-text-button>
+    </div>
+  </md-dialog>
 </body>
 </html>

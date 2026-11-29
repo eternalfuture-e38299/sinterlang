@@ -156,7 +156,7 @@ pub fun runtimeSource(): str => """/* Sinter runtime support library - generated
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
-#elif !defined(__ANDROID__)
+#elif !defined(__ANDROID__) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
 #include <execinfo.h>
 #endif
 
@@ -353,8 +353,8 @@ void sinter_backtrace(void) {
     void* frames[32];
     USHORT n = RtlCaptureStackBackTrace(0, 32, frames, NULL);
     for (USHORT i = 0; i < n; ++i) fprintf(stderr, "  #%u %p\n", (unsigned)i, frames[i]);
-#elif defined(__ANDROID__)
-    fprintf(stderr, "  (backtrace unavailable on Android)\n");
+#elif defined(__ANDROID__) || defined(__wasi__) || defined(__EMSCRIPTEN__)
+    fprintf(stderr, "  (backtrace unavailable on this target)\n");
 #else
     void* frames[32];
     int n = backtrace(frames, 32);

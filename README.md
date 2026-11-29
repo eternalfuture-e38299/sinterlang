@@ -359,7 +359,7 @@ PREFIX="$HOME/.sinter" sh install.sh
 
 export PATH="$HOME/.sinter/bin:$PATH"
 export SINTER_HOME="$HOME/.sinter"
-export SINTER_STD="$HOME/.sinter/packages/std/1.5.2"
+export SINTER_STD="$HOME/.sinter/packages/std/1.6.0"
 ```
 
 `install.sh` builds `sinter`, `sinterd`, `sinter-lsp` with `-Oz`/`--opt=z`, strips hosted binaries, and installs every built-in package from `packages/` (`std`, `json`, `toml`, `net`, `zip`, `algo`) versioned under `$SINTER_HOME/packages/<name>/<version>`. Only `sinter.toml`, package source, and `LICENSE` are copied; generated artifacts are not. The installed package copy is minified (non-semantic comments and blank lines removed) while this checkout is left untouched.
@@ -377,9 +377,11 @@ The same file format binds native (non-Sinter) libraries. A hand-written `m.sint
 - 7 种语言：en / zh-CN / ja / ko / de / fr / es（不支持繁体中文），自动跟随浏览器语言并可手动切换；
 - 使用 Google 官方库：`@material/web`（Material 3 组件）与 `@material/material-color-utilities`
   （动态色调），默认种子色为 Material 蓝，主题自动跟随系统浅色/深色；
-- 在线 Playground：优先使用真实 WebAssembly 后端（`site/wasm/sinter_compile.c` 由
-  `zig cc -target wasm32-freestanding` 编译为 `.wasm`），失败时回退 JS 翻译器；
-  展示生成的 C 并在 Web Worker 中安全执行等价代码；
+- 在线 Playground：**真实的 Sinter 编译器**（同一套 `compiler` 库：词法、语法、语义与 C 代码生成）
+  通过 `src/wasm` 包装后用 `zig cc -target wasm32-wasi` 编译为 WebAssembly，在浏览器内的
+  WASI 内存文件系统中挂载用户源码与 `packages/std` 源码，调用 `compiler.emitDir` 生成真正的 C，
+  并原样显示编译器诊断；代码不会离开浏览器。可用 `tool/build_wasm.sh` 重新生成
+  `site/wasm/sinter_wasm.wasm`；
 - 安装、语言速览与文档入口。
 
 部署由 `.github/workflows/pages.yml` 完成：把 `main` 分支的 `site/` 发布到 GitHub Pages。

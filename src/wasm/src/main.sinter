@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+//
+// `sinter-wasm` is the *real* Sinter compiler packaged for WebAssembly.
+//
+// It links the exact same `compiler` library as the native `sinter` binary
+// (lexer, parser, semantic model, C code generator) and only replaces the
+// command-line shell.  The browser loads it with a WASI shim, mounts an
+// in-memory filesystem containing the user's source plus the standard library,
+// and asks it to emit C.
+//
+// Usage (inside the WASI sandbox):
+//
+//     sinter-wasm <entry.sinter> <outDir> [-I <dir> ...]
+//
+// Exit codes match the native compiler: 0 success, 1 diagnostics, 2 usage.
+module main
+
+import std
+import std.file
+import std.string
+import std.list
+import std.io
+import compiler
+
+fun usage(): void {
+    writeErrLine("usage: sinter-wasm <entry.sinter> <outDir> [-I <dir> ...]")
+}
+
+fun main(argc: i32, argv: **u8): i32 {
+    val args = List<str>()
+    var i: i32 = 0
+    while i < argc {
+        args.add(fromCStr(argv[i]))
+        i = i + 1
+    }
+    // argv[0] is the module name, so the real arguments start at index 1.
+    if args.size() < 3 {
+        usage()
+        ret 2
+    }
+    val entry = args.get(1)
+    val outDir = args.get(2)
+    val incs = List<str>()
+    var k: i64 = 3
+    while k < args.size() {
+        incs.add(args.get(k))
+        k = k + 1
+    }
+    if !std.file.exists(entry) {
+        writeErrLine("sinter-wasm: entry not found: " + entry)
+        ret 1
+    }
+    // -O 2 mirrors the default `sinter build` optimization used by the site.
+    ret compiler.emitDir(entry, outDir, incs, "", "", 2, false) as i32
+}

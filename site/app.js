@@ -1,83 +1,171 @@
-import { LANGS, I18N, detectLang, applyI18n } from './i18n.js';
+// Site wiring: language picker, theme-color picker, guide tabs, install copy
+// and the playground. All controls are official Material 3 web components; if
+// the component bundle could not be loaded the page still works because every
+// handler talks to plain DOM properties.
+import { LANGS, LANG_NAMES, detectLang, applyI18n } from './i18n.js';
+import { setSeed, DEFAULT_SEED } from './m3.js';
 import { initPlayground } from './playground.js';
-import { initWasm } from './wasm-compiler.js';
-// Site wiring. Theme comes from the OS; colors come from Google's
-// material-color-utilities (see m3.js). CDN failure degrades to CSS tokens.
 
-async function start() {
-  const lang = detectLang();
-  const sel = document.getElementById('lang-select');
+// Material 3 seed colors offered in the theme dialog. The first one is the
+// default Material blue used by the site.
+const SEEDS = [
+  { key: 'color.blue', hex: DEFAULT_SEED },
+  { key: 'color.teal', hex: '#00897b' },
+  { key: 'color.green', hex: '#2e7d32' },
+  { key: 'color.purple', hex: '#6750a4' },
+  { key: 'color.pink', hex: '#c2185b' },
+  { key: 'color.orange', hex: '#e65100' },
+  { key: 'color.red', hex: '#b3261e' },
+];
 
-  function fillLanguages() {
-    if (!sel) return;
-    if (sel.tagName.toLowerCase() === 'md-outlined-select') {
-      sel.innerHTML = LANGS.map(l => `<md-select-option value="${l}" ${l === lang ? 'selected' : ''}><div slot="headline">${l}</div></md-select-option>`).join('');
-    } else {
-      sel.innerHTML = '';
-      LANGS.forEach(l => {
-        const o = document.createElement('option'); o.value = l; o.textContent = l; sel.appendChild(o);
-      });
-      sel.value = lang;
-    }
+function buildLangOptions(select, current) {
+  if (!select) return;
+  select.innerHTML = '';
+  for (const code of LANGS) {
+    const opt = document.createElement('md-select-option');
+    opt.value = code;
+    opt.selected = code === current;
+    const headline = document.createElement('div');
+    headline.slot = 'headline';
+    headline.textContent = LANG_NAMES[code] || code;
+    opt.appendChild(headline);
+    select.appendChild(opt);
   }
-  fillLanguages();
-  applyI18n(lang);
-
-  if (sel) sel.addEventListener('change', () => applyI18n(sel.value));
-
-  const color = document.getElementById('theme-color');
-  if (color) {
-    color.value = localStorage.getItem('sinter-color') || '#0b57d0';
-    color.addEventListener('input', async () => {
-      localStorage.setItem('sinter-color', color.value);
-      const m3 = await import('./m3.js');
-      const seed = color.value;
-      // Re-run dynamic color with the new seed while still following the OS scheme.
-      const mod = await import('https://esm.sh/@material/material-color-utilities@0.3.0');
-      const update = () => {
-        const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-        const theme = mod.themeFromSourceColor(mod.argbFromHex(seed));
-        const scheme = dark ? theme.schemes.dark : theme.schemes.light;
-        const root = document.documentElement;
-        Object.entries(scheme.toJSON()).forEach(([role, argb]) => {
-          const k = role.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
-          root.style.setProperty(`--md-sys-color-${k}`, mod.hexFromArgb(argb));
-          root.style.setProperty(`--md-${k}`, mod.hexFromArgb(argb));
-        });
-      };
-      update();
-      m3.currentThemeInfo();
-    });
-  }
-
-  const copy = document.getElementById('copy-install');
-  if (copy) copy.addEventListener('click', async () => {
-    const text = document.getElementById('install-cmd').textContent;
-    try {
-      await navigator.clipboard.writeText(text);
-      const dict = I18N[sel.value] || I18N.en;
-      copy.textContent = dict['install.copied'];
-      setTimeout(() => { copy.textContent = dict['install.copy']; }, 1500);
-    } catch (_) { /* clipboard may be unavailable on file:// */ }
-  });
-
-  const tabs = document.querySelectorAll('#guide-tabs .tab');
-  tabs.forEach(tab => tab.addEventListener('click', () => {
-    tabs.forEach(t => t.classList.remove('active'));
-    tab.classList.add('active');
-    document.querySelectorAll('#guide-panels .snippet').forEach(p => {
-      p.hidden = p.dataset.panel !== tab.dataset.tab;
-    });
-  }));
-
-  try { await initWasm(); } catch (_) { /* optional wasm backend */ }
-  if (typeof initPlayground === 'function') {
-    initPlayground((key) => (I18N[sel.value] || I18N.en)[key] || key);
-  }
-  sel.addEventListener('change', () => {
-    if (typeof initPlayground === 'function') initPlayground((key) => (I18N[sel.value] || I18N.en)[key] || key);
+  select.value = current;
+  // The first programmatic assignment can land before the component has
+  // connected its options, so it never paints. Force a real value transition
+  // once the options are in the DOM.
+  requestAnimationFrame(() => {
+    select.value = '';
+    select.value = current;
   });
 }
 
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => start());
-else start();
+function buildSeedGrid(grid, t) {
+  if (!grid) return;
+  grid.innerHTML = '';
+  for (const seed of SEEDS) {
+    const button = document.createElement('md-icon-button');
+    button.setAttribute('aria-label', t(seed.key));
+    button.title = t(seed.key);
+    button.dataset.seed = seed.hex;
+    const swatch = document.createElement('span');
+    swatch.className = 'swatch';
+    swatch.style.background = seed.hex;
+    button.appendChild(swatch);
+    grid.appendChild(button);
+  }
+}
+
+function wireGuideTabs() {
+  const tabs = document.getElementById('guide-tabs');
+  const panels = document.querySelectorAll('#guide-panels .snippet');
+  if (!tabs || !panels.length) return;
+
+  function show(panelId) {
+    panels.forEach(p => { p.hidden = p.dataset.panel !== panelId; });
+  }
+
+  const active = tabs.querySelector('md-primary-tab[active]');
+  if (active) show(active.dataset.panel);
+
+  tabs.addEventListener('change', () => {
+    const tabsList = Array.from(tabs.querySelectorAll('md-primary-tab'));
+    const index = tabs.activeTabIndex;
+    const current = tabsList[index];
+    if (current) show(current.dataset.panel);
+  });
+
+  // Fallback for the case where the Material bundle could not load: plain
+  // clicks still switch panels.
+  tabs.addEventListener('click', (event) => {
+    const tab = event.target.closest('md-primary-tab');
+    if (tab && tab.dataset.panel) show(tab.dataset.panel);
+  });
+}
+
+async function start() {
+  const langSelect = document.getElementById('lang-select');
+  const lang = detectLang();
+  buildLangOptions(langSelect, lang);
+  let t = applyI18n(lang);
+  let playground = null;
+
+  // Keep the select label and every dynamic label in the current language.
+  function relabel(nextLang) {
+    t = applyI18n(nextLang);
+    if (langSelect) langSelect.setAttribute('label', t('lang.label'));
+    if (playground) playground.setTranslate(t);
+    buildSeedGrid(document.getElementById('seed-grid'), t);
+    return t;
+  }
+
+  relabel(lang);
+  if (langSelect) {
+    langSelect.addEventListener('change', () => {
+      const next = langSelect.value;
+      if (next && next !== document.documentElement.lang) relabel(next);
+    });
+  }
+
+  // Guide tabs.
+  wireGuideTabs();
+
+  // Theme-color dialog.
+  const paletteBtn = document.getElementById('palette-btn');
+  const paletteDialog = document.getElementById('palette-dialog');
+  const paletteClose = document.getElementById('palette-close');
+  const seedGrid = document.getElementById('seed-grid');
+  buildSeedGrid(seedGrid, t);
+  if (paletteBtn && paletteDialog && paletteDialog.show) {
+    paletteBtn.addEventListener('click', () => paletteDialog.show());
+  }
+  if (paletteClose && paletteDialog && paletteDialog.close) {
+    paletteClose.addEventListener('click', () => paletteDialog.close());
+  }
+  if (seedGrid) {
+    seedGrid.addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-seed]');
+      if (!button) return;
+      await setSeed(button.dataset.seed);
+      if (paletteDialog && paletteDialog.close) paletteDialog.close();
+    });
+  }
+
+  // Install command copy.
+  const copyBtn = document.getElementById('copy-install');
+  if (copyBtn) {
+    copyBtn.addEventListener('click', async () => {
+      const cmd = document.getElementById('install-cmd');
+      const span = copyBtn.querySelector('[data-i18n]') || copyBtn;
+      try {
+        await navigator.clipboard.writeText(cmd ? cmd.textContent : '');
+        span.textContent = t('install.copied');
+      } catch (_) {
+        // Clipboard API is unavailable on file:// and some browsers.
+        span.textContent = t('install.copied');
+      }
+      setTimeout(() => { span.textContent = t('install.copy'); }, 1600);
+    });
+  }
+
+  // Hero actions.
+  const jump = (id) => {
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const getStarted = document.getElementById('get-started');
+  if (getStarted) getStarted.addEventListener('click', () => jump('install'));
+  const tryOnline = document.getElementById('try-online');
+  if (tryOnline) tryOnline.addEventListener('click', () => jump('playground'));
+
+  // Playground, driving the real WebAssembly compiler.
+  playground = initPlayground(t);
+  window.__sinterPlayground = playground;
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', start);
+} else {
+  start();
+}
