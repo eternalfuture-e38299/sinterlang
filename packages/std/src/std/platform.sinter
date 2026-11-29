@@ -19,6 +19,15 @@ embed C {
 
     #if defined(_WIN32) || defined(__CYGWIN__)
       #include <windows.h>
+    #elif defined(__APPLE__)
+      // Darwin hides the BSD sysctl API behind _POSIX_C_SOURCE, which the
+      // generated module preamble sets; re-enable it locally before including.
+      #ifndef _DARWIN_C_SOURCE
+      #define _DARWIN_C_SOURCE 1
+      #endif
+      #include <sys/types.h>
+      #include <sys/sysctl.h>
+      #include <unistd.h>
     #else
       #include <unistd.h>
     #endif
@@ -61,8 +70,18 @@ embed C {
         SYSTEM_INFO si;
         GetSystemInfo(&si);
         n = (int64_t)si.dwNumberOfProcessors;
-    #else
+    #elif defined(__APPLE__)
+        // macOS has no _SC_NPROCESSORS_ONLN; ask sysctl instead.
+        int mib[2];
+        int cnt = 0;
+        size_t len = sizeof(cnt);
+        mib[0] = CTL_HW;
+        mib[1] = HW_NCPU;
+        if (sysctl(mib, 2, &cnt, &len, NULL, 0) == 0 && cnt > 0) n = (int64_t)cnt;
+    #elif defined(_SC_NPROCESSORS_ONLN)
         n = (int64_t)sysconf(_SC_NPROCESSORS_ONLN);
+    #else
+        n = 1;
     #endif
         if (n < 1) n = 1;
         if (n > 32) n = 32;
