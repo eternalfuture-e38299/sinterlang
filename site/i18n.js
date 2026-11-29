@@ -15,6 +15,7 @@ const LANG_NAMES = {
 };
 
 const EN = {
+  'install.releases': "Prebuilt packages (13 platforms)",
   'docs.release': "Release notes 1.1.0",
   'action.close': "Close",
   'meta.title': "Sinter — a modern language that compiles to plain C",
@@ -54,6 +55,7 @@ const EN = {
 };
 
 const ZH = {
+  'install.releases': "预编译包（13 个平台）",
   'docs.release': "1.1.0 发布说明",
   'action.close': "关闭",
   'meta.title': "Sinter — 生成普通 C 的现代语言",
@@ -93,6 +95,7 @@ const ZH = {
 };
 
 const JA = {
+  'install.releases': "ビルド済みパッケージ（13 プラットフォーム）",
   'docs.release': "1.1.0 リリースノート",
   'action.close': "閉じる",
   'meta.title': "Sinter — プレーンな C にコンパイルするモダン言語",
@@ -132,6 +135,7 @@ const JA = {
 };
 
 const KO = {
+  'install.releases': "사전 빌드 패키지(13개 플랫폼)",
   'docs.release': "1.1.0 릴리스 노트",
   'action.close': "닫기",
   'meta.title': "Sinter — 평범한 C로 컴파일되는 현대적 언어",
@@ -171,6 +175,7 @@ const KO = {
 };
 
 const DE = {
+  'install.releases': "Vorgefertigte Pakete (13 Plattformen)",
   'docs.release': "Versionshinweise 1.1.0",
   'action.close': "Schließen",
   'meta.title': "Sinter — eine moderne Sprache, die zu reinem C kompiliert",
@@ -210,6 +215,7 @@ const DE = {
 };
 
 const FR = {
+  'install.releases': "Paquets précompilés (13 plateformes)",
   'docs.release': "Notes de version 1.1.0",
   'action.close': "Fermer",
   'meta.title': "Sinter — un langage moderne qui compile en C pur",
@@ -249,6 +255,7 @@ const FR = {
 };
 
 const ES = {
+  'install.releases': "Paquetes precompilados (13 plataformas)",
   'docs.release': "Notas de la versión 1.1.0",
   'action.close': "Cerrar",
   'meta.title': "Sinter — un lenguaje moderno que compila a C puro",

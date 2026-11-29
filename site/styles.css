@@ -229,6 +229,11 @@ section { padding: 64px 0 8px; scroll-margin-top: 84px; }
 .install-copy .headline { color: inherit; }
 .install-copy p { color: inherit; opacity: .82; margin: 0 0 8px; }
 .install-after { margin-top: 18px !important; font-weight: 500; }
+.install-release-link { margin: 4px 0 0 !important; }
+.install-release-link a {
+  color: inherit; font-weight: 500;
+  text-decoration: underline; text-underline-offset: 3px;
+}
 .install-code { display: grid; gap: 12px; }
 .code-box {
   position: relative;
