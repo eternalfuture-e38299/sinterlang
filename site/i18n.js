@@ -15,6 +15,7 @@ const LANG_NAMES = {
 };
 
 const EN = {
+  'docs.release': "Release notes 1.1.0",
   'action.close': "Close",
   'meta.title': "Sinter — a modern language that compiles to plain C",
   'nav.guide': 'Guide', 'nav.playground': 'Playground', 'nav.install': 'Install', 'nav.docs': 'Docs',
@@ -53,6 +54,7 @@ const EN = {
 };
 
 const ZH = {
+  'docs.release': "1.1.0 发布说明",
   'action.close': "关闭",
   'meta.title': "Sinter — 生成普通 C 的现代语言",
   'nav.guide': '语言导览', 'nav.playground': '在线体验', 'nav.install': '安装', 'nav.docs': '文档',
@@ -91,6 +93,7 @@ const ZH = {
 };
 
 const JA = {
+  'docs.release': "1.1.0 リリースノート",
   'action.close': "閉じる",
   'meta.title': "Sinter — プレーンな C にコンパイルするモダン言語",
   'nav.guide': 'ガイド', 'nav.playground': 'プレイグラウンド', 'nav.install': 'インストール', 'nav.docs': 'ドキュメント',
@@ -129,6 +132,7 @@ const JA = {
 };
 
 const KO = {
+  'docs.release': "1.1.0 릴리스 노트",
   'action.close': "닫기",
   'meta.title': "Sinter — 평범한 C로 컴파일되는 현대적 언어",
   'nav.guide': '가이드', 'nav.playground': '플레이그라운드', 'nav.install': '설치', 'nav.docs': '문서',
@@ -167,6 +171,7 @@ const KO = {
 };
 
 const DE = {
+  'docs.release': "Versionshinweise 1.1.0",
   'action.close': "Schließen",
   'meta.title': "Sinter — eine moderne Sprache, die zu reinem C kompiliert",
   'nav.guide': 'Anleitung', 'nav.playground': 'Playground', 'nav.install': 'Installation', 'nav.docs': 'Dokumentation',
@@ -205,6 +210,7 @@ const DE = {
 };
 
 const FR = {
+  'docs.release': "Notes de version 1.1.0",
   'action.close': "Fermer",
   'meta.title': "Sinter — un langage moderne qui compile en C pur",
   'nav.guide': 'Guide', 'nav.playground': 'Bac à sable', 'nav.install': 'Installation', 'nav.docs': 'Docs',
@@ -243,6 +249,7 @@ const FR = {
 };
 
 const ES = {
+  'docs.release': "Notas de la versión 1.1.0",
   'action.close': "Cerrar",
   'meta.title': "Sinter — un lenguaje moderno que compila a C puro",
   'nav.guide': 'Guía', 'nav.playground': 'Zona de pruebas', 'nav.install': 'Instalación', 'nav.docs': 'Documentación',
