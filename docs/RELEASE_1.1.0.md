@@ -78,6 +78,27 @@ Playground 运行的是**真正的编译器**，并提供 13 个平台的预编�
 
 校验：同目录的 `SHA256SUMS` 可用 `sha256sum -c SHA256SUMS` 验证。
 
+实际产物体积（1.1.0）：
+
+| 文件 | 大小 | SHA-256（前 16 位） |
+| --- | --- | --- |
+| `android.arm64.zip` | 613 KB | `12aa653606bb4237` |
+| `android.arm.zip` | 1266 KB | `e35c62677623614f` |
+| `android.x64.zip` | 651 KB | `499ebe06343acb79` |
+| `android.x86.zip` | 774 KB | `d4c28ebc12b0ded6` |
+| `linux.arm64.zip` | 609 KB | `1408cf5174eabf8a` |
+| `linux.arm.zip` | 1262 KB | `916d0677ac6fb838` |
+| `linux.x64.zip` | 636 KB | `4f7ea80d172514ac` |
+| `linux.x86.zip` | 789 KB | `649e0209a48b55c2` |
+| `macos.arm64.zip` | 616 KB | `ce3b95f7738e5170` |
+| `macos.x86.zip` | 713 KB | `0db5778fb933e087` |
+| `windows.arm64.zip` | 1099 KB | `448055a144e1f779` |
+| `windows.x64.zip` | 1279 KB | `69d9559d60f62a57` |
+| `windows.x86.zip` | 1533 KB | `cd146802ccee3077` |
+
+Android 包是标准 PIE 可执行文件，仅依赖 bionic 的 `libc.so` / `libm.so` / `libdl.so`
+（解释器 `/system/bin/linker64`），因此可直接在 Termux 中运行。
+
 ### 安装
 
 ```sh
@@ -204,6 +225,28 @@ Each archive contains `sinter`, `sinterd`, `sinter-lsp`, `install.sh`, `packages
 
 Verify with the `SHA256SUMS` file shipped beside the archives:
 `sha256sum -c SHA256SUMS`.
+
+Actual artifact sizes (1.1.0):
+
+| File | Size | SHA-256 (first 16) |
+| --- | --- | --- |
+| `android.arm64.zip` | 613 KB | `12aa653606bb4237` |
+| `android.arm.zip` | 1266 KB | `e35c62677623614f` |
+| `android.x64.zip` | 651 KB | `499ebe06343acb79` |
+| `android.x86.zip` | 774 KB | `d4c28ebc12b0ded6` |
+| `linux.arm64.zip` | 609 KB | `1408cf5174eabf8a` |
+| `linux.arm.zip` | 1262 KB | `916d0677ac6fb838` |
+| `linux.x64.zip` | 636 KB | `4f7ea80d172514ac` |
+| `linux.x86.zip` | 789 KB | `649e0209a48b55c2` |
+| `macos.arm64.zip` | 616 KB | `ce3b95f7738e5170` |
+| `macos.x86.zip` | 713 KB | `0db5778fb933e087` |
+| `windows.arm64.zip` | 1099 KB | `448055a144e1f779` |
+| `windows.x64.zip` | 1279 KB | `69d9559d60f62a57` |
+| `windows.x86.zip` | 1533 KB | `cd146802ccee3077` |
+
+The Android archives are ordinary PIE executables that link only bionic's
+`libc.so` / `libm.so` / `libdl.so` (interpreter `/system/bin/linker64`), so they
+run directly in Termux.
 
 ### Install
 
