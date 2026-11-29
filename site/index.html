@@ -7,9 +7,18 @@
   <meta name="description" content="Sinter: static types, classes, RAII, generics and C interoperability, compiling to portable C99.">
   <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
-  <script src="i18n.js" defer></script>
-  <script src="playground.js" defer></script>
-  <script src="app.js" defer></script>
+  <script type="module">
+    // Google official Material 3 web components (standard M3E look and feel).
+    // One official bundle registers all Material 3 components once, avoiding
+    // duplicate custom-element definitions from separate CDN entries.
+    try { await import('https://esm.sh/@material/web@2.3.0/all.js'); }
+    catch (_) { /* graceful CSS fallback when offline */ }
+    const { initMaterial } = await import('./m3.js');
+    await initMaterial(localStorage.getItem('sinter-color'));
+    await import('./i18n.js');
+    await import('./playground.js');
+    await import('./app.js');
+  </script>
 </head>
 <body>
   <header class="appbar">
@@ -21,11 +30,8 @@
       <a href="#docs" data-i18n="nav.docs">Docs</a>
     </nav>
     <div class="controls">
-      <label><span data-i18n="lang.label">Language</span>
-        <select id="lang-select" aria-label="Language"></select>
-      </label>
-      <input type="color" id="theme-color" value="#6750a4" aria-label="Theme color" title="Theme color">
-      <button id="theme-toggle" class="btn btn-tonal" type="button"><span data-i18n="theme.dark">Dark</span></button>
+      <md-outlined-select id="lang-select" label="Language" aria-label="Language"></md-outlined-select>
+      <input type="color" id="theme-color" value="#0b57d0" aria-label="Theme color" title="Theme color">
     </div>
   </header>
 
@@ -72,7 +78,7 @@ fun main(): void {
           <pre id="install-cmd">git clone https://github.com/eternalfuture-e38299/sinterlang.git
 cd sinterlang/Sinter
 sh install.sh</pre>
-          <button class="btn btn-tonal" id="copy-install" type="button"><span data-i18n="install.copy">Copy</span></button>
+          <md-filled-tonal-button id="copy-install"><span data-i18n="install.copy">Copy</span></md-filled-tonal-button>
         </div>
         <p data-i18n="install.after">Then add to your shell:</p>
         <div class="codebox"><pre>export PATH="$HOME/.sinter/bin:$PATH"
@@ -89,8 +95,9 @@ export SINTER_STD="$HOME/.sinter/packages/std/1.6.0"</pre></div>
           <div class="panel-head">
             <h3>Sinter</h3>
             <span class="spacer"></span>
+            <span id="backend" class="version-pill" style="margin:0">JS</span>
             <select id="example-select" aria-label="Example"></select>
-            <button class="btn btn-filled" id="run-btn" type="button"><span data-i18n="play.run">Run</span></button>
+            <md-filled-button id="run-btn" data-i18n="play.run">Run</md-filled-button>
           </div>
           <textarea id="code" spellcheck="false">module demo
 

@@ -33,6 +33,9 @@
   与 `bind C impl` 代码片段；Kate 语法文件认 `.sinterlib`，插件版本同步为 1.1.0，
   移除过时的 `sinterc` 说明。三处 snippet 表（自托管 LSP / C++ LSP / CLion Live Template）
   保持一致，27 条校验通过。
+- **官方网站标准 M3E**：改用 Google 官方 `@material/web` 组件与
+  `@material/material-color-utilities` 动态取色（默认蓝、跟随系统深浅色）；Playground
+  优先使用 `wasm32-freestanding` 编译的真实 WASM 编译器，离线/不支持时回退 JS。
 - **官方网站与安装**：新增 `site/` 静态网站（M3E 风格、7 种语言、自定义主题色、
   在线 Sinter 子集编译器），由 `.github/workflows/pages.yml` 部署到 GitHub Pages；
   `install.sh` 自动安装工具链与 std / 内置包，发布包内含安装脚本与 std 源码。

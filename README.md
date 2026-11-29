@@ -375,8 +375,11 @@ The same file format binds native (non-Sinter) libraries. A hand-written `m.sint
 `site/` 是无需构建步骤的静态网站（M3E / Material 3 风格），包含：
 
 - 7 种语言：en / zh-CN / ja / ko / de / fr / es（不支持繁体中文），自动跟随浏览器语言并可手动切换；
-- 自定义主题色（色盘实时生成 Material 色调）与深浅色切换；
-- 在线 Playground：浏览器内的 Sinter 子集编译器，展示生成的 C 并在 Web Worker 中安全执行等价代码；
+- 使用 Google 官方库：`@material/web`（Material 3 组件）与 `@material/material-color-utilities`
+  （动态色调），默认种子色为 Material 蓝，主题自动跟随系统浅色/深色；
+- 在线 Playground：优先使用真实 WebAssembly 后端（`site/wasm/sinter_compile.c` 由
+  `zig cc -target wasm32-freestanding` 编译为 `.wasm`），失败时回退 JS 翻译器；
+  展示生成的 C 并在 Web Worker 中安全执行等价代码；
 - 安装、语言速览与文档入口。
 
 部署由 `.github/workflows/pages.yml` 完成：把 `main` 分支的 `site/` 发布到 GitHub Pages。

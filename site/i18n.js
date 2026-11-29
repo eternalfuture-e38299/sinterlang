@@ -228,3 +228,5 @@ function applyI18n(lang) {
   if (sel) sel.value = lang;
   localStorage.setItem('sinter-lang', lang);
 }
+
+export { LANGS, I18N, detectLang, applyI18n };

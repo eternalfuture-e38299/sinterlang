@@ -1,3 +1,4 @@
+import { compileWithWasm, hasWasm } from './wasm-compiler.js';
 // Lightweight in-browser compiler for a teaching subset of Sinter.
 // It emits readable C for display and runs an equivalent JS translation in a
 // Web Worker so the page never freezes and no code leaves the browser.
@@ -211,7 +212,9 @@ function initPlayground(t) {
   if (runBtn) runBtn.onclick = async () => {
     output.textContent = t('run.running');
     output.classList.remove('error');
-    const js = translate(editor.value);
+    const js = compileWithWasm(editor.value) || translate(editor.value);
+    const badge = document.getElementById('backend');
+    if (badge) badge.textContent = hasWasm() ? 'WASM' : 'JS';
     const result = await runSinter(js);
     if (result.ok) {
       output.textContent = result.out || `(no output)`;
@@ -222,3 +225,5 @@ function initPlayground(t) {
     }
   };
 }
+
+export { initPlayground };

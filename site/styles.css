@@ -15,9 +15,9 @@
   --md-outline: #79747e;
   --md-error: #b3261e;
   --md-shadow: 0 1px 2px rgba(0,0,0,.12), 0 1px 3px 1px rgba(0,0,0,.08);
-  --radius-s: 12px;
-  --radius-m: 20px;
-  --radius-l: 28px;
+  --radius-s: var(--md-sys-shape-corner-small, 8px);
+  --radius-m: var(--md-sys-shape-corner-large, 24px);
+  --radius-l: var(--md-sys-shape-corner-extra-large, 32px);
   color-scheme: light;
 }
 html[data-theme="dark"] {
@@ -65,13 +65,19 @@ a:hover { text-decoration: underline; }
 .appbar nav a { color: var(--md-on-surface-variant); padding: 8px 12px; border-radius: 999px; font-size: 14px; }
 .appbar nav a:hover { background: var(--md-secondary-container); text-decoration: none; }
 .controls { display: flex; align-items: center; gap: 8px; }
-select, input[type="color"], button {
+select, input[type="color"], button, md-outlined-select, md-filled-button, md-filled-tonal-button {
   font: inherit; color: var(--md-on-surface);
   background: var(--md-surface-container);
   border: 1px solid color-mix(in srgb, var(--md-outline) 40%, transparent);
   border-radius: 999px; padding: 7px 12px;
 }
 input[type="color"] { width: 38px; height: 34px; padding: 2px; cursor: pointer; }
+/* Fallback styling before the official Material Web components upgrade. */
+md-filled-button, md-filled-tonal-button { display: inline-flex; align-items: center; justify-content: center;
+  min-height: 40px; padding: 0 24px; font-weight: 600; cursor: pointer; }
+md-filled-button { background: var(--md-primary); color: var(--md-on-primary); border-radius: var(--radius-l); border: 0; }
+md-filled-tonal-button { background: var(--md-secondary-container); color: var(--md-on-surface); border-radius: var(--radius-l); border: 0; }
+md-outlined-select { display: inline-flex; min-width: 110px; font-size: 14px; }
 
 /* Layout */
 main { max-width: 1180px; margin: 0 auto; padding: 0 clamp(16px, 5vw, 32px) 64px; }
