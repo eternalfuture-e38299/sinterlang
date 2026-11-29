@@ -49,6 +49,13 @@
   `llvm-strip --strip-all` 去掉约 2 MB 的 DWARF 调试段（3.16 MB → 0.98 MB，功能不变）；
   `tool/build_release.sh` 对每个平台打包的 `sinter` / `sinterd` / `sinter-lsp` 同样剥离符号；
   `install.sh` 优先使用 `llvm-strip`，缺失时回退到 `strip`。
+- **官网改用分支部署与自定义域名**：删除 `.github/workflows/pages.yml`，改用
+  `tool/publish_site.sh` 把 `site/` 发布到 `gh-pages` 分支；`site/CNAME` 写入
+  `sinterlang.dev`，页面补充 canonical / Open Graph 元信息。
+- **Windows 目标修复**：`src/sinter/src/main.sinter` 内联 C 中的 `pwd.h` / `getpwuid`
+  改为仅在非 Windows 编译，Windows 下改用 `USERPROFILE` 与 `_getcwd`，13 个平台
+  的发布包因此可以全部构建。
+- **发布文档**：新增 `docs/RELEASE_1.1.0.md`（中英双语发布说明与平台清单）。
 - **`.sinterlib` 生成约束**：只有 `artifact = "shared"` 且确实有可导出入口（公开函数 / 类型，
   或用 Sinter 实现的有函数体 `bind C fun`）时才生成 `.sinterlib`。其它 artifact 不生成；
   纯绑定的无函数体 `bind C fun` 不再被当作导出项写进去。过期的 `exports.sinterlib` 会被清理。
@@ -291,6 +298,14 @@
   sections (3.16 MB → 0.98 MB) without changing behaviour. `tool/build_release.sh` strips
   `sinter` / `sinterd` / `sinter-lsp` for every platform, and `install.sh` prefers
   `llvm-strip`, falling back to `strip`.
+- **Website now deploys from a branch with a custom domain**: `.github/workflows/pages.yml`
+  is gone; `tool/publish_site.sh` publishes `site/` to the `gh-pages` branch, `site/CNAME`
+  declares `sinterlang.dev`, and the page gained canonical / Open Graph metadata.
+- **Windows target fixed**: the embedded C in `src/sinter/src/main.sinter` compiles
+  `pwd.h` / `getpwuid` only off Windows and uses `USERPROFILE` plus `_getcwd` there, so all
+  13 platform packages build.
+- **Release notes**: new `docs/RELEASE_1.1.0.md` with the bilingual release notes and the
+  platform matrix.
 - **`.sinterlib` generation rules**: a `.sinterlib` is produced only for `artifact = "shared"`
   packages that actually have an exported entry (public functions/types or Sinter-implemented
   `bind C fun` bodies). Other artifact kinds generate none, and bodyless `bind C fun` bindings are

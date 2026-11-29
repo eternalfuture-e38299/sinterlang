@@ -51,21 +51,40 @@ var incOut: List<str>
 var incSeenInclude: HashMap<str, i64>
 
 embed C {
-#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <pwd.h>
 #include <unistd.h>
+#endif
 
 const char* snt_getenv(const char* name) { return getenv(name); }
 int snt_system(const char* cmd) { return system(cmd); }
 static char s_sinter_cwd[4096];
-const char* snt_getcwd() { return getcwd(s_sinter_cwd, sizeof(s_sinter_cwd)); }
+const char* snt_getcwd() {
+#ifdef _WIN32
+    return _getcwd(s_sinter_cwd, (int)sizeof(s_sinter_cwd));
+#else
+    return getcwd(s_sinter_cwd, sizeof(s_sinter_cwd));
+#endif
+}
 const char* snt_home() {
-    const char* h = getenv("HOME");
+    const char* h;
+#ifdef _WIN32
+    h = getenv("USERPROFILE");
+    if (h && *h) return h;
+    h = getenv("HOME");
+    if (h && *h) return h;
+    return NULL;
+#else
+    h = getenv("HOME");
     if (h && *h) return h;
     struct passwd* pw = getpwuid(getuid());
     return pw ? pw->pw_dir : NULL;
+#endif
 }
 
 // IDE / 桌面启动时 PATH 常常是空的；编译器已融入本二进制，记录 argv[0]

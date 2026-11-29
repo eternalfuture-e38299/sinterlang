@@ -77,6 +77,9 @@ for name in $NAMES; do
 
     stage="$WORK/$name"
     mkdir -p "$stage"
+    # Re-create the log directory: a stray clean between targets must not abort
+    # the whole run with a missing redirection target.
+    mkdir -p "$OUT/logs"
 
     for p in sinter sinterd sinter-lsp; do
         build_dir="build/release/$name"

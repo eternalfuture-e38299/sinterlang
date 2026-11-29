@@ -372,6 +372,24 @@ Dynamic libraries are first class. A package with `artifact = "shared"` builds a
 
 The same file format binds native (non-Sinter) libraries. A hand-written `m.sinterlib` containing `// sinterlib lib=m` and `bind C fun sqrt(x: f64): f64` makes `import m` link `-lm`; the file name selects the library (`mylib.sinterlib` → `-lmylib`) unless the directive overrides it. A Sinter shared library exports its full public API — classes, structs, enums, constructors, fields and methods — so consumers regenerate a layout-identical C interface and call the library symbols. At run time `std.dl` (`dlOpen` / `dlSym` / `dlClose` / `dlError`, plus `LoadLibraryA` on Windows) loads any native library and casts a resolved symbol with `as (i64) -> i64` before calling it; `std.md5` provides RFC 1321 digests over `ByteArray` and text.
 
+## Android / Termux
+
+`tool/build_release.sh` also emits Android packages (`android.arm64`, `android.arm`,
+`android.x64`, `android.x86`) built with the NDK at
+`${ANDROID_NDK_HOME:-$HOME/Android/Sdk/ndk/28.2.13676358}`. These are ordinary
+PIE executables that link only bionic, so they run in Termux. On a phone:
+
+```sh
+unzip android.arm64.zip -d sinter-android
+cd sinter-android
+sh install.sh --prefix "$PREFIX"          # $PREFIX is Termux's /data/data/com.termux/files/usr
+export PATH="$PREFIX/bin:$PATH"
+sinter --version
+```
+
+`android.arm64` is the right package for current 64-bit phones; `android.arm`
+covers 32-bit devices.
+
 ## 官方网站（GitHub Pages）
 
 `site/` 是无需构建步骤的静态网站（M3E / Material 3 风格），包含：
@@ -386,7 +404,18 @@ The same file format binds native (non-Sinter) libraries. A hand-written `m.sint
   `site/wasm/sinter_wasm.wasm`；
 - 安装、语言速览与文档入口。
 
-部署由 `.github/workflows/pages.yml` 完成：把 `main` 分支的 `site/` 发布到 GitHub Pages。
+发布采用**分支部署**（不使用 Actions）：把 `site/` 发布到 `gh-pages` 分支，`site/CNAME`
+写入自定义域名 `sinterlang.dev`。
+
+```sh
+# 发布（把 site/ 当前内容推到 gh-pages，强推，gh-pages 为生成产物）
+GIT_SSH_COMMAND='ssh -i ~/.ssh/id_ed25519' tool/publish_site.sh
+```
+
+仓库设置：`Settings → Pages → Source` 选 **Deploy from a branch**，分支 `gh-pages`、目录 `/ (root)`。
+DNS 侧添加 `CNAME  sinterlang.dev → eternalfuture-e38299.github.io`（或在 `sinterlang.dev` 上
+配置 A 记录指向 GitHub Pages 的 IP）。
+
 本地预览：
 
 ```sh
