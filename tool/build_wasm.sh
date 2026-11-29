@@ -93,6 +93,19 @@ mkdir -p "$ROOT/site/wasm"
         ./*.c -o "$OUT"
 )
 
+# Zig emits DWARF debug sections (~2 MB here) that the browser never uses.
+# llvm-strip removes them; the code section is untouched.
+STRIP=${STRIP:-}
+if [ -z "$STRIP" ] && command -v llvm-strip >/dev/null 2>&1; then
+    STRIP=$(command -v llvm-strip)
+fi
+if [ -n "$STRIP" ]; then
+    "$STRIP" --strip-all "$OUT"
+    echo "==> stripped symbols with $STRIP"
+else
+    echo "warning: llvm-strip not found; the wasm keeps debug sections" >&2
+fi
+
 size=$(wc -c < "$OUT" | tr -d ' ')
 echo "==> wrote $OUT ($size bytes)"
 

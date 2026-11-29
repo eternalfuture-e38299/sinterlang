@@ -163,7 +163,9 @@ else
     done
 fi
 
-if have strip; then
+if have llvm-strip; then
+    for p in sinter sinterd sinter-lsp; do llvm-strip --strip-all "$PREFIX/bin/$p" 2>/dev/null || true; done
+elif have strip; then
     for p in sinter sinterd sinter-lsp; do strip "$PREFIX/bin/$p" 2>/dev/null || true; done
 fi
 

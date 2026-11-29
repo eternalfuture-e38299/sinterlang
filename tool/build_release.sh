@@ -30,6 +30,17 @@ mkdir -p "$OUT/logs"
 WORK=${TMPDIR:-/tmp}/sinter_release_$$
 mkdir -p "$WORK"
 
+# Strip symbols from every shipped binary. llvm-strip understands ELF, COFF,
+# Mach-O and wasm, so one tool covers all cross targets.
+STRIP=${STRIP:-}
+if [ -z "$STRIP" ] && command -v llvm-strip >/dev/null 2>&1; then
+    STRIP=$(command -v llvm-strip)
+fi
+strip_file() {
+    [ -n "$STRIP" ] || return 0
+    "$STRIP" --strip-all "$1" 2>/dev/null || true
+}
+
 target_for() {
     case "$1" in
         linux.x64)     echo x86_64-linux-gnu ;;
@@ -82,6 +93,7 @@ for name in $NAMES; do
                 exit 1
             fi
             cp "$artifact" "$stage/"
+            strip_file "$stage/$(basename "$artifact")"
             echo "  [ OK ] $p"
         else
             echo "  [FAIL] $p"

@@ -5,7 +5,7 @@
 
 ## 中文
 
-### [Unreleased]
+### [1.1.0] - 2026-11-29
 
 #### Added
 
@@ -45,6 +45,10 @@
   `@bjorn3/browser_wasi_shim` 提供 WASI 与内存文件系统，挂载用户源码与 `packages/std`，
   调用 `compiler.emitDir` 生成真正的 C 并原样显示诊断，代码不离开浏览器。
   `tool/build_wasm.sh` 可一键重新生成；运行时为 WASI 增加了 `__wasi__` 守卫（无 `execinfo`）。
+- **发布产物用 `llvm-strip` 瘦身**：`tool/build_wasm.sh` 编译出 WASM 后用
+  `llvm-strip --strip-all` 去掉约 2 MB 的 DWARF 调试段（3.16 MB → 0.98 MB，功能不变）；
+  `tool/build_release.sh` 对每个平台打包的 `sinter` / `sinterd` / `sinter-lsp` 同样剥离符号；
+  `install.sh` 优先使用 `llvm-strip`，缺失时回退到 `strip`。
 - **`.sinterlib` 生成约束**：只有 `artifact = "shared"` 且确实有可导出入口（公开函数 / 类型，
   或用 Sinter 实现的有函数体 `bind C fun`）时才生成 `.sinterlib`。其它 artifact 不生成；
   纯绑定的无函数体 `bind C fun` 不再被当作导出项写进去。过期的 `exports.sinterlib` 会被清理。
@@ -238,7 +242,7 @@
 
 ## English
 
-### [Unreleased]
+### [1.1.0] - 2026-11-29
 
 #### Added
 
@@ -282,6 +286,11 @@
   `compiler.emitDir` to produce genuine C and the real diagnostics. Nothing is uploaded.
   `tool/build_wasm.sh` reproduces the build; the runtime gained `__wasi__` guards so it no
   longer needs `execinfo`.
+- **Release artifacts stripped with `llvm-strip`**: `tool/build_wasm.sh` runs
+  `llvm-strip --strip-all` on the WebAssembly module, dropping roughly 2 MB of DWARF debug
+  sections (3.16 MB → 0.98 MB) without changing behaviour. `tool/build_release.sh` strips
+  `sinter` / `sinterd` / `sinter-lsp` for every platform, and `install.sh` prefers
+  `llvm-strip`, falling back to `strip`.
 - **`.sinterlib` generation rules**: a `.sinterlib` is produced only for `artifact = "shared"`
   packages that actually have an exported entry (public functions/types or Sinter-implemented
   `bind C fun` bodies). Other artifact kinds generate none, and bodyless `bind C fun` bindings are
