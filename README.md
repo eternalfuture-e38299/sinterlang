@@ -404,17 +404,40 @@ covers 32-bit devices.
   `site/wasm/sinter_wasm.wasm`；
 - 安装、语言速览与文档入口。
 
-发布采用**分支部署**（不使用 Actions）：把 `site/` 发布到 `gh-pages` 分支，`site/CNAME`
-写入自定义域名 `sinterlang.dev`。
+发布使用 **GitHub Actions**：`.github/workflows/pages.yml` 在 `main` 的 `site/**` 变化时
+上传 `site/` 并部署。仓库设置里把 `Settings → Pages → Source` 设为 **GitHub Actions**
+（工作流里的 `configure-pages` 带 `enablement: true`，首次运行会自动开启）。
 
-```sh
-# 发布（把 site/ 当前内容推到 gh-pages，强推，gh-pages 为生成产物）
-GIT_SSH_COMMAND='ssh -i ~/.ssh/id_ed25519' tool/publish_site.sh
-```
+站点地址：<https://eternalfuture-e38299.github.io/sinterlang/>
 
-仓库设置：`Settings → Pages → Source` 选 **Deploy from a branch**，分支 `gh-pages`、目录 `/ (root)`。
-DNS 侧添加 `CNAME  sinterlang.dev → eternalfuture-e38299.github.io`（或在 `sinterlang.dev` 上
-配置 A 记录指向 GitHub Pages 的 IP）。
+### 自定义域名（可选）
+
+`site/CNAME` 目前**刻意不存在**：自定义域名尚未注册时若写入 CNAME，GitHub Pages 会把
+`github.io` 地址重定向到一个解析不到的域名，站点直接打不开。等域名可用后：
+
+1. 注册 `sinterlang.dev`（`.dev` 由 Google Registry 运营，强制 HTTPS）。
+2. 在该域名的 DNS 服务商处添加指向 GitHub Pages 的记录：
+
+   | 类型 | 名称 | 值 |
+   | --- | --- | --- |
+   | A | `@` | `185.199.108.153` |
+   | A | `@` | `185.199.109.153` |
+   | A | `@` | `185.199.110.153` |
+   | A | `@` | `185.199.111.153` |
+   | AAAA | `@` | `2606:50c0:8000::153` |
+   | AAAA | `@` | `2606:50c0:8001::153` |
+   | AAAA | `@` | `2606:50c0:8002::153` |
+   | AAAA | `@` | `2606:50c0:8003::153` |
+   | CNAME | `www` | `eternalfuture-e38299.github.io` |
+
+   （列表可用 `curl -s https://api.github.com/meta | jq .pages` 核对。）
+3. 在 `site/CNAME` 写入一行 `sinterlang.dev`，把 `site/index.html` 里三处
+   `eternalfuture-e38299.github.io/sinterlang/` 换成 `https://sinterlang.dev/`，然后推送。
+4. `Settings → Pages → Custom domain` 填 `sinterlang.dev`，等 DNS 检查通过后勾选
+   **Enforce HTTPS**。
+
+DNS 检查失败通常意味着域名没有解析记录：`dig +short sinterlang.dev` 返回空或
+`NXDOMAIN` 就说明域名未注册或未配置 A/AAAA 记录，需要先在上面的注册商处完成解析。
 
 本地预览：
 

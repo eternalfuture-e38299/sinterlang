@@ -49,9 +49,10 @@
   `llvm-strip --strip-all` 去掉约 2 MB 的 DWARF 调试段（3.16 MB → 0.98 MB，功能不变）；
   `tool/build_release.sh` 对每个平台打包的 `sinter` / `sinterd` / `sinter-lsp` 同样剥离符号；
   `install.sh` 优先使用 `llvm-strip`，缺失时回退到 `strip`。
-- **官网改用分支部署与自定义域名**：删除 `.github/workflows/pages.yml`，改用
-  `tool/publish_site.sh` 把 `site/` 发布到 `gh-pages` 分支；`site/CNAME` 写入
-  `sinterlang.dev`，页面补充 canonical / Open Graph 元信息。
+- **官网改用 GitHub Actions 部署**：恢复 `.github/workflows/pages.yml`（`upload-pages-artifact`
+  + `deploy-pages`，`configure-pages` 带 `enablement: true` 首次自动开启 Pages）。
+  自定义域名 `sinterlang.dev` 尚未注册，因此暂不提供 `site/CNAME`——否则 `github.io`
+  地址会被重定向到无法解析的域名。README 给出注册后要添加的 A/AAAA/CNAME 记录。
 - **Windows 目标修复**：`src/sinter/src/main.sinter` 内联 C 中的 `pwd.h` / `getpwuid`
   改为仅在非 Windows 编译，Windows 下改用 `USERPROFILE` 与 `_getcwd`，13 个平台
   的发布包因此可以全部构建。
@@ -298,9 +299,12 @@
   sections (3.16 MB → 0.98 MB) without changing behaviour. `tool/build_release.sh` strips
   `sinter` / `sinterd` / `sinter-lsp` for every platform, and `install.sh` prefers
   `llvm-strip`, falling back to `strip`.
-- **Website now deploys from a branch with a custom domain**: `.github/workflows/pages.yml`
-  is gone; `tool/publish_site.sh` publishes `site/` to the `gh-pages` branch, `site/CNAME`
-  declares `sinterlang.dev`, and the page gained canonical / Open Graph metadata.
+- **Website deploys with GitHub Actions**: `.github/workflows/pages.yml` is back
+  (`upload-pages-artifact` + `deploy-pages`; `configure-pages` uses `enablement: true` so the
+  first run switches Pages to the Actions source). The custom domain `sinterlang.dev` is not
+  registered yet, so `site/CNAME` is intentionally absent — with an unresolvable custom domain
+  GitHub Pages would redirect the `github.io` URL and the site would not open. The README lists
+  the A / AAAA / CNAME records to add once the domain exists.
 - **Windows target fixed**: the embedded C in `src/sinter/src/main.sinter` compiles
   `pwd.h` / `getpwuid` only off Windows and uses `USERPROFILE` plus `_getcwd` there, so all
   13 platform packages build.
