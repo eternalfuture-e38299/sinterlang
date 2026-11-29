@@ -1,0 +1,14 @@
+module safedel
+import std
+
+class Resource(val name: str) {
+    ~Resource() { println("free " + self.name) }
+}
+
+fun main(): void {
+    val a = Resource("a")
+    val b = a
+    del a
+    del b
+    println("ok")
+}

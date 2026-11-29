@@ -44,6 +44,16 @@ pub class Option<T> : Any {
         if self.has { ret self }
         ret other
     }
+
+    /// Kotlin `takeIf` style filter on the present value.
+    pub fun filter(pred: (T) -> bool): Option<T> {
+        if self.has && pred(self.v) { ret self }
+        ret Option<T>(false, sinter_gen_blank())
+    }
+
+    /// Rust `unwrap_or` alias.
+    pub fun unwrapOr(fallback: T): T => self.getOr(fallback)
+
 }
 
 pub fun someInt(v: i64): Option<i64> => Option<i64>(true, v)

@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.url` — lightweight URL parser.
+//
+//     import std.url
+//
+//     val u = Url()
+//     if u.parse("https://example.com:8080/a/b?x=1#top") {
+//         println(u.scheme)   // https
+//         println(u.host)     // example.com
+//         println(u.port)     // 8080
+//     }
+module std.url
+
+import std
+
+pub class Url {
+    var scheme: str
+    var host: str
+    var port: i64
+    var path: str
+    var query: str
+    var fragment: str
+
+    Url() {
+        self.scheme = ""
+        self.host = ""
+        self.port = -1
+        self.path = ""
+        self.query = ""
+        self.fragment = ""
+    }
+
+    pub fun parse(s: str): bool {
+        self.scheme = ""
+        self.host = ""
+        self.port = -1
+        self.path = ""
+        self.query = ""
+        self.fragment = ""
+        if s.length() == 0 { ret false }
+        var rest = s
+        val sep = s.indexOf("://")
+        if sep >= 0 {
+            self.scheme = s.substring(0, sep)
+            rest = s.substring(sep + 3, s.length())
+        }
+        val frag = rest.indexOf("#")
+        if frag >= 0 {
+            self.fragment = rest.substring(frag + 1, rest.length())
+            rest = rest.substring(0, frag)
+        }
+        val q = rest.indexOf("?")
+        if q >= 0 {
+            self.query = rest.substring(q + 1, rest.length())
+            rest = rest.substring(0, q)
+        }
+        val slash = rest.indexOf("/")
+        if slash >= 0 {
+            self.path = rest.substring(slash, rest.length())
+            rest = rest.substring(0, slash)
+        }
+        val colon = rest.lastIndexOf(":")
+        if colon > 0 {
+            val ps = rest.substring(colon + 1, rest.length())
+            val pv = ps.toLong()
+            if pv >= 0 { self.port = pv; rest = rest.substring(0, colon) }
+        }
+        self.host = rest
+        ret self.host.length() > 0 || self.path.length() > 0
+    }
+
+    pub fun authority(): str {
+        if self.port >= 0 { ret self.host + ":" + self.port }
+        ret self.host
+    }
+
+    pub fun toString(): str {
+        var out = ""
+        if self.scheme.length() > 0 { out = out + self.scheme + "://" }
+        out = out + self.authority() + self.path
+        if self.query.length() > 0 { out = out + "?" + self.query }
+        if self.fragment.length() > 0 { out = out + "#" + self.fragment }
+        ret out
+    }
+}
+
+pub fun parseUrl(s: str): Url {
+    val u = Url()
+    u.parse(s)
+    ret u
+}

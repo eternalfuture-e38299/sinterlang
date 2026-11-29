@@ -1,0 +1,5 @@
+module api
+import std
+import secrets
+
+pub fun value(): i64 => secrets.hiddenValue() + 1

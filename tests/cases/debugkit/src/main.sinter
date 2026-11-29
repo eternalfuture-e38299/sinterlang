@@ -1,0 +1,56 @@
+module debugkit
+
+import std
+import std.debug
+import std.memory
+
+fun main(): void {
+    useStdout()
+    setLevel(levelDebug())
+    setPrefix("dbg")
+    resetCounters()
+
+    info("ready")
+    warn("careful")
+    error("broken")
+    debug("detail")
+    trace("ignored")
+
+    debugValue("answer", 42)
+    debugValue("word", "hi")
+    dumpValue(true)
+    println(hexOf("AB"))
+
+    group("work", fun (): void { info("inside") })
+    withLevel(levelOff(), fun (): void { debug("suppressed") })
+    withLevel(levelOff(), fun (): void { println(measure("timed", fun (): void {}) >= 0) })
+
+    {
+        val t = Timer("scope", levelOff())
+        println(t.elapsedMillis() >= 0)
+    }
+
+    val p = alloc(4)
+    assertNotNull(p, "alloc")
+    setLevel(levelOff())
+    dumpMemory("mem", p, 4)
+    setLevel(levelDebug())
+
+    println(check(true, "soft-ok"))
+    println(check(false, "soft-bad"))
+    assertEqual(2 + 2, 4, "arith")
+    assertNotEqual(1, 2, "diff")
+    assertNear(1.0, 1.0001, 0.001, "near")
+    assertInRange(5, 1, 9, "range")
+    require(true, "guard")
+
+    println(levelName(levelDebug()))
+    println(parseLevel("warn"))
+    println(textOf(42))
+    println(textOf(true))
+    println(count(levelError()))
+    println(count(levelDebug()))
+    println(totalCount())
+    println(assertPassed())
+    println(assertFailed())
+}

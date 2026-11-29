@@ -1,0 +1,33 @@
+module vectorcase
+import std
+import std.vector
+import std.algorithm
+import std.option
+
+fun main(): void {
+    val xs = Vector<i64>()
+    xs.pushBack(3)
+    xs.pushBack(1)
+    xs.pushBack(2)
+    println(xs.toString())
+    println(xs.size())
+    println(xs.front())
+    println(xs.back())
+    println(xs.indexOf(2))
+    xs.insert(1, 7)
+    println(xs.erase(0))
+    xs.reverse()
+    println(xs.toString())
+    println(any<i64>(xs, fun (v: i64): bool => v == 7))
+    println(all<i64>(xs, fun (v: i64): bool => v > 0))
+    println(none<i64>(xs, fun (v: i64): bool => v == 9))
+    println(sumI64(xs))
+    sortI64(xs)
+    println(xs.toString())
+    println(binarySearchI64(xs, 2))
+    val ys = map<i64, i64>(xs, fun (v: i64): i64 => v * 2)
+    println(ys.toString())
+    val zs = filter<i64>(xs, fun (v: i64): bool => v > 1)
+    println(zs.toString())
+    println(someInt(7).unwrapOr(-1))
+}

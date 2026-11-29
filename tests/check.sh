@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/check.sh —— 回归验收脚本
 #
-#   sh tests/check.sh [sinter] [sinterc]
+#   sh tests/check.sh [sinter] [sinter]
 #
 # 判定方式由目录里的文件决定，脚本里没有用例清单：
 #   examples/hello        正向：语言基础面（类、RAII、字符串、管道、when…）
@@ -19,28 +19,24 @@
 set -u
 
 SINTER=${1:-${SINTER:-/tmp/cbin/sinter}}
-SINTERC=${2:-${SINTERC:-/tmp/cbin/sinterc}}
 # 相对的编译器路径可能在子目录里执行时失效；先转绝对路径。
 case "$SINTER" in /*) ;; *) SINTER="$PWD/$SINTER" ;; esac
-case "$SINTERC" in /*) ;; *) SINTERC="$PWD/$SINTERC" ;; esac
 # SINTER_ABS_NORMALIZED
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SINTER_VERSION=$(cat "$ROOT/VERSION")
 export SINTER_VERSION
 WORK=${TMPDIR:-/tmp}/sinter_projects_$$
 
-for bin in "$SINTER" "$SINTERC"; do
+for bin in "$SINTER"; do
     if [ -f "$bin" ] && [ ! -x "$bin" ]; then
         cp "$bin" "$WORK.$(basename "$bin")" && chmod 755 "$WORK.$(basename "$bin")"
     fi
 done
 [ -x "$SINTER" ] || { echo "错误: sinter 不可执行（$SINTER）"; exit 1; }
-[ -x "$SINTERC" ] || { echo "错误: sinterc 不可执行（$SINTERC）"; exit 1; }
 
 mkdir -p "$WORK"
 # 用例被复制到 $WORK 时保留它相对 ROOT 的层级，path: 依赖才仍能解析。
 ln -s "$ROOT/packages" "$WORK/packages"
-export SINTERC
 PATH="$(dirname "$SINTER"):$PATH"
 export PATH
 
@@ -54,11 +50,12 @@ note() { printf '%s %s\n' "$1" "$2"; }
 # std 里有一批已知的 unused parameter，它们不是「生成的 C 不合法」。
 # 用 -fsyntax-only：只要语法与语义在严格 ISO C 下成立，不需要真的链接。
 check_pedantic() {
-    command -v gcc >/dev/null 2>&1 || return 0
+    pedantic_cc=${CC:-gcc}
+    command -v "$pedantic_cc" >/dev/null 2>&1 || return 0
     bad=""
     find "$1/build" -type f -name '*.c' -path '*gen*' 2>/dev/null | sort > "$1/ped_list.txt"
     while IFS= read -r f; do
-        out=$(gcc -std=c17 -pedantic-errors -fsyntax-only "$f" -I "$(dirname "$f")" 2>&1 |
+        out=$("$pedantic_cc" -std=c17 -pedantic-errors -fsyntax-only "$f" -I "$(dirname "$f")" 2>&1 |
               grep -F 'error:' | head -3)
         [ -z "$out" ] || bad="$bad
   $out"
@@ -120,6 +117,16 @@ check_one() {
     rm -rf "$dir/build"
     log="$WORK/$cname.log"
 
+    # A case may need to build a helper project first (e.g. a dynamic library
+    # that the case links against).
+    if [ -f "$dir/prebuild.sh" ]; then
+        if ! ( cd "$dir" && SINTER="$SINTER" sh ./prebuild.sh ) >>"$log" 2>&1; then
+            note "FAIL" "$cname: prebuild.sh 失败（$log）"
+            fail=$((fail + 1))
+            return
+        fi
+    fi
+
     if [ -f "$src/expect_error.txt" ]; then
         if ( cd "$dir" && "$SINTER" build -j 2 ) >"$log" 2>&1; then
             note "FAIL" "$cname: 应当被拒绝却构建成功"
@@ -180,21 +187,21 @@ done
 
 # ---- self-compiling seed ------------------------------------------------
 if [ -z "${SINTER_SKIP_SEED:-}" ] && [ -d "$ROOT/src/seed" ] && [ -f "$ROOT/tests/check_seed.sh" ]; then
-    if sh "$ROOT/tests/check_seed.sh" "$SINTER" "$SINTERC" > "$WORK/seed.log" 2>&1; then
-        note PASS "sinterc seed (self-compiling fixpoint)"
+    if sh "$ROOT/tests/check_seed.sh" "$SINTER" > "$WORK/seed.log" 2>&1; then
+        note PASS "compiler seed (self-compiling fixpoint)"
         pass=$((pass + 1))
     else
-        note FAIL "sinterc seed（$WORK/seed.log）"
+        note FAIL "compiler seed（$WORK/seed.log）"
         tail -20 "$WORK/seed.log"
         fail=$((fail + 1))
     fi
 elif [ -f "$ROOT/tests/check_seed.sh" ]; then
-    note "SKIP" "sinterc seed (缺少 src/seed 目录)"
+    note "SKIP" "compiler seed (缺少 src/seed 目录)"
 fi
 
 # ---- self-host bootstrap -------------------------------------------------
 if [ -z "${SINTER_SKIP_SELFHOST:-}" ] && [ -d "$ROOT/selfhost" ] && [ -f "$ROOT/tests/check_selfhost.sh" ]; then
-    if sh "$ROOT/tests/check_selfhost.sh" "$SINTER" "$SINTERC" > "$WORK/selfhost.log" 2>&1; then
+    if sh "$ROOT/tests/check_selfhost.sh" "$SINTER" > "$WORK/selfhost.log" 2>&1; then
         note PASS "selfhost (frontend + C backend + LSP)"
         pass=$((pass + 1))
     else

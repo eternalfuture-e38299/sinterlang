@@ -1,0 +1,11 @@
+module exhaustive_bad
+import std
+
+enum Color { Red Green }
+
+fun main(): void {
+    val c = Color.Green
+    when (c) {
+        Color.Red => println(1)
+    }
+}

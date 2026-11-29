@@ -5,6 +5,8 @@
 // These are thin syscall wrappers; the algorithms stay in Cinder modules.
 module std.sys
 
+import std.bytes
+
 import std
 
 embed C {
@@ -345,6 +347,52 @@ embed C {
         free(buf);
         return out;
     }
+    /* Byte-buffer socket API (no `str` crosses the C boundary). */
+    static uint8_t* sinter_net_take(sinter_string s, int64_t* out_len) {
+        int64_t n = s.len;
+        uint8_t* p = (uint8_t*)malloc((size_t)(n > 0 ? n : 1));
+        if (p && n > 0) memcpy(p, (const uint8_t*)s.data, (size_t)n);
+        if (out_len) *out_len = n;
+        return p;
+    }
+    int64_t sinter_net_send_bytes(int64_t fd, uint8_t* data, int64_t n) {
+        sinter_string s = sinter_string_from_buf((char*)data, n);
+        int64_t r = sinter_net_send(fd, s);
+        sinter_string_free(s);
+        return r;
+    }
+    uint8_t* sinter_net_recv_bytes(int64_t fd, int64_t max_bytes, int64_t* out_len) {
+        sinter_string s = sinter_net_recv(fd, max_bytes);
+        uint8_t* p = sinter_net_take(s, out_len);
+        sinter_string_free(s);
+        return p;
+    }
+    uint8_t* sinter_net_recv_all_bytes(int64_t fd, int64_t max_bytes, int64_t* out_len) {
+        sinter_string s = sinter_net_recv_all(fd, max_bytes);
+        uint8_t* p = sinter_net_take(s, out_len);
+        sinter_string_free(s);
+        return p;
+    }
+    uint8_t* sinter_net_recv_line_bytes(int64_t fd, int64_t* out_len) {
+        sinter_string s = sinter_net_recv_line(fd);
+        uint8_t* p = sinter_net_take(s, out_len);
+        sinter_string_free(s);
+        return p;
+    }
+
+    int64_t sinter_net_udp_send_bytes(int64_t fd, sinter_string host, int64_t port, uint8_t* data, int64_t n) {
+        sinter_string s = sinter_string_from_buf((char*)data, n);
+        int64_t r = sinter_net_udp_send_to(fd, host, port, s);
+        sinter_string_free(s);
+        return r;
+    }
+    uint8_t* sinter_net_udp_recv_bytes(int64_t fd, int64_t max_bytes, int64_t* out_len) {
+        sinter_string s = sinter_net_udp_recv_from(fd, max_bytes);
+        uint8_t* p = sinter_net_take(s, out_len);
+        sinter_string_free(s);
+        return p;
+    }
+
 }
 
 /// Bind and listen. Returns a socket descriptor, or -1 on failure.
@@ -369,3 +417,28 @@ pub fun osUdpSendTo(fd: i64, host: str, port: i64, text: str): i64 =>
 pub fun osUdpRecvFrom(fd: i64, maxBytes: i64): str => sinter_net_udp_recv_from(fd, maxBytes)
 pub fun osUdpLastPeerHost(): str => sinter_string_from_cstr(sinter_net_peer_host)
 pub fun osUdpLastPeerPort(): i64 => sinter_net_peer_port
+
+pub fun osTcpSendBytes(fd: i64, data: ByteArray): i64 => sinter_net_send_bytes(fd, data.data, data.size)
+pub fun osTcpRecvBytes(fd: i64, maxBytes: i64): ByteArray {
+    val n: i64 = 0
+    val p: *u8 = sinter_net_recv_bytes(fd, maxBytes, &n)
+    ret ByteArray(p, n, true)
+}
+pub fun osTcpRecvAllBytes(fd: i64, maxBytes: i64): ByteArray {
+    val n: i64 = 0
+    val p: *u8 = sinter_net_recv_all_bytes(fd, maxBytes, &n)
+    ret ByteArray(p, n, true)
+}
+pub fun osTcpRecvLineBytes(fd: i64): ByteArray {
+    val n: i64 = 0
+    val p: *u8 = sinter_net_recv_line_bytes(fd, &n)
+    ret ByteArray(p, n, true)
+}
+
+pub fun osUdpSendBytes(fd: i64, host: str, port: i64, data: ByteArray): i64 =>
+    sinter_net_udp_send_bytes(fd, host, port, data.data, data.size)
+pub fun osUdpRecvBytes(fd: i64, maxBytes: i64): ByteArray {
+    val n: i64 = 0
+    val p: *u8 = sinter_net_udp_recv_bytes(fd, maxBytes, &n)
+    ret ByteArray(p, n, true)
+}

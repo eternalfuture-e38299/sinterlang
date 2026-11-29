@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+//
+// Strict C checks on top of the self-hosted C99 lexer.  It builds a lightweight
+// symbol table (functions, variables, types, record fields) and reports uses of
+// names that were never declared.  The checker is conservative: when a type is
+// unknown it does not guess, so external headers do not produce noise.
+module csem
+
+import std
+import std.list
+import std.string
+import cfront
+
+pub class CSym {
+    var name: str
+    var kind: str
+    var typeText: str
+    var scope: str
+    var line: i64
+    var col: i64
+    var endLine: i64
+    var endCol: i64
+
+    CSym(n: str, k: str, t: str, s: str, l: i64, c: i64) {
+        self.name = cloneText(n)
+        self.kind = cloneText(k)
+        self.typeText = cloneText(t)
+        self.scope = cloneText(s)
+        self.line = l
+        self.col = c
+        self.endLine = l
+        self.endCol = c + n.length()
+    }
+}
+
+pub class CDiag {
+    var line: i64
+    var col: i64
+    var msg: str
+
+    CDiag(l: i64, c: i64, m: str) {
+        self.line = l
+        self.col = c
+        self.msg = cloneText(m)
+    }
+}
+
+@no_raii
+fun hasName(xs: List<str>, s: str): bool {
+    var i: i64 = 0
+    while i < xs.size() {
+        if xs.get(i) == s { ret true }
+        i = i + 1
+    }
+    ret false
+}
+
+@no_raii
+fun addName(xs: List<str>, s: str): void {
+    if s.length() == 0 || hasName(xs, s) { ret }
+    xs.add(cloneText(s))
+}
+
+@no_raii
+fun key2(a: str, b: str): str => cloneText(a) + "|" + cloneText(b)
+
+@no_raii
+fun key3(a: str, b: str, c: str): str => cloneText(a) + "|" + cloneText(b) + "|" + cloneText(c)
+
+@no_raii
+fun isTypeWord(w: str): bool {
+    if w == "void" || w == "char" || w == "short" || w == "int" || w == "long" { ret true }
+    if w == "float" || w == "double" || w == "signed" || w == "unsigned" || w == "_Bool" { ret true }
+    if w == "_Complex" || w == "_Imaginary" || w == "struct" || w == "union" || w == "enum" { ret true }
+    if w == "const" || w == "volatile" || w == "restrict" || w == "typedef" { ret true }
+    if w == "extern" || w == "static" || w == "auto" || w == "register" || w == "inline" { ret true }
+    ret false
+}
+
+@no_raii
+fun isDeclEnd(w: str): bool {
+    ret w == ";" || w == "," || w == "=" || w == "[" || w == ":" || w == ")"
+}
+
+/// Names that are always available in C translation units.  Keeping this list
+/// explicit is what makes `ccheck` useful: an unknown call is reported, while
+/// standard library calls from an #include are accepted.
+@no_raii
+fun isBuiltinName(w: str): bool {
+    if w == "NULL" || w == "true" || w == "false" || w == "EOF" { ret true }
+    if w == "stdin" || w == "stdout" || w == "stderr" || w == "errno" { ret true }
+    if w == "printf" || w == "fprintf" || w == "sprintf" || w == "snprintf" || w == "vprintf" { ret true }
+    if w == "scanf" || w == "fscanf" || w == "sscanf" || w == "puts" || w == "fputs" { ret true }
+    if w == "putchar" || w == "getchar" || w == "fgetc" || w == "fputc" || w == "fgets" { ret true }
+    if w == "malloc" || w == "calloc" || w == "realloc" || w == "free" || w == "alloca" { ret true }
+    if w == "memcpy" || w == "memmove" || w == "memset" || w == "memcmp" || w == "strlen" { ret true }
+    if w == "strcpy" || w == "strncpy" || w == "strcat" || w == "strncat" || w == "strcmp" { ret true }
+    if w == "strncmp" || w == "strchr" || w == "strrchr" || w == "strstr" || w == "strdup" { ret true }
+    if w == "strtol" || w == "strtoul" || w == "strtoll" || w == "strtod" || w == "atoi" { ret true }
+    if w == "atol" || w == "atof" || w == "abort" || w == "exit" || w == "atexit" { ret true }
+    if w == "assert" || w == "qsort" || w == "bsearch" || w == "abs" || w == "labs" { ret true }
+    if w == "sqrt" || w == "pow" || w == "floor" || w == "ceil" || w == "fabs" || w == "round" { ret true }
+    if w == "sin" || w == "cos" || w == "tan" || w == "log" || w == "exp" { ret true }
+    if w == "time" || w == "clock" || w == "rand" || w == "srand" || w == "difftime" { ret true }
+    if w == "isdigit" || w == "isalpha" || w == "isalnum" || w == "isspace" || w == "ispunct" { ret true }
+    if w == "toupper" || w == "tolower" || w == "fopen" || w == "fclose" || w == "fflush" { ret true }
+    if w == "fread" || w == "fwrite" || w == "ftell" || w == "fseek" || w == "rewind" { ret true }
+    if w == "perror" || w == "strerror" || w == "system" || w == "getenv" || w == "setenv" { ret true }
+    if w == "open" || w == "close" || w == "read" || w == "write" || w == "lseek" { ret true }
+    if w == "unlink" || w == "mkdir" || w == "rmdir" || w == "opendir" || w == "readdir" { ret true }
+    if w == "socket" || w == "bind" || w == "listen" || w == "accept" || w == "connect" { ret true }
+    if w == "send" || w == "recv" || w == "setsockopt" || w == "inet_pton" { ret true }
+    if w == "va_start" || w == "va_arg" || w == "va_end" || w == "setjmp" || w == "longjmp" { ret true }
+    if w == "offsetof" || w == "atomic_load" || w == "atomic_store" { ret true }
+    if w.startsWith("sinter_") || w.startsWith("std_") || w.startsWith("snt_") { ret true }
+    ret false
+}
+
+pub class CSem {
+    var toks: CTokens
+    var syms: List<CSym>
+    var diags: List<CDiag>
+    var types: List<str>
+    var records: List<str>
+    var fields: List<str>
+    var enumValues: List<str>
+    var globals: List<str>
+    var funcs: List<str>
+    var locals: List<str>
+    var varTypes: List<str>
+    var usedIdx: List<i64>
+
+    CSem(tokens: CTokens) {
+        self.toks = tokens
+        self.syms = List<CSym>()
+        self.diags = List<CDiag>()
+        self.types = List<str>()
+        self.records = List<str>()
+        self.fields = List<str>()
+        self.enumValues = List<str>()
+        self.globals = List<str>()
+        self.funcs = List<str>()
+        self.locals = List<str>()
+        self.varTypes = List<str>()
+        self.usedIdx = List<i64>()
+    }
+
+    @no_raii
+    fun diag(i: i64, msg: str): void {
+        self.diags.add(CDiag(self.toks.line(i), self.toks.col(i), msg))
+    }
+
+    @no_raii
+    fun addSym(i: i64, name: str, kind: str, typeText: str, scope: str): void {
+        self.syms.add(CSym(name, kind, typeText, scope, self.toks.line(i), self.toks.col(i)))
+    }
+
+    @no_raii
+    fun isIdent(i: i64): bool {
+        if i < 0 || i >= self.toks.size() { ret false }
+        ret self.toks.kind(i) == CTokKind.Ident
+    }
+
+    @no_raii
+    fun textAt(i: i64): str {
+        if i < 0 || i >= self.toks.size() { ret "" }
+        ret self.toks.text(i)
+    }
+
+    @no_raii
+    fun isKnownType(w: str): bool => isTypeWord(w) || hasName(self.types, w) || hasName(self.records, w)
+
+    @no_raii
+    fun markUsed(i: i64): void {
+        if self.usedIdx.indexOf(i) < 0 { self.usedIdx.add(i) }
+    }
+
+    @no_raii
+    fun wasUsed(i: i64): bool => self.usedIdx.indexOf(i) >= 0
+
+    /// First pass: typedef names and record declarations.
+    @no_raii
+    fun collectTypes(): void {
+        var i: i64 = 0
+        while i < self.toks.size() {
+            val w = self.textAt(i)
+            if w == "typedef" {
+                var j = i + 1
+                var last = ""
+                while j < self.toks.size() && self.textAt(j) != ";" && self.textAt(j) != "{" {
+                    if self.isIdent(j) && !isTypeWord(self.textAt(j)) { last = self.textAt(j) }
+                    j = j + 1
+                }
+                if last.length() > 0 {
+                    addName(self.types, last)
+                    self.addSym(i, last, "type", "typedef", "")
+                    self.markUsed(i)
+                }
+            }
+            if ((w == "struct" || w == "union" || w == "enum") && self.isIdent(i + 1) && self.textAt(i + 2) == "{") {
+                val rname = self.textAt(i + 1)
+                addName(self.records, rname)
+                addName(self.types, rname)
+                self.addSym(i + 1, rname, "type", w, "")
+                self.markUsed(i + 1)
+                var depth: i64 = 1
+                var j = i + 3
+                while j < self.toks.size() && depth > 0 {
+                    val t = self.textAt(j)
+                    if t == "{" { depth = depth + 1 }
+                    else if t == "}" { depth = depth - 1 }
+                    if depth == 1 && self.isIdent(j) {
+                        val nxt = self.textAt(j + 1)
+                        if w == "enum" {
+                            if nxt == "," || nxt == "=" || nxt == "}" {
+                                addName(self.enumValues, self.textAt(j))
+                                self.addSym(j, self.textAt(j), "enum", rname, "")
+                                self.markUsed(j)
+                            }
+                        } else if isDeclEnd(nxt) {
+                            addName(self.fields, key2(rname, self.textAt(j)))
+                            self.addSym(j, self.textAt(j), "field", rname, rname)
+                            self.markUsed(j)
+                        } else if self.isIdent(j + 1) && isDeclEnd(self.textAt(j + 2)) {
+                            addName(self.fields, key2(rname, self.textAt(j + 1)))
+                            self.addSym(j + 1, self.textAt(j + 1), "field", rname, rname)
+                            self.markUsed(j + 1)
+                        }
+                    }
+                    j = j + 1
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    /// Second pass: top-level function and variable declarations.
+    @no_raii
+    fun collectGlobals(): void {
+        var depth: i64 = 0
+        var i: i64 = 0
+        while i < self.toks.size() {
+            val w = self.textAt(i)
+            if w == "{" { depth = depth + 1 }
+            else if w == "}" { depth = depth - 1 }
+            if depth == 0 && self.isIdent(i) && !self.wasUsed(i) {
+                val nxt = self.textAt(i + 1)
+                val prv = self.textAt(i - 1)
+                if nxt == "(" && prv != "." && prv != "->" {
+                    addName(self.funcs, self.textAt(i))
+                    self.addSym(i, self.textAt(i), "fun", prv, "")
+                } else if !isBuiltinName(self.textAt(i)) && !self.isKnownType(self.textAt(i)) && isDeclEnd(nxt) && (self.isIdent(i - 1) || prv == "*" || isTypeWord(prv)) {
+                    addName(self.globals, self.textAt(i))
+                    self.addSym(i, self.textAt(i), "var", prv, "")
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    @no_raii
+    fun localDeclAt(i: i64): void {
+        var j = i + 1
+        var typeText = self.textAt(i) + ""
+        while j < self.toks.size() && self.textAt(j) != ";" && self.textAt(j) != "{" {
+            val w = self.textAt(j)
+            if self.isIdent(j) && !self.isKnownType(w) {
+                if isDeclEnd(self.textAt(j + 1)) {
+                    val name = self.textAt(j)
+                    addName(self.locals, name)
+                    self.addSym(j, name, "var", typeText, "local")
+                    addName(self.varTypes, key2("local", key2(name, typeText)))
+                    self.markUsed(j)
+                } else if self.isIdent(j + 1) && isDeclEnd(self.textAt(j + 2)) {
+                    val name = self.textAt(j + 1)
+                    addName(self.locals, name)
+                    self.addSym(j + 1, name, "var", typeText, "local")
+                    addName(self.varTypes, key2("local", key2(name, typeText)))
+                    self.markUsed(j + 1)
+                }
+            }
+            if w != "*" && w != "(" && w != ")" { typeText = typeText + " " + w }
+            j = j + 1
+        }
+    }
+
+    @no_raii
+    fun typeOfVar(name: str): str {
+        var i: i64 = 0
+        while i < self.varTypes.size() {
+            val k = self.varTypes.get(i)
+            val parts = splitKey(k)
+            if parts.size() >= 3 && parts.get(1) == name { ret parts.get(2) }
+            i = i + 1
+        }
+        ret ""
+    }
+
+    @no_raii
+    fun baseVarAt(i: i64): str {
+        var j = i - 1
+        var guard: i64 = 0
+        while j >= 0 && guard < 32 {
+            val w = self.textAt(j)
+            if self.isIdent(j) { ret w }
+            if w != "." && w != "->" && w != "]" && w != ")" { ret "" }
+            j = j - 1
+            guard = guard + 1
+        }
+        ret ""
+    }
+
+    @no_raii
+    fun isRecordType(t: str): str {
+        var i: i64 = 0
+        while i < self.records.size() {
+            if self.records.get(i).length() > 0 && t.indexOf(self.records.get(i)) >= 0 { ret cloneText(self.records.get(i)) }
+            i = i + 1
+        }
+        ret ""
+    }
+
+    @no_raii
+    fun checkBody(from: i64, to: i64, scope: str): void {
+        var i = from
+        while i <= to && i < self.toks.size() {
+            val w = self.textAt(i)
+            val prv = self.textAt(i - 1)
+            if self.isIdent(i) && !self.wasUsed(i) {
+                if (prv == "." || prv == "->") {
+                    val base = self.baseVarAt(i)
+                    val bt = self.isRecordType(self.typeOfVar(base))
+                    if bt.length() > 0 && !hasName(self.fields, key2(bt, w)) {
+                        self.diag(i, "unknown member '" + w + "' in '" + bt + "'")
+                    }
+                    self.markUsed(i)
+                } else if self.textAt(i + 1) == "(" {
+                    if !hasName(self.funcs, w) && !isBuiltinName(w) && !hasName(self.locals, w) {
+                        self.diag(i, "unknown function '" + w + "'")
+                    }
+                    self.markUsed(i)
+                } else if self.textAt(i + 1) == ":" && self.textAt(i - 2) != "?" {
+                    self.markUsed(i)
+                } else if !hasName(self.locals, w) && !hasName(self.globals, w) && !hasName(self.funcs, w) && !hasName(self.enumValues, w) && !hasName(self.types, w) && !isBuiltinName(w) {
+                    self.diag(i, "unknown variable '" + w + "'")
+                    self.markUsed(i)
+                }
+            } else if ((self.toks.kind(i) == CTokKind.Keyword && isTypeWord(w)) || hasName(self.types, w)) {
+                if self.isIdent(i + 1) && !self.wasUsed(i + 1) {
+                    self.localDeclAt(i)
+                    self.markUsed(i)
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    /// Third pass: function definitions, parameters and local uses.
+    @no_raii
+    fun checkFunctions(): void {
+        var i: i64 = 0
+        while i < self.toks.size() {
+            if self.isIdent(i) && self.textAt(i + 1) == "(" && !self.wasUsed(i) {
+                val fname = self.textAt(i)
+                var depth: i64 = 1
+                var j = i + 2
+                while j < self.toks.size() && depth > 0 {
+                    if self.textAt(j) == "(" { depth = depth + 1 }
+                    else if self.textAt(j) == ")" { depth = depth - 1 }
+                    if depth == 1 && self.isIdent(j) && isDeclEnd(self.textAt(j + 1)) && !self.isKnownType(self.textAt(j)) {
+                        addName(self.locals, self.textAt(j))
+                        self.addSym(j, self.textAt(j), "param", self.textAt(j - 1), fname)
+                        addName(self.varTypes, key2("local", key2(self.textAt(j), self.textAt(j - 1))))
+                        self.markUsed(j)
+                    }
+                    j = j + 1
+                }
+                if depth == 0 && self.textAt(j) == "{" {
+                    var bodyDepth: i64 = 1
+                    var k = j + 1
+                    while k < self.toks.size() && bodyDepth > 0 {
+                        if self.textAt(k) == "{" { bodyDepth = bodyDepth + 1 }
+                        else if self.textAt(k) == "}" { bodyDepth = bodyDepth - 1 }
+                        k = k + 1
+                    }
+                    self.checkBody(j + 1, k - 2, fname)
+                    i = k
+                    continue
+                }
+                self.markUsed(i)
+            }
+            i = i + 1
+        }
+    }
+
+    @no_raii
+    fun run(): void {
+        self.collectTypes()
+        self.collectGlobals()
+        self.checkFunctions()
+    }
+
+    @no_raii
+    pub fun diagCount(): i64 => self.diags.size()
+    @no_raii
+    pub fun symbolCount(): i64 => self.syms.size()
+}
+
+@no_raii
+fun splitKey(k: str): List<str> {
+    val out = List<str>()
+    var start: i64 = 0
+    var i: i64 = 0
+    while i <= k.length() {
+        if i == k.length() || k.at(i) == 124 {
+            out.add(k.substring(start, i))
+            start = i + 1
+        }
+        i = i + 1
+    }
+    ret out
+}
+
+/// Check C source strictly.  Syntax diagnostics from `parseC` are reported by
+/// the caller; this pass adds missing function/variable/member checks.
+@no_raii
+pub fun checkCStrict(src: str): CSem {
+    val sem = CSem(lexC(src))
+    sem.run()
+    ret sem
+}
+
+@no_raii
+pub fun checkCStrictTokens(toks: CTokens): CSem {
+    val sem = CSem(toks)
+    sem.run()
+    ret sem
+}

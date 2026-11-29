@@ -1,0 +1,504 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+//
+// C language support for sinter-lsp.  C documents are parsed with `cfront`
+// and strictly checked with `csem`; the resulting symbol table drives
+// diagnostics, symbols, hover, definition, references and completion.
+module csrv
+
+import std
+import std.io
+import std.string
+import std.hashmap
+import std.json
+import cfront
+import cparse
+import csem
+
+pub class CDoc {
+    var uri: str
+    var text: str
+    var version: i64
+    var unit: CUnit
+    var toks: CTokens
+    var sem: CSem
+    var valid: bool
+
+    CDoc() {
+        self.uri = ""
+        self.text = ""
+        self.version = 0
+        self.unit = CUnit()
+        self.toks = CTokens()
+        self.sem = checkCStrict("")
+        self.valid = false
+    }
+}
+
+@no_raii
+fun send(msg: str): void {
+    write("Content-Length: " + fromInt(msg.length()) + "\r\n\r\n")
+    write(msg)
+}
+
+@no_raii
+fun jquote(s: str): str {
+    val sb = StringBuilder()
+    sb.appendByte(34u8)
+    var i: i64 = 0
+    while i < s.length() {
+        val c = s.at(i)
+        if c == 34 { sb.append("\\\"") }
+        else if c == 92 { sb.append("\\\\") }
+        else if c == 10 { sb.append("\\n") }
+        else if c == 13 { sb.append("\\r") }
+        else if c == 9 { sb.append("\\t") }
+        else if c < 32 { sb.append(" ") }
+        else { sb.appendByte((c % 256) as u8) }
+        i = i + 1
+    }
+    sb.appendByte(34u8)
+    ret sb.toString()
+}
+
+@no_raii
+fun idText(req: Json, idn: i64): str {
+    if idn < 0 { ret "null" }
+    if req.isString(idn) { ret jquote(req.asString(idn)) }
+    ret req.asString(idn)
+}
+
+@no_raii
+fun sendResult(req: Json, idn: i64, result: str): void {
+    send("{\"jsonrpc\":\"2.0\",\"id\":" + idText(req, idn) + ",\"result\":" + result + "}")
+}
+
+@no_raii
+fun field(node: i64, key: str, doc: Json): i64 {
+    if node < 0 { ret -1 }
+    ret doc.get(node, key)
+}
+
+@no_raii
+fun utf16Col(line: str, units: i64): i64 {
+    if units <= 0 { ret 0 }
+    var i: i64 = 0
+    var u: i64 = 0
+    while i < line.length() && u < units {
+        val c = line.at(i)
+        var n: i64 = 1
+        if c >= 128 { n = 2 }
+        if c >= 2048 { n = 3 }
+        i = i + n
+        u = u + 1
+    }
+    ret i
+}
+
+@no_raii
+pub fun offsetOf(text: str, line0: i64, char0: i64): i64 {
+    var line: i64 = 0
+    var start: i64 = 0
+    var i: i64 = 0
+    while i <= text.length() {
+        if i == text.length() || text.at(i) == 10 {
+            if line == line0 { ret start + utf16Col(text.substring(start, i), char0) }
+            line = line + 1
+            start = i + 1
+        }
+        i = i + 1
+    }
+    ret text.length()
+}
+
+/// Apply LSP contentChanges in the order received, updating offsets each time.
+@no_raii
+pub fun applyChanges(text: str, changes: i64, req: Json): str {
+    var out = text + ""
+    var i: i64 = 0
+    while i < req.size(changes) {
+        val ch = req.indexAt(changes, i)
+        val full = req.getString(ch, "text", "")
+        val rng = field(ch, "range", req)
+        if rng < 0 {
+            out = full
+        } else {
+            val s = field(rng, "start", req)
+            val e = field(rng, "end", req)
+            val so = offsetOf(out, req.getInt(s, "line", 0), req.getInt(s, "character", 0))
+            val eo = offsetOf(out, req.getInt(e, "line", 0), req.getInt(e, "character", 0))
+            if so <= eo && eo <= out.length() {
+                out = out.substring(0, so) + full + out.substring(eo, out.length())
+            }
+        }
+        i = i + 1
+    }
+    ret out
+}
+
+pub class CState {
+    var docs: List<CDoc>
+    var byUri: HashMap<str, i64>
+
+    CState() {
+        self.docs = List<CDoc>()
+        self.byUri = HashMap<str, i64>()
+    }
+
+    @no_raii
+    pub fun has(uri: str): bool => self.byUri.containsKey(uri)
+
+    @no_raii
+    pub fun isCName(uri: str): bool {
+        if uri.endsWith(".c") || uri.endsWith(".h") { ret true }
+        if uri.endsWith(".cc") || uri.endsWith(".cpp") || uri.endsWith(".hpp") { ret true }
+        ret false
+    }
+
+    @no_raii
+    pub fun at(uri: str): CDoc {
+        if self.byUri.containsKey(uri) {
+            val i = self.byUri.get(uri)
+            if i >= 0 && i < self.docs.size() { ret self.docs.get(i) }
+        }
+        ret CDoc()
+    }
+
+    @no_raii
+    pub fun update(uri: str, text: str, version: i64): void {
+        var d = self.at(uri)
+        if !d.valid {
+            d = CDoc()
+            d.uri = cloneText(uri)
+            self.docs.add(d)
+            self.byUri.put(cloneText(uri), self.docs.size() - 1)
+        }
+        d.text = cloneText(text)
+        d.version = version
+        d.unit = parseC(text)
+        d.toks = lexC(text)
+        d.sem = checkCStrictTokens(d.toks)
+        d.valid = true
+    }
+
+    @no_raii
+    pub fun close(uri: str): void {
+        if !self.byUri.containsKey(uri) { ret }
+        val i = self.byUri.get(uri)
+        if i >= 0 && i < self.docs.size() { self.docs.get(i).valid = false }
+        self.byUri.remove(uri)
+    }
+
+    @no_raii
+    fun isIdentChar(c: i64): bool {
+        if c >= 48 && c <= 57 { ret true }
+        if c >= 65 && c <= 90 { ret true }
+        if c >= 97 && c <= 122 { ret true }
+        ret c == 95
+    }
+
+    /// Identifier under an LSP position, independent of the symbol table.
+    @no_raii
+    pub fun wordAt(text: str, line0: i64, char0: i64): str {
+        val at = offsetOf(text, line0, char0)
+        if at < 0 || at > text.length() { ret "" }
+        var start = at
+        while start > 0 && isIdentChar(text.at(start - 1)) { start = start - 1 }
+        var end = at
+        while end < text.length() && isIdentChar(text.at(end)) { end = end + 1 }
+        if end <= start { ret "" }
+        ret cloneText(text.substring(start, end))
+    }
+
+    /// Prefer the declaration most useful at a use site: type, function,
+    /// field, variable, parameter, then enum value.
+    @no_raii
+    pub fun findSym(d: CDoc, name: str): CSym {
+        var best = CSym("", "", "", "", 0, 0)
+        var bestRank: i64 = 99
+        var i: i64 = 0
+        while i < d.sem.syms.size() {
+            val s = d.sem.syms.get(i)
+            if s.name == name {
+                var rank: i64 = 99
+                if s.kind == "type" { rank = 0 }
+                else if s.kind == "fun" { rank = 1 }
+                else if s.kind == "field" { rank = 2 }
+                else if s.kind == "var" { rank = 3 }
+                else if s.kind == "param" { rank = 4 }
+                else if s.kind == "enum" { rank = 5 }
+                if rank < bestRank || (rank == bestRank && best.line > 0 && s.line < best.line) {
+                    best = s
+                    bestRank = rank
+                }
+            }
+            i = i + 1
+        }
+        ret best
+    }
+
+    @no_raii
+    fun tokenRange(j: Json, d: CDoc, i: i64): i64 {
+        val w = d.toks.text(i)
+        ret jrange(j, d.toks.line(i) - 1, d.toks.col(i) - 1,
+                   d.toks.line(i) - 1, d.toks.col(i) - 1 + w.length())
+    }
+
+    @no_raii
+    fun symbolDetail(d: CDoc, s: CSym): str {
+        if s.kind == "fun" {
+            var retType = "void"
+            var i: i64 = 0
+            while i < d.unit.funcCount() {
+                if d.unit.func_names.get(i) == s.name { retType = cloneText(d.unit.func_rets.get(i)); break }
+                i = i + 1
+            }
+            var params = ""
+            i = 0
+            while i < d.unit.func_params.size() && i < d.unit.func_names.size() {
+                if d.unit.func_names.get(i) == s.name { params = fromInt(d.unit.func_params.get(i)); break }
+                i = i + 1
+            }
+            ret "fun " + s.name + "(" + params + "): " + retType
+        }
+        if s.kind == "var" || s.kind == "param" { ret s.name + ": " + s.typeText }
+        if s.kind == "field" { ret s.name + ": " + s.scope }
+        ret s.name
+    }
+
+    @no_raii
+    fun jrange(j: Json, line0: i64, col0: i64, endLine0: i64, endCol0: i64): i64 {
+        val r = j.objectValue()
+        val st = j.objectValue()
+        val en = j.objectValue()
+        j.put(r, "start", st)
+        j.put(r, "end", en)
+        j.putInt(st, "line", line0)
+        j.putInt(st, "character", col0)
+        j.putInt(en, "line", endLine0)
+        j.putInt(en, "character", endCol0)
+        ret r
+    }
+
+    @no_raii
+    fun symRange(j: Json, s: CSym): i64 {
+        ret jrange(j, s.line - 1, s.col - 1, s.line - 1, s.endCol - 1)
+    }
+
+    @no_raii
+    pub fun publish(uri: str): void {
+        val d = self.at(uri)
+        if !d.valid { ret }
+        val j = Json()
+        val o = j.objectValue()
+        j.putString(o, "jsonrpc", "2.0")
+        j.putString(o, "method", "textDocument/publishDiagnostics")
+        val p = j.objectValue()
+        j.put(o, "params", p)
+        j.putString(p, "uri", uri)
+        j.putInt(p, "version", d.version)
+        val arr = j.arrayValue()
+        var i: i64 = 0
+        while i < d.unit.diagCount() {
+            val x = j.objectValue()
+            j.put(x, "range", jrange(j, d.unit.diag_lines.get(i) - 1, d.unit.diag_cols.get(i) - 1, d.unit.diag_lines.get(i) - 1, d.unit.diag_cols.get(i)))
+            j.putInt(x, "severity", 1)
+            j.putString(x, "source", "cfront")
+            j.putString(x, "message", d.unit.diag_msgs.get(i))
+            j.add(arr, x)
+            i = i + 1
+        }
+        i = 0
+        while i < d.sem.diagCount() {
+            val dg = d.sem.diags.get(i)
+            val x = j.objectValue()
+            j.put(x, "range", jrange(j, dg.line - 1, dg.col - 1, dg.line - 1, dg.col - 1 + dg.msg.length()))
+            j.putInt(x, "severity", 1)
+            j.putString(x, "source", "csem")
+            j.putString(x, "message", dg.msg)
+            j.add(arr, x)
+            i = i + 1
+        }
+        j.put(p, "diagnostics", arr)
+        send(j.compact())
+    }
+
+    @no_raii
+    pub fun diagnostic(req: Json, idn: i64, params: i64): void {
+        val td = field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val d = self.at(uri)
+        val j = Json()
+        val o = j.objectValue()
+        j.putInt(o, "kind", 1)
+        val arr = j.arrayValue()
+        if d.valid {
+            var i: i64 = 0
+            while i < d.unit.diagCount() {
+                val x = j.objectValue()
+                j.put(x, "range", jrange(j, d.unit.diag_lines.get(i) - 1, d.unit.diag_cols.get(i) - 1,
+                                         d.unit.diag_lines.get(i) - 1, d.unit.diag_cols.get(i)))
+                j.putInt(x, "severity", 1)
+                j.putString(x, "source", "cfront")
+                j.putString(x, "message", d.unit.diag_msgs.get(i))
+                j.add(arr, x)
+                i = i + 1
+            }
+            i = 0
+            while i < d.sem.diagCount() {
+                val dg = d.sem.diags.get(i)
+                val x = j.objectValue()
+                j.put(x, "range", jrange(j, dg.line - 1, dg.col - 1, dg.line - 1, dg.col - 1 + dg.msg.length()))
+                j.putInt(x, "severity", 1)
+                j.putString(x, "source", "csem")
+                j.putString(x, "message", dg.msg)
+                j.add(arr, x)
+                i = i + 1
+            }
+        }
+        j.put(o, "diagnostics", arr)
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    pub fun documentSymbol(req: Json, idn: i64, params: i64): void {
+        val td = field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val d = self.at(uri)
+        val j = Json()
+        val arr = j.arrayValue()
+        if d.valid {
+            var i: i64 = 0
+            while i < d.sem.syms.size() {
+                val s = d.sem.syms.get(i)
+                if s.kind == "param" { i = i + 1; continue }
+                val x = j.objectValue()
+                j.putString(x, "name", s.name)
+                var kind: i64 = 13
+                if s.kind == "fun" { kind = 12 }
+                else if s.kind == "type" { kind = 5 }
+                else if s.kind == "enum" { kind = 20 }
+                else if s.kind == "field" { kind = 8 }
+                j.putInt(x, "kind", kind)
+                j.putString(x, "detail", self.symbolDetail(d, s))
+                j.put(x, "range", self.symRange(j, s))
+                j.put(x, "selectionRange", self.symRange(j, s))
+                j.add(arr, x)
+                i = i + 1
+            }
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    pub fun hover(req: Json, idn: i64, params: i64): void {
+        val td = field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = field(params, "position", req)
+        val d = self.at(uri)
+        var s = CSym("", "", "", "", 0, 0)
+        if d.valid {
+            val word = self.wordAt(d.text, req.getInt(pos, "line", 0), req.getInt(pos, "character", 0))
+            if word.length() > 0 { s = self.findSym(d, word) }
+        }
+        if s.name.length() == 0 { sendResult(req, idn, "null"); ret }
+        val j = Json()
+        val o = j.objectValue()
+        val contents = j.objectValue()
+        j.putString(contents, "kind", "markdown")
+        j.putString(contents, "value", "```c\n" + self.symbolDetail(d, s) + "\n```")
+        j.put(o, "contents", contents)
+        j.put(o, "range", self.symRange(j, s))
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    pub fun definition(req: Json, idn: i64, params: i64): void {
+        val td = field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = field(params, "position", req)
+        val d = self.at(uri)
+        var s = CSym("", "", "", "", 0, 0)
+        if d.valid {
+            val word = self.wordAt(d.text, req.getInt(pos, "line", 0), req.getInt(pos, "character", 0))
+            if word.length() > 0 { s = self.findSym(d, word) }
+        }
+        if s.name.length() == 0 { sendResult(req, idn, "null"); ret }
+        val j = Json()
+        val o = j.objectValue()
+        j.putString(o, "uri", uri)
+        j.put(o, "range", self.symRange(j, s))
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    pub fun references(req: Json, idn: i64, params: i64): void {
+        val td = field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = field(params, "position", req)
+        val d = self.at(uri)
+        val j = Json()
+        val arr = j.arrayValue()
+        if d.valid {
+            val word = self.wordAt(d.text, req.getInt(pos, "line", 0), req.getInt(pos, "character", 0))
+            if word.length() > 0 {
+                var i: i64 = 0
+                while i < d.toks.size() {
+                    if d.toks.kind(i) == CTokKind.Ident && d.toks.text(i) == word {
+                        val o = j.objectValue()
+                        j.putString(o, "uri", uri)
+                        j.put(o, "range", self.tokenRange(j, d, i))
+                        j.add(arr, o)
+                    }
+                    i = i + 1
+                }
+            }
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    pub fun completion(req: Json, idn: i64, params: i64): void {
+        val td = field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val d = self.at(uri)
+        val j = Json()
+        val arr = j.arrayValue()
+        val seen = HashMap<str, i64>()
+        if d.valid {
+            var i: i64 = 0
+            while i < d.sem.syms.size() {
+                val s = d.sem.syms.get(i)
+                if !seen.containsKey(s.name) {
+                    seen.put(cloneText(s.name), 1)
+                    val o = j.objectValue()
+                    j.putString(o, "label", s.name)
+                    var kind: i64 = 6
+                    if s.kind == "fun" { kind = 3 }
+                    else if s.kind == "type" { kind = 7 }
+                    else if s.kind == "field" { kind = 5 }
+                    else if s.kind == "enum" { kind = 20 }
+                    j.putInt(o, "kind", kind)
+                    j.putString(o, "detail", self.symbolDetail(d, s))
+                    j.add(arr, o)
+                }
+                i = i + 1
+            }
+        }
+        val words = List<str>()
+        words.add("if"); words.add("else"); words.add("for"); words.add("while")
+        words.add("return"); words.add("struct"); words.add("union"); words.add("enum")
+        words.add("typedef"); words.add("const"); words.add("static"); words.add("void")
+        var i: i64 = 0
+        while i < words.size() {
+            if !seen.containsKey(words.get(i)) {
+                val o = j.objectValue()
+                j.putString(o, "label", words.get(i))
+                j.putInt(o, "kind", 14)
+                j.add(arr, o)
+            }
+            i = i + 1
+        }
+        sendResult(req, idn, j.compact())
+    }
+}

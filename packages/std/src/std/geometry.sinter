@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.geometry` — small value-semantic vector types for games and graphics.
+//
+//     import std.geometry
+//
+//     val a = Vec2(1.0, 2.0)
+//     val b = Vec2(3.0, 4.0)
+//     println(a + b)          // Vec2(x=4, y=6)
+//     println(a.dot(b))       // 11
+module std.geometry
+
+import std
+
+embed C {
+    double sqrt(double);
+    static double sinter_geo_len2(double x, double y) { return sqrt(x * x + y * y); }
+    static double sinter_geo_len3(double x, double y, double z) { return sqrt(x * x + y * y + z * z); }
+}
+
+pub struct Vec2(val x: f64, val y: f64) {
+    operator fun plus(o: Vec2): Vec2 => Vec2(self.x + o.x, self.y + o.y)
+    operator fun minus(o: Vec2): Vec2 => Vec2(self.x - o.x, self.y - o.y)
+    operator fun times(k: f64): Vec2 => Vec2(self.x * k, self.y * k)
+    pub fun dot(o: Vec2): f64 => self.x * o.x + self.y * o.y
+    pub fun length(): f64 => sinter_geo_len2(self.x, self.y)
+    pub fun normalized(): Vec2 {
+        val n = self.length()
+        if n == 0.0 { ret Vec2(0.0, 0.0) }
+        ret Vec2(self.x / n, self.y / n)
+    }
+}
+
+pub struct Vec3(val x: f64, val y: f64, val z: f64) {
+    operator fun plus(o: Vec3): Vec3 => Vec3(self.x + o.x, self.y + o.y, self.z + o.z)
+    operator fun minus(o: Vec3): Vec3 => Vec3(self.x - o.x, self.y - o.y, self.z - o.z)
+    operator fun times(k: f64): Vec3 => Vec3(self.x * k, self.y * k, self.z * k)
+    pub fun dot(o: Vec3): f64 => self.x * o.x + self.y * o.y + self.z * o.z
+    pub fun cross(o: Vec3): Vec3 => Vec3(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x)
+    pub fun length(): f64 => sinter_geo_len3(self.x, self.y, self.z)
+    pub fun normalized(): Vec3 {
+        val n = self.length()
+        if n == 0.0 { ret Vec3(0.0, 0.0, 0.0) }
+        ret Vec3(self.x / n, self.y / n, self.z / n)
+    }
+}
+
+pub fun distance2(a: Vec2, b: Vec2): f64 => (b - a).length()
+pub fun distance3(a: Vec3, b: Vec3): f64 => (b - a).length()

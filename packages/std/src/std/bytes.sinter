@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.bytes` — byte-buffer helpers and the `str` <-> `ByteArray` bridge.
+//
+// `str` is text. Byte-oriented APIs (crypto, compression, archives, sockets)
+// operate on `ByteArray`, which owns a `*u8` buffer and an explicit length.
+// The bridges below are transport only: they copy bytes into/out of a C buffer.
+//
+//     import std.bytes
+//
+//     val data = bytesOf("hello")   // ByteArray, 5 bytes
+//     println(textOf(data))         // hello
+module std.bytes
+
+import std
+import std.arrays
+
+embed C {
+    uint8_t* sinter_bytes_from_str(sinter_string s, int64_t* out_len) {
+        int64_t n = s.len;
+        uint8_t* p = (uint8_t*)malloc((size_t)(n > 0 ? n : 1));
+        if (p && n > 0) memcpy(p, (const uint8_t*)s.data, (size_t)n);
+        if (out_len) *out_len = n;
+        return p;
+    }
+    sinter_string sinter_bytes_to_str(uint8_t* p, int64_t n) {
+        if (!p || n <= 0) return sinter_string_from_literal("", 0);
+        return sinter_string_from_buf((const char*)p, n);
+    }
+}
+
+bind C fun sinter_bytes_from_str(s: str, n: *i64): *u8
+bind C fun sinter_bytes_to_str(p: *u8, n: i64): str
+
+/// Copy text bytes into an owned ByteArray.
+pub fun bytesOf(s: str): ByteArray {
+    val n: i64 = 0
+    val p: *u8 = sinter_bytes_from_str(s, &n)
+    ret ByteArray(p, n, true)
+}
+
+/// Reinterpret a byte buffer as text (bytes are copied into a new sinter string).
+pub fun textOf(b: ByteArray): str => sinter_bytes_to_str(b.data, b.size)
+
+/// Empty byte buffer.
+pub fun emptyBytes(): ByteArray {
+    val s = ""
+    ret bytesOf(s)
+}

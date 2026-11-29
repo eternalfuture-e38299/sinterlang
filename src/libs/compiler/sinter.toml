@@ -1,0 +1,20 @@
+[package]
+name = "compiler"
+version = "file:../../version.txt"
+entry = "src/compiler.sinter"
+description = "Sinter compiler front-end embedded in the sinter binary"
+authors = ["sinter"]
+license = "MIT"
+artifact = "static"
+target = "sinter_compiler"
+
+[dependencies]
+std = { version = "1.5.2", source = "path:../../../packages/std" }
+syntax = { version = "1.0.0", source = "path:../syntax" }
+sem = { version = "1.0.0", source = "path:../sem" }
+codegen = { version = "1.0.0", source = "path:../codegen" }
+sver = { version = "1.0.0", source = "path:../sver" }
+pkg = { version = "1.0.0", source = "path:../pkg" }
+
+[build]
+opt = "2"

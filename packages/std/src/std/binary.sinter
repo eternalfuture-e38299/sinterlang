@@ -5,6 +5,8 @@
 // Deflate inflate and CRC-32 live here; ZIP structure stays in the zip package.
 module std.binary
 
+import std.bytes
+
 import std
 import std.text
 import std.string
@@ -1423,36 +1425,73 @@ embed C {
         free(out.p);
         return r;
     }
+    /* Byte-buffer API: no `str` crosses the C boundary. */
+    static uint8_t* sinter_bin_take(sinter_string s, int64_t* out_len) {
+        int64_t n = s.len;
+        uint8_t* p = (uint8_t*)malloc((size_t)(n > 0 ? n : 1));
+        if (p && n > 0) memcpy(p, (const uint8_t*)s.data, (size_t)n);
+        if (out_len) *out_len = n;
+        return p;
+    }
+    uint8_t* sinter_bin_inflate_bytes(uint8_t* data, int64_t n, int64_t* out_len) {
+        return sinter_bin_inflate(data, n, out_len);
+    }
+    uint8_t* sinter_bin_deflate_bytes(uint8_t* data, int64_t n, int64_t* out_len) {
+        sinter_string s = sinter_string_from_buf((char*)data, n);
+        sinter_string r = sinter_bin_deflate_str(s);
+        sinter_string_free(s);
+        uint8_t* p = sinter_bin_take(r, out_len);
+        sinter_string_free(r);
+        return p;
+    }
+    uint8_t* sinter_bin_unzstd_bytes(uint8_t* data, int64_t n, int64_t* out_len) {
+        sinter_string s = sinter_string_from_buf((char*)data, n);
+        sinter_string r = sinter_bin_unzstd(s);
+        sinter_string_free(s);
+        uint8_t* p = sinter_bin_take(r, out_len);
+        sinter_string_free(r);
+        return p;
+    }
+    uint8_t* sinter_bin_bunzip2_bytes(uint8_t* data, int64_t n, int64_t* out_len) {
+        sinter_string s = sinter_string_from_buf((char*)data, n);
+        sinter_string r = sinter_bin_bunzip2_str(s);
+        sinter_string_free(s);
+        uint8_t* p = sinter_bin_take(r, out_len);
+        sinter_string_free(r);
+        return p;
+    }
+    int64_t sinter_bin_crc32_bytes(uint8_t* data, int64_t n) {
+        return (int64_t)sinter_bin_crc32(data, n);
+    }
+    uint8_t* sinter_bin_zipcrypt_bytes(uint8_t* data, int64_t n, uint8_t* pw, int64_t pwlen, int64_t crc, int64_t enc, int64_t* out_len) {
+        sinter_string s = sinter_string_from_buf((char*)data, n);
+        sinter_string p = sinter_string_from_buf((const char*)pw, pwlen);
+        sinter_string r = enc ? sinter_bin_zipcrypt_encrypt(s, p, crc) : sinter_bin_zipcrypt_decrypt(s, p, crc);
+        sinter_string_free(s); sinter_string_free(p);
+        uint8_t* out = sinter_bin_take(r, out_len);
+        sinter_string_free(r);
+        return out;
+    }
+
 }
 
 /// Raw DEFLATE (RFC 1951) decompression. Returns "" on malformed input.
-pub fun inflate(data: str): str => sinter_bin_inflate_str(data)
-/// Raw DEFLATE compression (fixed Huffman + LZ77). Returns "" on allocation failure.
-pub fun deflate(data: str): str => sinter_bin_deflate_str(data)
+bind C fun sinter_bin_inflate_bytes(data: *u8, n: i64, out: *i64): *u8
+bind C fun sinter_bin_deflate_bytes(data: *u8, n: i64, out: *i64): *u8
+bind C fun sinter_bin_unzstd_bytes(data: *u8, n: i64, out: *i64): *u8
+bind C fun sinter_bin_bunzip2_bytes(data: *u8, n: i64, out: *i64): *u8
+bind C fun sinter_bin_crc32_bytes(data: *u8, n: i64): i64
+bind C fun sinter_bin_zipcrypt_bytes(data: *u8, n: i64, pw: *u8, pwlen: i64, crc: i64, enc: i64, out: *i64): *u8
 
-/// bzip2 decompression (ZIP method 12).
-pub fun bunzip2(data: str): str => sinter_bin_bunzip2_str(data)
-/// zstd decompression (ZIP method 93).
-pub fun unzstd(data: str): str => sinter_bin_unzstd(data)
-/// Traditional PKZIP encryption; prepends the 12-byte header.
-pub fun zipCryptEncrypt(data: str, password: str, crc: i64): str =>
-    sinter_bin_zipcrypt_encrypt(data, password, crc)
-/// Traditional PKZIP decryption; expects the 12-byte header.
-pub fun zipCryptDecrypt(data: str, password: str, crc: i64): str =>
-    sinter_bin_zipcrypt_decrypt(data, password, crc)
-/// CRC-32 (IEEE) of the raw bytes.
-pub fun crc32(data: str): i64 => sinter_bin_crc32_str(data)
+fun byteResult(p: *u8, n: i64): ByteArray => ByteArray(p, n, true)
 
-// ============================================================================
-// Text encodings and a byte buffer (plain Sinter, no embedded C)
-// ============================================================================
-/// Lowercase hexadecimal encoding.
-pub fun hexEncode(data: str): str {
+/// Lowercase hexadecimal encoding (hex text is a string).
+pub fun hexEncode(data: ByteArray): str {
     val sb = StringBuilder()
     val digits = "0123456789abcdef"
     var i: i64 = 0
-    while i < data.length() {
-        val b = data.at(i)
+    while i < data.size {
+        val b: i64 = data.data[i] as i64
         sb.appendByte((digits.at((b / 16) % 16)) as u8)
         sb.appendByte((digits.at(b % 16)) as u8)
         i = i + 1
@@ -1467,9 +1506,17 @@ fun hexValue(ch: i64): i64 {
     ret -1
 }
 
-/// Decode hexadecimal; whitespace is ignored. Returns "" on invalid input.
-pub fun hexDecode(text: str): str {
-    val sb = StringBuilder()
+fun byteArrayCopy(src: ByteArray, n: i64): ByteArray {
+    val out = byteArray(n, 0)
+    var i: i64 = 0
+    while i < n { out.set(i, src.get(i)); i = i + 1 }
+    ret out
+}
+
+/// Decode hexadecimal into bytes. Returns an empty buffer on invalid input.
+pub fun hexDecode(text: str): ByteArray {
+    val out = byteArray(text.length() / 2 + 1, 0)
+    var cnt: i64 = 0
     var hi: i64 = -1
     var i: i64 = 0
     while i < text.length() {
@@ -1477,31 +1524,31 @@ pub fun hexDecode(text: str): str {
         val v = hexValue(ch)
         if v < 0 {
             if ch == 32 || ch == 9 || ch == 10 || ch == 13 { i = i + 1; continue }
-            ret ""
+            ret emptyBytes()
         }
-        if hi < 0 {
-            hi = v
-        } else {
-            sb.appendByte((hi * 16 + v) as u8)
+        if hi < 0 { hi = v }
+        else {
+            out.set(cnt, (hi * 16 + v) as u8)
+            cnt = cnt + 1
             hi = -1
         }
         i = i + 1
     }
-    if hi >= 0 { ret "" }
-    ret sb.toString()
+    if hi >= 0 { ret emptyBytes() }
+    ret byteArrayCopy(out, cnt)
 }
 
 /// Standard Base64 encoding with padding.
-pub fun base64Encode(data: str): str {
+pub fun base64Encode(data: ByteArray): str {
     val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     val sb = StringBuilder()
     var i: i64 = 0
-    while i < data.length() {
-        val b0 = data.at(i)
-        val has1 = i + 1 < data.length()
-        val has2 = i + 2 < data.length()
-        val b1 = has1 ? data.at(i + 1) : 0
-        val b2 = has2 ? data.at(i + 2) : 0
+    while i < data.size {
+        val b0: i64 = data.data[i] as i64
+        val has1 = i + 1 < data.size
+        val has2 = i + 2 < data.size
+        val b1: i64 = has1 ? (data.data[i + 1] as i64) : 0
+        val b2: i64 = has2 ? (data.data[i + 2] as i64) : 0
         sb.appendByte((alphabet.at(b0 / 4)) as u8)
         sb.appendByte((alphabet.at((b0 % 4) * 16 + b1 / 16)) as u8)
         if has1 { sb.appendByte((alphabet.at((b1 % 16) * 4 + b2 / 64)) as u8) } else { sb.appendByte(61u8) }
@@ -1520,13 +1567,13 @@ fun base64Value(ch: i64): i64 {
     ret -1
 }
 
-/// Decode standard Base64. Whitespace is ignored; returns "" on invalid input.
-pub fun base64Decode(text: str): str {
-    val sb = StringBuilder()
+/// Decode standard Base64 into bytes.
+pub fun base64Decode(text: str): ByteArray {
+    val out = byteArray(text.length() + 1, 0)
+    var cnt: i64 = 0
     var a: i64 = 0
     var b: i64 = 0
     var c: i64 = 0
-    var d: i64 = 0
     var slot: i64 = 0
     var i: i64 = 0
     while i < text.length() {
@@ -1534,35 +1581,61 @@ pub fun base64Decode(text: str): str {
         if ch == 32 || ch == 9 || ch == 10 || ch == 13 { i = i + 1; continue }
         var v: i64 = -1
         if ch == 61 { v = -2 } else { v = base64Value(ch) }
-        if v == -1 { ret "" }
+        if v == -1 { ret emptyBytes() }
         if slot == 0 { a = v; slot = 1 }
         else if slot == 1 { b = v; slot = 2 }
         else if slot == 2 { c = v; slot = 3 }
         else {
-            d = v
+            val d = v
             val n = a * 262144 + b * 4096 + (c < 0 ? 0 : c) * 64 + (d < 0 ? 0 : d)
-            sb.appendByte(((n / 65536) % 256) as u8)
-            if c >= 0 { sb.appendByte(((n / 256) % 256) as u8) }
-            if d >= 0 { sb.appendByte((n % 256) as u8) }
+            out.set(cnt, ((n / 65536) % 256) as u8); cnt = cnt + 1
+            if c >= 0 { out.set(cnt, ((n / 256) % 256) as u8); cnt = cnt + 1 }
+            if d >= 0 { out.set(cnt, (n % 256) as u8); cnt = cnt + 1 }
             slot = 0
-            if c < 0 || d < 0 { break }
+            if c < 0 || d < 0 { ret byteArrayCopy(out, cnt) }
         }
         i = i + 1
     }
     if slot == 2 {
         val n = a * 262144 + b * 4096
-        sb.appendByte(((n / 65536) % 256) as u8)
+        out.set(cnt, ((n / 65536) % 256) as u8); cnt = cnt + 1
     } else if slot == 3 {
         val n = a * 262144 + b * 4096 + (c < 0 ? 0 : c) * 64
-        sb.appendByte(((n / 65536) % 256) as u8)
-        if c >= 0 { sb.appendByte(((n / 256) % 256) as u8) }
-    } else if slot == 1 {
-        ret ""
+        out.set(cnt, ((n / 65536) % 256) as u8); cnt = cnt + 1
+        if c >= 0 { out.set(cnt, ((n / 256) % 256) as u8); cnt = cnt + 1 }
     }
-    ret sb.toString()
+    ret byteArrayCopy(out, cnt)
 }
 
-/// Growable binary buffer built on `StringBuilder`.
+pub fun inflate(data: ByteArray): ByteArray {
+    val n: i64 = 0
+    ret byteResult(sinter_bin_inflate_bytes(data.data, data.size, &n), n)
+}
+pub fun deflate(data: ByteArray): ByteArray {
+    val n: i64 = 0
+    ret byteResult(sinter_bin_deflate_bytes(data.data, data.size, &n), n)
+}
+pub fun bunzip2(data: ByteArray): ByteArray {
+    val n: i64 = 0
+    ret byteResult(sinter_bin_bunzip2_bytes(data.data, data.size, &n), n)
+}
+pub fun unzstd(data: ByteArray): ByteArray {
+    val n: i64 = 0
+    ret byteResult(sinter_bin_unzstd_bytes(data.data, data.size, &n), n)
+}
+pub fun crc32(data: ByteArray): i64 => sinter_bin_crc32_bytes(data.data, data.size)
+pub fun zipCryptEncrypt(data: ByteArray, password: ByteArray, crc: i64): ByteArray {
+    val n: i64 = 0
+    val p: *u8 = sinter_bin_zipcrypt_bytes(data.data, data.size, password.data, password.size, crc, 1, &n)
+    ret byteResult(p, n)
+}
+pub fun zipCryptDecrypt(data: ByteArray, password: ByteArray, crc: i64): ByteArray {
+    val n: i64 = 0
+    val p: *u8 = sinter_bin_zipcrypt_bytes(data.data, data.size, password.data, password.size, crc, 0, &n)
+    ret byteResult(p, n)
+}
+
+/// Growable byte buffer (text append helpers retained for convenience).
 pub class ByteBuffer {
     var sb: StringBuilder
 
@@ -1581,6 +1654,6 @@ pub class ByteBuffer {
         self.sb.appendByte(((v / 16777216) % 256) as u8)
     }
     pub fun length(): i64 => self.sb.length()
-    pub fun bytes(): str => self.sb.toString()
+    pub fun bytes(): ByteArray => bytesOf(self.sb.toString())
     pub fun clear(): void => self.sb.clear()
 }

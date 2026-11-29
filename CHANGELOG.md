@@ -9,6 +9,93 @@
 
 #### Added
 
+- **`.sinterlib` 声明模块与真正的动态库**：`artifact = "shared"` 的包在
+  `sinter build` 后会在 `sinter.toml` 旁生成 `<包名>.sinterlib`——一个**只有声明**的
+  Sinter 源文件（`module <包名>` + 每个公开函数一行
+  `bind C fun <名字>[<C 符号>](a0: <类型>, ...): <返回>`）。使用者只要
+  `import <包名>` 就能调用库里导出的函数，`sinter build` 通过编译器写出的
+  `<gen>/sinterlibs.txt` 自动追加 `target_link_directories` /
+  `target_link_libraries` / `BUILD_RPATH`，无需在 `sinter.toml` 里手写链接参数。
+  同一个机制也支持**原生动态库**：手写一份 `m.sinterlib`（例如
+  `// sinterlib lib=m` + `bind C fun sqrt(x: f64): f64`）放进 `src/`，
+  `import m` 就会链接 `-lm`；文件名决定库名（`mylib.sinterlib` → `-lmylib`），
+  首行指令 `// sinterlib lib=<名字>` 可以覆盖。库名与平台无关：Windows 是
+  `<名字>.dll`，macOS 是 `lib<名字>.dylib`，其余是 `lib<名字>.so`。
+  `.sinterlib` 支持**全部 Sinter 功能**：公开的 `class` / `struct` / `data class` / `enum`
+  连同构造签名、字段布局与方法声明都会导出，使用者由声明再生出布局一致的 C 结构体，
+  通过库导出的符号调用方法；自由函数仍以
+  `bind C fun <名字>[<C 符号>](...)` 绑定。仅字面量默认值会保留，其余默认参数需要显式传参。
+- **可移植导出**：生成的 CMake 不再写入本机绝对路径
+  `target_include_directories(<包名> PUBLIC /home/.../src/<包名>)`。手写 `.c` / `.h`
+  连同生成物一起复制进 `gen/`，CMake 只引用 `${CMAKE_CURRENT_LIST_DIR}` 下的相对路径；
+  导出工程拷到任何机器都能直接 configure / build。
+- **`sinter-lsp` / Kate 插件 1.1.0**：LSP 版本升级并补齐 `embed C header`、小写 `embed c`
+  与 `bind C impl` 代码片段；Kate 语法文件认 `.sinterlib`，插件版本同步为 1.1.0，
+  移除过时的 `sinterc` 说明。三处 snippet 表（自托管 LSP / C++ LSP / CLion Live Template）
+  保持一致，27 条校验通过。
+- **官方网站与安装**：新增 `site/` 静态网站（M3E 风格、7 种语言、自定义主题色、
+  在线 Sinter 子集编译器），由 `.github/workflows/pages.yml` 部署到 GitHub Pages；
+  `install.sh` 自动安装工具链与 std / 内置包，发布包内含安装脚本与 std 源码。
+- **`.sinterlib` 生成约束**：只有 `artifact = "shared"` 且确实有可导出入口（公开函数 / 类型，
+  或用 Sinter 实现的有函数体 `bind C fun`）时才生成 `.sinterlib`。其它 artifact 不生成；
+  纯绑定的无函数体 `bind C fun` 不再被当作导出项写进去。过期的 `exports.sinterlib` 会被清理。
+- **在 Sinter 中实现 C 函数**：`bind C fun name(...)` 无函数体时仍是绑定到外部 C 符号；
+  加上 `{ ... }` 或 `=> expr` 函数体后则**用 Sinter 代码实现该 C 函数**，生成与名字完全一致的
+  外部符号（例如 `sinter_c_add`），纯 C 项目可直接声明并调用。解析器以 `F_BODY` 区分两种语义。
+- **`artifact = "header"`**：面向纯 C 工程的单头文件库。构建生成 `<包名>.h`（只有 C 声明）、
+  `<包名>.c` 载体（定义 `<MACRO>_IMPLEMENTATION` 后包含头文件）与 `<包名>_gen/`（生成的 C 与头文件）。
+  C 项目只包含头文件即可拿到声明；编译 `<包名>.c` 或自行定义宏即可获得完整实现。
+  `bind C fun` 实现体、手写 `.c` 文件与生成的模块实现都会一并进入实现段。
+- **`std.dl` 动态加载**：`dlOpen` / `dlSym` / `dlClose` / `dlError` 封装
+  `dlopen` / `dlsym` / `dlclose` / `dlerror`（Windows 为 `LoadLibraryA` /
+  `GetProcAddress` / `FreeLibrary`）。`dlSym` 返回的函数指针可 `as (参数) -> 返回` 转型后直接调用。
+- **`std.md5`**：RFC 1321 MD5，`Md5` 增量摘要类与 `md5` / `md5Hex` / `md5Text` /
+  `md5TextBytes` 一次性接口，输入输出为 `ByteArray`，文本摘要返回小写十六进制字符串。
+- **标准库统一**：`packages/` 只保留 `std`；`algo`、`json`、`net`、`toml`、`zip` 以
+  `std.aes`、`std.json`、`std.net`、`std.toml`、`std.zip` 模块并入，工程只需一个
+  `path:` 依赖。删去重复的 `net` 副本和 5 份包元数据，原有功能不变、依赖结构更小。
+- **容器与算法**：新增 `std.vector`（STL/Rust 风格连续容器：`pushBack` / `popBack` /
+  `reserve` / `shrinkToFit` / `resize` / `insert` / `erase` / `swap` / `raw`）和
+  `std.algorithm`（`map` / `filter` / `fold` / `reduce` / `any` / `all` / `none` /
+  `find` / `sort` / `binarySearch`，以及 Kotlin 风格 `letValue` / `alsoValue` /
+  `takeIf` / `takeUnless`）；`Option` / `Result` 增加 Rust 风格组合子。
+
+- **每模块头文件与共享前向头**：每个模块只生成自己的 `.c`/`.h`，模块头只包含它直接 import
+  的模块头，外加程序级 `sinter_fwd.h`（所有生成类型的 `typedef struct`、`__to_str` 原型、
+  `__type_name` 外部声明、`bind C struct` 带守卫的定义）。不再有共享的 `sinter_decls.h`，
+  因此可以单独 vendor 一个模块；编译标准仍为 C99。`sinter build` 自动把项目中的手写 `.c`
+  文件加入 CMake 目标，`ccheck` 继续提供 C 前端检查。
+- **符号可见性**：非 `pub` 的模块函数与全局量生成为 C `static`，只在模块头导出外部链接的
+  符号；`priv module` 只能被同一 package 内的模块导入。
+- **`@borrow` 注解**：字段或参数可标 `@borrow`，表示它只是别名、不拥有该值；生成的析构函数
+  不会释放这类字段，用于共享只读分析结果等场景。
+- **编译优化级别**：编译器支持 `-O0..-O3` / `--opt`，`sinter build --opt` 同步控制代码生成。
+  优化交给 C 工具链：`-O1` 起追加 `-ffunction-sections -fdata-sections`，链接期用
+  `--gc-sections` / `-dead_strip` 丢弃不可达代码，Sinter 前端只发出干净的 `static` 代码，
+  不再做激进的编译期死代码消除。
+- **标准库扩展**：新增 `std.complex`（复数与运算符重载）、`std.geometry`（Vec2/Vec3）、`std.bitset`、`std.hash`、`std.csv`、`std.url`、`std.uuid`、`std.queue`，并扩展 `std.algorithm`（iota/repeat/take/drop/countIf/unique/rotate/prefixSums/zipSum/sortStr/binarySearchStr 等）。
+- **安全析构**：所有引用类型实例带 `__destroyed` 守卫（字段排在结构体最后），析构函数幂等；
+  `del` 现在真正释放对象并置空别名，重复释放不会二次 free。没有手写析构的类会在释放前
+  逐个清理其拥有的字段（容器、泛型、有析构的类），修复了旧版析构只 `free(self)`、
+  导致字段泄漏的问题；`@borrow` 字段跳过清理。新增 `safedel` 回归用例。
+- **流式两阶段自举**：`tool/rebuild.sh` 先用已知可用的编译器以 `-O0` 构建 stage1，再用
+  stage1 以 `-O3` 构建最终编译器，安装目录里的 `sinter` 是优化后的版本。
+- **模板特化与反射**：支持 `specialize class Box<i64>` 显式特化；所有 class / struct /
+  data class / enum / 泛型实例生成 `__type_name` 与 `__to_str`，`println` 可直接打印任意
+  类型，并提供 `typeName` / `describe` 反射内置函数。
+- **运算符重载补全**：新增位运算 `& | ^ << >>`、`=== !==`、一元 `+` 与下标 `get`/`set`
+  重载；data class 的 `==` 路由到生成的 `__equals`。
+- **泛型空白值**：泛型类型的 blank 值由 NULL 改为空的容器实例（calloc 零初始化）。
+- **边界补齐**：完整闭包捕获（静态捕获上下文 + 函数指针返回类型）、`i128` / `u128`
+  字面量与打印、`bind C struct`、运算符重载（`operator fun`）、`?.` / `!!` 空安全、
+  `del` 后的使用与重复删除诊断、`struct` 值语义与 `class` 引用语义分离、
+  枚举继承与成员字段/函数。
+- **编译器融入 `sinter`**：新增共享 `src/libs/compiler` 库；`sinter build` / `emit-c`
+  在进程内调用编译器，包解析与编译共用同一模块图；新增 `sinter compile` / `check` /
+  `resolve` 子命令，**移除独立的 `sinterc` 可执行文件**。
+- **解析器修复**：`parseEnum` 曾把枚举节点双重加入父节点，导致多枚举工程的自举编译器
+  无限循环；已消除重复 `addChild`。
+
 - **仓库独立化**：本目录现在作为独立仓库使用。所有文档、命令与相对路径都以本目录为根。
 - **完整文档重写**：`README.md` 与 `docs/` 下的语言、自举、包管理文档均以中文在前、英文在后重写；
   语言描述改为“具备多种特性的现代语言”，不再使用其他语言作类比。
@@ -18,6 +105,19 @@
   Linux（x64/x86/arm64/arm）、Windows（x64/x86/arm64）、macOS（x64/arm64）和
   Android（arm64/arm/x64/x86）共 13 个目标的四个工具，并打包为
   `build/<platform>.<arch>.zip`。Android 使用 NDK 28.2.13676358。
+- **`std.platform` 平台判断**：新增 `target()` / `os()` / `arch()` / `isWindows()` /
+  `isLinux()` / `isMacOS()` / `isAndroid()` / `isX86_64()` / `isAArch64()` / `name()`。
+  本机构建用 C 预处理宏判断，交叉构建读 `SINTER_TARGET`，无需手写 `#ifdef`。
+- **编译器与包管理耦合**：新增共享 `pkg` 包解析模块，`sinter compile --manifest` 直接读取
+  `sinter.toml` 解析入口与依赖，`sinter resolve` 输出 JSON 模块图；`sinter build`
+  与 `sinter-lsp` 复用同一解析器，避免构建、编辑分析与包管理结果不一致。
+- **安装脚本**：新增 `install.sh`，自动构建/安装 `sinter`、`sinterd`、
+  `sinter-lsp` 与所有内置包，按 `-Oz` + strip 减小体积，安装副本去除注释/空行。
+- **整数字面量修正**：`0xFF`、`0b1010`、`0o17`、`1_000i32` 与类型后缀现在统一降级为
+  可移植 C 十进制字面量；旧 `0xFF` 生成无效 C 的问题消失。
+- **表达式完整性**：补齐半开区间 `..<`、Elvis `?:`、管道 `|>`、`is` / `in`、
+  前后缀 `++` / `--`、`?.` 成员访问、`if` / `when` 表达式、枚举 `when` 穷尽性检查、
+  泛型 `must` 约束校验，以及无括号 `for i in 0..<n`。
 
 #### Changed
 
@@ -26,12 +126,69 @@
 - **原初编译器关系澄清**：最初的 C++ 原型仅作为本仓库的历史分支保留：
   <https://github.com/eternalfuture-e38299/sinterlang/tree/bootstrap-compiler>。
   当前开发、包与测试全部以本仓库为准。
+- **扫描性能大幅提升**：修复 lexer `startsWith()` 每次标点都分配子串的问题；`List.equalsAt()`
+  让 parser 零拷贝比较 token；`List.addRaw()` 让 AST 空串节点不再逐个 malloc；
+  CLI `collectSinterFiles()` 从 O(n²) 目录遍历改为单次 `listDir` + 哈希去重；
+  LSP 成员/模块符号改哈希链、token 定位改二分、编辑按 size+mtime 增量跳过。
+  30 万行工程 `initialize` 从约 3.8s 降到约 2.5s，1000 文件从 3.9s 降到约 80ms，
+  补全从 10.8ms 降到约 2.8ms。
+- **CLion 插件：索引不再卡死，导航 / 检查真正可用**。索引器原来在一个读锁里递归整棵
+  VFS 树、对每个节点调用 `getCanonicalPath()` 并在锁内读取所有文件内容，
+  导致 EDT 在 `acquireWriteIntentPermit` 上冻结 112 秒（IDE 日志点名
+  `dev.sinter.clion`）；改为「短读锁只收集路径 + 锁外用 `java.io` 读文本」，
+  扫描从 1164 文件 / 139 秒降到 33 文件 / 419 毫秒。同时修掉两个静默失效的功能：
+  parser 从未把标识符包成复合节点，平台因此从不调用 `createElement`，
+  `SinterIdentifierElement` / `SinterDeclarationElement` 根本不存在——Rename、
+  Find Usages、跳转、未解析调用检查全部形同虚设；inspection 又曾返回递归访问者，
+  被平台以 `must not be recursive` 直接拒绝。现在标识符有真正的 PSI，
+  检查改为平台约定的非递归访问者，并补了 13 个端到端回归测试。
+  另修复格式化在只读上下文中启动写动作导致的 `Must not start write action from
+  within read action` 死锁隐患。
+- **C 编译器默认交给 CMake / CLion 工具链**：`sinter build` 不再强行传
+  `-DCMAKE_C_COMPILER=cc`，默认不指定编译器，由 CMake 按平台和 CLion 工具链选择
+  （系统默认 `cc`、`cl`、`gcc`、`clang` 等），并尊重已有的 CMake 缓存。需要固定时
+  用 `SINTER_CC`（推荐）或 `CC` 显式覆盖，交叉编译仍走 `SINTER_ZIG`。
+  插件里原来的 `sinterc` 路径字段改为可选的 C 编译器字段，留空即「交给 CMake」。
+  `Tools → Sinter → Check Toolchain` 相应改为检查 `sinter` / `sinter-lsp` / `std` /
+  `packages` / CMake 与编译器来源，不再提示安装 `sinterc`。
+- **实参求值顺序**：生成的 C 曾把出参写法和它的读取放进同一次调用
+  （`byteResult(f(..., &n), n)`）。C 未规定实参求值顺序：clang 从左到右得到正确结果，
+  gcc 从右到左读到调用前的 `0`，导致 `std` 的 bzip2 / zstd 解压在 gcc 下静默返回空。
+  codegen 现在把含调用的实参先求值到临时变量，实参严格从左到右；顺带修掉
+  「表达式体 + `void` 返回」和 `when` 单语句分支从不刷新临时变量队列的问题
+  （临时变量会漏到下一个函数里）。
+- **条件表达式别名所有权**：`val base = usePacked ? packed : data` 让 `base` 只是别名，
+  但编译器仍为它生成析构，释放 `packed` 和 `base` 时 double free（此前被上面的求值顺序
+  bug 掩盖）。`zip.add_text` 改为直接把条件表达式传给被调函数，不再产生别名局部变量。
+
+#### Fixed
+
+- **生成的头文件都能独立包含**：`sinter_fwd.h` 里 100 多处用到 `sinter_string`，
+  却只 `#include <stdint.h>`，单独包含它（手写 `.c`、IDE 解析、`ccheck`）会报
+  「未知的类型名 `sinter_string`」。现在 `sinter_fwd.h` 自己引用 `sinter_runtime.h`，
+  每个生成的头文件都自带字符串 / 定宽整数 / `size_t` 的定义，不再依赖包含顺序。
+- **`artifact = "static"` / `"shared"` 的包能构建**：`sinter build` 生成 CMakeLists 时
+  一律写 `add_executable`，静态库工程（新建项目向导里的「静态库」模板）没有 `main`，
+  链接阶段必然失败（`undefined reference to main`）。现在按 `artifact` 生成
+  `add_library(... STATIC)` / `add_library(... SHARED)`，产物分别为 `lib<name>.a` /
+  `lib<name>.so`，`--run` 对库包继续直接跳过。
+- **`sinter build` 不再释放清单里的 `name`**：`artifactName(name)` 曾直接把入参返回，
+  调用方随后 `sinter_string_free` 它，等于把 `sinter.toml` 里的包名缓冲区 free 掉；
+  之后任何读 `m.name` 的步骤都会读到随机内存（表现为生成 `????.sinterlib` 这种乱码文件名）。
+  现在 `artifactName` 返回复制品，所有权清晰。
+- **共享库的产物路径与运行判断**：`artifact = "shared"` 的包以前报告的是
+  `build/cmake/<name>`（可执行文件路径），实际产物是 `lib<name>.so`；
+  现在按目标平台给出 `lib<name>.so` / `lib<name>.dylib` / `<name>.dll`，
+  并且只有 `artifact = "exe"`（或未写）才允许 `--run`。
+- **`SINTER_TARGET` 必须是目标三元组**：它表示交叉编译目标（如 `x86_64-linux-gnu`），
+  工具若把包名之类的值写进去，会被直接交给 `zig cc -target`，得到
+  `unknown architecture`。现在 `sinter` 只接受含 `-` 的三元组，其余值忽略并给出警告。
 
 ### [1.0.0] - 2026-11-22
 
 #### Added
 
-- **完整自举工具链**：`sinterc`（编译器）、`sinter`（包管理器/构建前端）、`sinterd`（守护进程）、
+- **完整自举工具链**：`sinter`（编译器 + 包管理器/构建前端）、`sinterd`（守护进程）、
   `sinter-lsp`（语言服务器）全部用 Sinter 实现，并由自己构建。
 - **现代语言特性**：模块与导入、静态类型、类/数据类/结构体/枚举/接口、单态化泛型、
   扩展函数、lambda、默认/命名/可变参数、重载链接名、闭区间、`when` 分支、异常、RAII、
@@ -76,6 +233,97 @@
 
 #### Added
 
+- **`.sinterlib` declaration modules and real dynamic libraries**: a package with
+  `artifact = "shared"` now publishes `<package>.sinterlib` next to `sinter.toml` after
+  `sinter build` — a **declaration-only** Sinter source file (`module <package>` plus one
+  `bind C fun <name>[<c symbol>](a0: <type>, ...): <ret>` line per exported function).
+  Consumers just `import <package>` and call those functions: `sinter build` reads the
+  `<gen>/sinterlibs.txt` the compiler wrote and adds `target_link_directories` /
+  `target_link_libraries` / `BUILD_RPATH` automatically, so no link flags are needed in
+  `sinter.toml`. The same mechanism covers **native dynamic libraries**: drop a hand-written
+  `m.sinterlib` (e.g. `// sinterlib lib=m` plus `bind C fun sqrt(x: f64): f64`) into `src/`
+  and `import m` links `-lm`. The file name picks the library (`mylib.sinterlib` →
+  `-lmylib`) and a first-line `// sinterlib lib=<name>` directive overrides it. Names are
+  per platform: `<name>.dll` on Windows, `lib<name>.dylib` on macOS, `lib<name>.so`
+  elsewhere. `.sinterlib` now exports the **full Sinter surface**: public
+  `class` / `struct` / `data class` / `enum` declarations with constructor signatures, field
+  layouts and bodyless methods, so consumers regenerate a layout-identical struct and call the
+  library's symbols; free functions still use `bind C fun name[csymbol](...)`. Only literal
+  defaults are preserved; other default arguments must be passed explicitly.
+- **Portable exports**: generated CMake no longer emits machine-specific
+  `target_include_directories(<name> PUBLIC /home/.../src/<name>)`. Hand-written `.c` / `.h`
+  files are copied into the generated-source directory and CMake only references
+  `${CMAKE_CURRENT_LIST_DIR}`-relative paths, so an exported project builds on any machine.
+- **`sinter-lsp` / Kate plugin 1.1.0**: the language server reports 1.1.0 and adds snippets
+  for `embed C header` and Sinter-implemented `bind C fun`; it also accepts lowercase `embed c`.
+  The Kate plugin is 1.1.0, its syntax file recognises `.sinterlib`, and the stale `sinterc`
+  reference is gone. The three snippet tables stay in sync (27 checked).
+- **`.sinterlib` generation rules**: a `.sinterlib` is produced only for `artifact = "shared"`
+  packages that actually have an exported entry (public functions/types or Sinter-implemented
+  `bind C fun` bodies). Other artifact kinds generate none, and bodyless `bind C fun` bindings are
+  no longer advertised as exports. Stale `exports.sinterlib` files are removed.
+- **C functions implemented in Sinter**: `bind C fun name(...)` without a body still binds an
+  external C symbol; with a `{ ... }` or `=> expr` body it instead **implements that C symbol in
+  Sinter**, exporting a function under the exact name (e.g. `sinter_c_add`) that pure C code can
+  declare and call. The parser records an explicit body with the `F_BODY` flag.
+- **`artifact = "header"`**: a single-header library for pure C projects. The build publishes
+  `<name>.h` (C declarations only), a `<name>.c` carrier (defines `<MACRO>_IMPLEMENTATION` then
+  includes the header) and `<name>_gen/` with the generated C/headers. C projects just include
+  the header for declarations; compiling `<name>.c` or defining the macro adds the full
+  implementation, including Sinter-implemented C functions, hand-written `.c` files and module code.
+- **`std.dl`**: `dlOpen` / `dlSym` / `dlClose` / `dlError` wrap `dlopen` / `dlsym` /
+  `dlclose` / `dlerror` (`LoadLibraryA` / `GetProcAddress` / `FreeLibrary` on Windows). A
+  symbol returned by `dlSym` can be cast with `as (args) -> ret` and called directly.
+- **`std.md5`**: RFC 1321 MD5 with an incremental `Md5` class and one-shot `md5`, `md5Hex`,
+  `md5Text`, `md5TextBytes`; binary data uses `ByteArray`, text helpers return lowercase hex.
+- **Unified standard library**: `packages/` now contains only `std`. The former
+  `algo`, `json`, `net`, `toml`, `zip` packages became the `std.aes`, `std.json`,
+  `std.net`, `std.toml`, `std.zip` modules; projects need one `path:` dependency.
+  The duplicate `net` copy and five package manifests are gone: same functionality, smaller dependency surface.
+- **Per-module headers and a shared forward header**: each module emits only its
+  own `.c`/`.h`; a module header includes exactly the headers of the modules it
+  directly imports, plus the program-wide `sinter_fwd.h` (a `typedef struct` and
+  `__to_str` prototype plus an `extern const char* __type_name` for every
+  generated type, and the guarded `bind C struct` definitions). The shared
+  `sinter_decls.h` is gone, so a single module can be vendored on its own; still
+  C99. `sinter build` automatically adds hand-written `.c` files to the CMake
+  target; `ccheck` keeps the C front-end.
+- **Symbol visibility**: non-`pub` module functions and globals are emitted as C
+  `static`, and module headers export only externally linked symbols; a
+  `priv module` can only be imported from inside its own package.
+- **`@borrow` annotation**: a field or parameter may be marked `@borrow` to say it
+  only aliases a value owned elsewhere; generated destructors leave such fields
+  alone. Used for shared read-only analysis results.
+- **Compiler optimization levels**: `-O0..-O3` / `--opt`, also driven by
+  `sinter build --opt`. Optimization is delegated to the C toolchain: from `-O1`
+  on the build adds `-ffunction-sections -fdata-sections` and the link step uses
+  `--gc-sections` / `-dead_strip` to drop unreachable code. The Sinter front end
+  emits clean `static` code and no longer performs aggressive compile-time dead
+  code elimination.
+- **Expanded std**: added `std.complex`, `std.geometry` (Vec2/Vec3), `std.bitset`, `std.hash`, `std.csv`, `std.url`, `std.uuid`, `std.queue`, plus more `std.algorithm` helpers (iota/repeat/take/drop/countIf/unique/rotate/prefixSums/zipSum/sortStr/binarySearchStr).
+- **Safe destructors**: every reference-type instance carries a `__destroyed`
+  guard (the field is emitted last), making destructors idempotent; `del` really
+  releases and nulls the alias, so repeated release never double-frees. A class
+  without a user destructor now destroys each owned field (containers, generics,
+  classes with a destructor) before `free(self)`, fixing the old destructor that
+  only freed the object itself and leaked its fields; `@borrow` fields are
+  skipped. Added the `safedel` regression case.
+- **Streaming two-stage bootstrap**: `tool/rebuild.sh` first builds stage 1 at
+  `-O0` with a known-good compiler, then uses stage 1 to build the final
+  compiler at `-O3`; the installed `sinter` is the optimized one.
+- **Template specialization and reflection**: `specialize class Box<i64>` selects a
+  concrete implementation. Every class / struct / data class / enum / generic instance
+  emits `__type_name` and `__to_str`; `println` prints arbitrary values and
+  `typeName` / `describe` expose reflection.
+- **Operator overloading completeness**: bitwise and shift operators, `=== !==`,
+  unary `+`, and index `get`/`set`; data class `==` routes to generated `__equals`.
+- **Generic blank values**: generic types now blank to an empty container instance
+  instead of NULL.
+- **Containers and algorithms**: added `std.vector` (STL/Rust-style contiguous
+  container) and `std.algorithm` (map/filter/fold/reduce/any/all/none/find/sort/
+  binarySearch plus Kotlin-style scope helpers); Rust-style combinators on
+  `Option` / `Result`.
+
 - **Independent repository**: this directory is now used as a standalone repository. All docs,
   commands and relative paths are rooted here.
 - **Complete documentation rewrite**: the README and the language, self-host and package docs in
@@ -87,6 +335,9 @@
   build all four tools for 13 targets — Linux (x64/x86/arm64/arm), Windows (x64/x86/arm64),
   macOS (x64/arm64) and Android (arm64/arm/x64/x86) — and package them as
   `build/<platform>.<arch>.zip`. Android uses NDK 28.2.13676358.
+- **`std.platform` target detection**: added `target()` / `os()` / `arch()` / `isWindows()` /
+  `isLinux()` / `isMacOS()` / `isAndroid()` / `isX86_64()` / `isAArch64()` / `name()`.
+  Host builds detect via C preprocessor macros; cross builds read `SINTER_TARGET`.
 
 #### Changed
 
@@ -96,12 +347,75 @@
   historical branch of this repository:
   <https://github.com/eternalfuture-e38299/sinterlang/tree/bootstrap-compiler>.
   Current development, packages and tests all live here.
+- **Much faster scanning**: fixed lexer `startsWith()` allocating a substring per punctuation;
+  `List.equalsAt()` gives the parser zero-clone token comparison; `List.addRaw()` stops an malloc
+  per empty AST string; CLI `collectSinterFiles()` uses one `listDir` + hash dedup instead of
+  O(n²) directory walks; LSP member/module symbols use hash chains, token lookup is binary-searched,
+  and edits skip unchanged files via size+mtime. 300k-line `initialize` dropped from ~3.8s to
+  ~2.5s, 1000 files from 3.9s to ~80ms, completion from 10.8ms to ~2.8ms.
+- **CLion plugin: indexing no longer freezes the IDE, and navigation/inspections actually work.**
+  The indexer used to recursively walk the whole VFS tree inside a single read lock, call
+  `getCanonicalPath()` for every node and read every file's text while holding the lock, which
+  froze the EDT in `acquireWriteIntentPermit` for 112 s (the IDE log named `dev.sinter.clion`).
+  Collection now uses a short read lock for paths only and reads text via `java.io` outside the
+  lock: 1164 files / 139 s → 33 files / 419 ms. Two silently broken features were also fixed:
+  the parser never wrapped identifiers in composite nodes, so the platform never called
+  `createElement` and `SinterIdentifierElement` / `SinterDeclarationElement` did not exist at all,
+  leaving rename, find usages, navigation and the unresolved-call inspection inert; and the
+  inspection returned a recursive visitor, which the platform rejects with
+  `must not be recursive`. Identifiers now have real PSI, the inspection follows the platform
+  contract, and 13 end-to-end regression tests cover it. Also removed a formatting code path that
+  started a write action from a read action (`Must not start write action from within read action`).
+- **C compiler selection is delegated to CMake / the CLion toolchain**: `sinter build` no longer
+  forces `-DCMAKE_C_COMPILER=cc`. By default no compiler is specified, so CMake picks one for the
+  platform and honours the CLion toolchain and any existing CMake cache; fix it explicitly with
+  `SINTER_CC` (preferred) or `CC`, and cross builds still use `SINTER_ZIG`. The plugin's `sinterc`
+  path field became an optional C compiler field (empty = let CMake decide), and
+  `Tools → Sinter → Check Toolchain` now reports `sinter` / `sinter-lsp` / `std` / `packages` /
+  CMake and the compiler source instead of asking for `sinterc`.
+- **Argument evaluation order**: generated C used to put an out-parameter call and the read of that
+  parameter into one call (`byteResult(f(..., &n), n)`). C leaves argument order unspecified:
+  clang evaluates left-to-right and works, gcc evaluates right-to-left, reads the pre-call `0`, and
+  bzip2/zstd decompression silently returned empty. Codegen now evaluates call-containing arguments
+  into temporaries first, so arguments run strictly left to right. This also fixed two paths that
+  never flushed the temporary queue (expression-bodied `void` returns and single-statement `when`
+  branches), which leaked temporaries into the next function.
+- **Alias ownership in conditionals**: `val base = usePacked ? packed : data` makes `base` a mere
+  alias, yet the compiler still emitted a destructor for it, so freeing `packed` and `base`
+  double-freed (previously masked by the evaluation-order bug above). `zip.add_text` now passes the
+  conditional straight to the callee and no longer creates an alias local.
+
+#### Fixed
+
+- **Every generated header can be included on its own**: `sinter_fwd.h` mentions `sinter_string`
+  over a hundred times but only included `<stdint.h>`, so including it alone (a hand-written `.c`,
+  an IDE parser, `ccheck`) failed with "unknown type name `sinter_string`". `sinter_fwd.h` now
+  includes `sinter_runtime.h` itself, so every generated header carries the string, fixed-width
+  integer and `size_t` definitions and no longer depends on include order.
+- **`artifact = "static"` / `"shared"` packages build**: `sinter build` always wrote
+  `add_executable` into the generated CMakeLists, so a static-library project (the "static library"
+  template in the new-project wizard) had no `main` and always failed at link time with
+  `undefined reference to main`. It now emits `add_library(... STATIC)` / `add_library(... SHARED)`,
+  producing `lib<name>.a` / `lib<name>.so`; `--run` still skips library packages.
+- **`sinter build` no longer frees the manifest's `name`**: `artifactName(name)` used to return
+  its own argument and the caller then called `sinter_string_free` on it, freeing the package name
+  buffer that came from `sinter.toml`. Any later read of `m.name` saw random memory — which showed
+  up as a garbage file name like `????.sinterlib`. `artifactName` now returns a copy, so ownership
+  is unambiguous.
+- **Shared-library artifact path and run detection**: a package with `artifact = "shared"` used to
+  report `build/cmake/<name>` (the executable path) while the real artifact is `lib<name>.so`. It
+  now resolves `lib<name>.so` / `lib<name>.dylib` / `<name>.dll` for the target platform, and only
+  `artifact = "exe"` (or an omitted `artifact`) may be launched with `--run`.
+- **`SINTER_TARGET` must be a target triple**: the variable means a cross-compile target such as
+  `x86_64-linux-gnu`. A tool that wrote a package name into it had that string handed straight to
+  `zig cc -target`, which failed with `unknown architecture`. `sinter` now accepts only values that
+  contain `-`, ignores anything else, and prints a warning.
 
 ### [1.0.0] - 2026-11-22
 
 #### Added
 
-- **Complete self-hosted toolchain**: `sinterc` (compiler), `sinter` (package manager/build frontend),
+- **Complete self-hosted toolchain**: `sinter` (compiler + package manager/build frontend),
   `sinterd` (daemon) and `sinter-lsp` (language server) are all implemented in Sinter and built by it.
 - **Modern language features**: modules and imports, static types, classes/data classes/structs/
   enums/interfaces, monomorphized generics, extension functions, lambdas, default/named/variadic

@@ -1,0 +1,21 @@
+module cinterop
+import std
+
+embed C {
+    #include <stdint.h>
+    int32_t crect_area(Rect r) { return r.w * r.h; }
+}
+
+bind C struct Rect {
+    w: i32,
+    h: i32,
+}
+
+bind C fun crect_area(r: Rect): i32
+
+fun main(): void {
+    val r = Rect(3, 4)
+    println(crect_area(r))
+    r.w = 5
+    println(crect_area(r))
+}

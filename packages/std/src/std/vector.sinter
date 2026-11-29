@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.vector` — contiguous, growable sequence (C++ vector / Rust Vec).
+//
+// `Vector<T>` is a value-oriented container: it owns a typed buffer and
+// releases every element on destruction. It shares the monomorphized
+// `sinter_gen_*` element actions with `List<T>`, but exposes the familiar
+// STL/Rust surface (`pushBack`, `popBack`, `front`, `back`, `reserve`,
+// `shrinkToFit`, `resize`, `insert`, `erase`, `swap`, `raw`).
+//
+//     import std.vector
+//
+//     val xs = Vector<i64>()
+//     xs.pushBack(1); xs.pushBack(2)
+//     println(xs.back())          // 2
+//     println(xs.size())          // 2
+module std.vector
+
+import std.core
+import std.generic
+
+/// Contiguous growable array with explicit capacity.
+pub class Vector<T> : Any {
+    var data: *T
+    var cnt: i64
+    var cap: i64
+
+    /// `n` is an initial capacity hint (Rust `Vec::withCapacity`).
+    Vector(n: i64 = 0) {
+        self.data = null
+        self.cnt = 0
+        self.cap = 0
+        if n > 0 { self.reserve(n) }
+    }
+
+    ~Vector() {
+        self.clear()
+        free(self.data)
+        self.data = null
+        self.cap = 0
+    }
+
+    pub fun typeLabel(): str => "Vector"
+
+    pub fun toString(): str {
+        val sb: *u8 = sinter_gen_sb_new()
+        sinter_gen_sb_mark(sb, 0)
+        var i: i64 = 0
+        while i < self.cnt {
+            if i > 0 { sinter_gen_sb_mark(sb, 4) }
+            val t: str = sinter_gen_text(self.data[i])
+            sinter_gen_sb_append_text(sb, t)
+            i = i + 1
+        }
+        sinter_gen_sb_mark(sb, 1)
+        ret sinter_gen_sb_finish(sb)
+    }
+
+    // ---- observers --------------------------------------------------------
+    pub fun size(): i64 => self.cnt
+    pub fun capacity(): i64 => self.cap
+    pub fun isEmpty(): bool => self.cnt == 0
+    pub fun empty(): bool => self.cnt == 0
+    pub fun blank(): T => sinter_gen_blank()
+
+    /// Borrowed pointer to the contiguous buffer; valid until the next grow.
+    pub fun raw(): *T => self.data
+
+    pub fun get(i: i64): T {
+        if i < 0 || i >= self.cnt { ret self.blank() }
+        ret sinter_gen_clone(self.data[i])
+    }
+    pub fun at(i: i64): T => self.get(i)
+    pub fun getOr(i: i64, fallback: T): T {
+        if i < 0 || i >= self.cnt { ret fallback }
+        ret sinter_gen_clone(self.data[i])
+    }
+    pub fun front(): T => self.get(0)
+    pub fun back(): T {
+        if self.cnt <= 0 { ret self.blank() }
+        ret sinter_gen_clone(self.data[self.cnt - 1])
+    }
+    pub fun first(): T => self.front()
+    pub fun last(): T => self.back()
+
+    pub fun indexOf(v: T): i64 {
+        var i: i64 = 0
+        while i < self.cnt {
+            if sinter_gen_cmp(self.data[i], v) == 0 { ret i }
+            i = i + 1
+        }
+        ret -1
+    }
+    pub fun contains(v: T): bool => self.indexOf(v) >= 0
+
+    // ---- capacity ---------------------------------------------------------
+    pub fun reserve(need: i64): void {
+        if need <= self.cap { ret }
+        var next: i64 = self.cap
+        if next < 8 { next = 8 }
+        while next < need { next = next * 2 }
+        val grown: *T = sinter_gen_grow(self.data, next)
+        if grown == null { ret }
+        self.data = grown
+        self.cap = next
+    }
+
+    /// Release unused capacity (C++ `shrink_to_fit`).
+    pub fun shrinkToFit(): void {
+        if self.cnt >= self.cap { ret }
+        if self.cnt == 0 {
+            free(self.data)
+            self.data = null
+            self.cap = 0
+            ret
+        }
+        val exact: *T = sinter_gen_grow(self.data, self.cnt)
+        if exact == null { ret }
+        self.data = exact
+        self.cap = self.cnt
+    }
+
+    /// Grow or shrink to exactly `n`; new slots hold `fill`.
+    pub fun resize(n: i64, fill: T): void {
+        if n < 0 { ret }
+        if n <= self.cnt {
+            var k: i64 = n
+            while k < self.cnt {
+                sinter_gen_drop(self.data[k])
+                self.data[k] = sinter_gen_blank()
+                k = k + 1
+            }
+            self.cnt = n
+            ret
+        }
+        self.reserve(n)
+        var k: i64 = self.cnt
+        while k < n {
+            self.data[k] = sinter_gen_clone(fill)
+            k = k + 1
+        }
+        self.cnt = n
+    }
+
+    // ---- mutation ---------------------------------------------------------
+    pub fun push(v: T): void {
+        self.reserve(self.cnt + 1)
+        if self.cnt >= self.cap { ret }
+        self.data[self.cnt] = sinter_gen_clone(v)
+        self.cnt = self.cnt + 1
+    }
+    pub fun pushBack(v: T): void => self.push(v)
+
+    pub fun pop(): T {
+        if self.cnt <= 0 { ret self.blank() }
+        self.cnt = self.cnt - 1
+        val v: T = sinter_gen_clone(self.data[self.cnt])
+        sinter_gen_drop(self.data[self.cnt])
+        self.data[self.cnt] = sinter_gen_blank()
+        ret v
+    }
+    pub fun popBack(): T => self.pop()
+
+    pub fun set(i: i64, v: T): void {
+        if i < 0 || i >= self.cnt { ret }
+        self.data[i] = sinter_gen_clone(v)
+    }
+
+    pub fun insert(at: i64, v: T): void {
+        var pos: i64 = at
+        if pos < 0 { pos = 0 }
+        if pos > self.cnt { pos = self.cnt }
+        self.reserve(self.cnt + 1)
+        if self.cnt >= self.cap { ret }
+        var k: i64 = self.cnt
+        while k > pos {
+            self.data[k] = self.data[k - 1]
+            k = k - 1
+        }
+        self.data[pos] = sinter_gen_clone(v)
+        self.cnt = self.cnt + 1
+    }
+
+    pub fun erase(i: i64): T {
+        if i < 0 || i >= self.cnt { ret self.blank() }
+        val old: T = sinter_gen_clone(self.data[i])
+        var k: i64 = i
+        while k + 1 < self.cnt {
+            self.data[k] = self.data[k + 1]
+            k = k + 1
+        }
+        self.cnt = self.cnt - 1
+        sinter_gen_drop(self.data[self.cnt])
+        self.data[self.cnt] = sinter_gen_blank()
+        ret old
+    }
+
+    pub fun removeAt(i: i64): T => self.erase(i)
+
+    pub fun clear(): void {
+        var i: i64 = 0
+        while i < self.cnt {
+            sinter_gen_drop(self.data[i])
+            i = i + 1
+        }
+        self.cnt = 0
+    }
+
+    /// Swap buffers with another vector of the same element type.
+    pub fun swap(other: Vector<T>): void {
+        val d: *T = self.data
+        val c: i64 = self.cnt
+        val p: i64 = self.cap
+        self.data = other.data
+        self.cnt = other.cnt
+        self.cap = other.cap
+        other.data = d
+        other.cnt = c
+        other.cap = p
+    }
+
+    /// Reverse in place (C++ `std::reverse` / Rust `reverse`).
+    pub fun reverse(): void {
+        var i: i64 = 0
+        var j: i64 = self.cnt - 1
+        while i < j {
+            val tmp: T = self.data[i]
+            self.data[i] = self.data[j]
+            self.data[j] = tmp
+            i = i + 1
+            j = j - 1
+        }
+    }
+}

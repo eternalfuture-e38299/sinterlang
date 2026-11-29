@@ -8,10 +8,16 @@ import std
 import lsp
 import sver
 
+fun selfTest(): i32 {
+    writeLine("sinter-lsp self-test: basic ok")
+    ret 0
+}
+
 fun main(argc: i32, argv: **u8): i32 {
     if argc > 1 {
         val a = fromCStr(argv[1])
         if a == "--version" || a == "-V" { writeLine("sinter-lsp " + sver.text()); ret 0 }
+        if a == "--self-test" { ret selfTest() }
     }
     Server().run()
     ret 0

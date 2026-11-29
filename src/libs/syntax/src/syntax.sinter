@@ -68,7 +68,8 @@ pub enum NodeKind {
     TypeParam,
     StringTemplate,
     EmbedC,
-    WhenBranch
+    WhenBranch,
+    ExternStruct
 }
 
 /// Token pool. Keywords stay TK_IDENT; the parser compares their text.
@@ -95,6 +96,9 @@ pub class Tokens {
     pub fun size(): i64 => self.kinds.size()
     pub fun kind(i: i64): TokenKind => self.kinds.get(i) as TokenKind
     pub fun text(i: i64): str => self.texts.get(i)
+    /// Zero-clone comparison: parser hot loops compare the current token text
+    /// dozens of times before advancing; `text()` clones on every call.
+    pub fun textIs(i: i64, s: str): bool => self.texts.equalsAt(i, s)
     pub fun line(i: i64): i64 => self.lines.get(i)
     pub fun col(i: i64): i64 => self.cols.get(i)
 }
@@ -137,6 +141,21 @@ pub const F_NORAII: i64 = 512
 pub const F_CTOR: i64 = 1024
 pub const F_EXTERN: i64 = 4096
 pub const F_NAMED: i64 = 16384
+pub const F_OPERATOR: i64 = 32768
+/// `@borrow`: the field/parameter only aliases a value owned elsewhere, so a
+/// generated destructor must not free it.
+pub const F_BORROW: i64 = 131072
+
+/// Set on the `module` node of a `.sinterlib` file.  A `.sinterlib` is a
+/// *declaration-only* Sinter source: every function or method it declares
+/// without a body is an external symbol provided by a dynamic library, so the
+/// C backend emits a prototype instead of a definition.
+pub const F_SINTERLIB: i64 = 262144
+
+/// Set by the parser when a function has an explicit body (`{ ... }` or
+/// `=> expr`).  A bodyless `bind C fun` is only a binding; one with a body
+/// implements the named C symbol with Sinter-generated code.
+pub const F_BODY: i64 = 524288
 
 /// Flat AST: nodes are integer indices into parallel lists.
 pub class Ast {
@@ -147,6 +166,7 @@ pub class Ast {
     var lines: List<i64>
     var cols: List<i64>
     var firstchild: List<i64>
+    var lastchild: List<i64>
     var nextsibling: List<i64>
     var counts: List<i64>
     var mods: List<str>
@@ -162,6 +182,7 @@ pub class Ast {
         self.lines = List<i64>()
         self.cols = List<i64>()
         self.firstchild = List<i64>()
+        self.lastchild = List<i64>()
         self.nextsibling = List<i64>()
         self.counts = List<i64>()
         self.mods = List<str>()
@@ -174,16 +195,19 @@ pub class Ast {
         val n = self.kinds.size()
         self.kinds.add(kind as i64)
         self.texts.add(text)
-        self.aux.add("")
+        // 这些字段绝大多数节点都是空串；每次 add() 都会 clone（malloc+copy），
+        // 对大文件是主要分配来源。字符串字面量是静态生命周期，直接存无需 clone。
+        self.aux.addRaw("")
         self.flags.add(0)
         self.lines.add(line)
         self.cols.add(col)
         self.firstchild.add(-1)
+        self.lastchild.add(-1)
         self.nextsibling.add(-1)
         self.counts.add(0)
         self.mods.add(self.curmod)
-        self.exts.add("")
-        self.aliases.add("")
+        self.exts.addRaw("")
+        self.aliases.addRaw("")
         ret n
     }
 
@@ -192,10 +216,11 @@ pub class Ast {
         if n == 0 {
             self.firstchild.set(parent, child)
         } else {
-            var at = self.firstchild.get(parent)
-            while self.nextsibling.get(at) >= 0 { at = self.nextsibling.get(at) }
-            self.nextsibling.set(at, child)
+            // 维护尾指针：旧写法每次从头走到尾，宽节点（顶层声明 / 类成员）
+            // 会退化成 O(children²)。
+            self.nextsibling.set(self.lastchild.get(parent), child)
         }
+        self.lastchild.set(parent, child)
         self.counts.set(parent, n + 1)
     }
 
@@ -211,11 +236,22 @@ pub class Ast {
 
     pub fun setModule(m: str): void => self.curmod = cloneText(m)
     pub fun moduleOf(node: i64): str => self.mods.get(node)
+
+    /// Fill empty module tags (e.g. the entry file's declarations) with `m`.
+    pub fun fillModule(node: i64, m: str): void {
+        if self.mods.get(node).length() == 0 { self.mods.set(node, cloneText(m)) }
+        var i: i64 = 0
+        while i < self.size(node) {
+            self.fillModule(self.child(node, i), m)
+            i = i + 1
+        }
+    }
     pub fun setExt(node: i64, r: str): void => self.exts.set(node, r)
     pub fun extOf(node: i64): str => self.exts.get(node)
     pub fun setAlias(node: i64, r: str): void => self.aliases.set(node, r)
     pub fun aliasOf(node: i64): str => self.aliases.get(node)
     pub fun size(node: i64): i64 => self.counts.get(node)
+    pub fun total(): i64 => self.kinds.size()
     pub fun kind(node: i64): NodeKind => self.kinds.get(node) as NodeKind
     pub fun text(node: i64): str => self.texts.get(node)
     pub fun setName(node: i64, v: str): void => self.texts.set(node, v)

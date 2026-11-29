@@ -9,7 +9,7 @@ import std.string
 import std.list
 import std.text
 import std.file
-import json
+import std.json
 import syntax
 import lexer
 import parser
@@ -22,19 +22,27 @@ import sver
 pub fun version(): str => sver.text()
 
 fun esc(s: str): str {
-    var out = ""
+    // Copy unescaped runs in one slice instead of one substring per byte.
+    val out = StringBuilder(s.length() + 8)
+    var start: i64 = 0
     var i: i64 = 0
     while i < s.length() {
         val c = s.at(i)
-        if c == 92 { out = out + "\\\\" }
-        else if c == 34 { out = out + "\\\"" }
-        else if c == 10 { out = out + "\\n" }
-        else if c == 13 { out = out + "\\r" }
-        else if c == 9 { out = out + "\\t" }
-        else { out = out + s.substring(i, i + 1) }
+        var rep = ""
+        if c == 92 { rep = "\\\\" }
+        else if c == 34 { rep = "\\\"" }
+        else if c == 10 { rep = "\\n" }
+        else if c == 13 { rep = "\\r" }
+        else if c == 9 { rep = "\\t" }
+        if rep.length() > 0 {
+            if i > start { out.append(s.substring(start, i)) }
+            out.append(rep)
+            start = i + 1
+        }
         i = i + 1
     }
-    ret out
+    if start < s.length() { out.append(s.substring(start, s.length())) }
+    ret out.toString()
 }
 
 fun idField(doc: Json, root: i64): str {
@@ -70,26 +78,43 @@ fun tokensJson(text: str): str {
     val toks = Tokens()
     val diags = Diagnostics()
     Lexer(text).tokenize(toks, diags)
-    var out = "{\"tokens\":["
+    val out = StringBuilder(toks.size() * 24 + 64)
+    out.append("{\"tokens\":[")
     var i: i64 = 0
-    var first = true
     while i < toks.size() {
-        if !first { out = out + "," }
-        first = false
+        if i > 0 { out.append(",") }
         val tx = toks.text(i)
-        out = out + "{\"kind\":\"" + kindName(toks.kind(i) as i64) + "\",\"type\":\"" + kindName(toks.kind(i) as i64) + "\",\"text\":\"" + esc(tx) + "\",\"offset\":0,\"length\":" + fromInt(tx.length()) + ",\"line\":" + fromInt(toks.line(i)) + ",\"column\":" + fromInt(toks.col(i)) + "}"
+        val kn = kindName(toks.kind(i) as i64)
+        out.append("{\"kind\":\"")
+        out.append(kn)
+        out.append("\",\"type\":\"")
+        out.append(kn)
+        out.append("\",\"text\":\"")
+        out.append(esc(tx))
+        out.append("\",\"offset\":0,\"length\":")
+        out.appendInt(tx.length())
+        out.append(",\"line\":")
+        out.appendInt(toks.line(i))
+        out.append(",\"column\":")
+        out.appendInt(toks.col(i))
+        out.append("}")
         i = i + 1
     }
-    out = out + "],\"errors\":["
+    out.append("],\"errors\":[")
     i = 0
-    first = true
     while i < diags.size() {
-        if !first { out = out + "," }
-        first = false
-        out = out + "{\"line\":" + fromInt(diags.line(i)) + ",\"column\":" + fromInt(diags.col(i)) + ",\"message\":\"" + esc(diags.message(i)) + "\"}"
+        if i > 0 { out.append(",") }
+        out.append("{\"line\":")
+        out.appendInt(diags.line(i))
+        out.append(",\"column\":")
+        out.appendInt(diags.col(i))
+        out.append(",\"message\":\"")
+        out.append(esc(diags.message(i)))
+        out.append("\"}")
         i = i + 1
     }
-    ret out + "]}"
+    out.append("]}")
+    ret out.toString()
 }
 
 fun diagnoseJson(text: str): str {
@@ -98,112 +123,156 @@ fun diagnoseJson(text: str): str {
     Lexer(text).tokenize(toks, diags)
     val ast = Ast()
     Parser(toks, ast, diags).parseProgram()
-    var out = "{\"diagnostics\":["
+    val out = StringBuilder(diags.size() * 48 + 32)
+    out.append("{\"diagnostics\":[")
     var i: i64 = 0
-    var first = true
     while i < diags.size() {
-        if !first { out = out + "," }
-        first = false
-        out = out + "{\"line\":" + fromInt(diags.line(i)) + ",\"column\":" + fromInt(diags.col(i)) + ",\"message\":\"" + esc(diags.message(i)) + "\"}"
+        if i > 0 { out.append(",") }
+        out.append("{\"line\":")
+        out.appendInt(diags.line(i))
+        out.append(",\"column\":")
+        out.appendInt(diags.col(i))
+        out.append(",\"message\":\"")
+        out.append(esc(diags.message(i)))
+        out.append("\"}")
         i = i + 1
     }
-    ret out + "]}"
+    out.append("]}")
+    ret out.toString()
 }
 
 fun cstringsJson(xs: List<str>): str {
-    var out = "["
+    val out = StringBuilder(xs.size() * 16 + 8)
+    out.append("[")
     var i: i64 = 0
     while i < xs.size() {
-        if i > 0 { out = out + "," }
-        out = out + "\"" + esc(xs.get(i)) + "\""
+        if i > 0 { out.append(",") }
+        out.append("\"")
+        out.append(esc(xs.get(i)))
+        out.append("\"")
         i = i + 1
     }
-    ret out + "]"
+    out.append("]")
+    ret out.toString()
 }
 
 fun cdiagsJson(u: CUnit): str {
-    var out = "["
+    val out = StringBuilder(u.diagCount() * 48 + 8)
+    out.append("[")
     var i: i64 = 0
     while i < u.diagCount() {
-        if i > 0 { out = out + "," }
-        out = out + "{\"line\":" + fromInt(u.diag_lines.get(i)) + ",\"column\":" + fromInt(u.diag_cols.get(i)) + ",\"message\":\"" + esc(u.diag_msgs.get(i)) + "\"}"
+        if i > 0 { out.append(",") }
+        out.append("{\"line\":")
+        out.appendInt(u.diag_lines.get(i))
+        out.append(",\"column\":")
+        out.appendInt(u.diag_cols.get(i))
+        out.append(",\"message\":\"")
+        out.append(esc(u.diag_msgs.get(i)))
+        out.append("\"}")
         i = i + 1
     }
-    ret out + "]"
+    out.append("]")
+    ret out.toString()
 }
 
 /// cfront-compatible `cparse` / `symbols` shape.
 fun cparseJson(text: str): str {
     val u = parseC(text)
-    var fns = "["
+    val out = StringBuilder(u.funcCount() * 64 + 256)
+    out.append("\"functions\":[")
     var i: i64 = 0
     while i < u.funcCount() {
-        if i > 0 { fns = fns + "," }
-        fns = fns + "\"" + esc(u.func_names.get(i)) + "\""
+        if i > 0 { out.append(",") }
+        out.append("\"")
+        out.append(esc(u.func_names.get(i)))
+        out.append("\"")
         i = i + 1
     }
-    fns = fns + "]"
-
-    var syms = "["
+    out.append("],\"symbols\":[")
     var first = true
     i = 0
     while i < u.funcCount() {
         if u.func_defs.get(i) != 0 {
-            if !first { syms = syms + "," }
+            if !first { out.append(",") }
             first = false
-            syms = syms + "{\"kind\":\"function\",\"name\":\"" + esc(u.func_names.get(i)) + "\",\"type\":\"" + esc(u.func_rets.get(i)) + "\",\"line\":" + fromInt(u.func_lines.get(i)) + "}"
+            out.append("{\"kind\":\"function\",\"name\":\"")
+            out.append(esc(u.func_names.get(i)))
+            out.append("\",\"type\":\"")
+            out.append(esc(u.func_rets.get(i)))
+            out.append("\",\"line\":")
+            out.appendInt(u.func_lines.get(i))
+            out.append("}")
         }
         i = i + 1
     }
-    syms = syms + "]"
-
-    var out = "\"functions\":" + fns
-    out = out + ",\"tags\":" + cstringsJson(u.rec_names)
-    out = out + ",\"typedefs\":" + cstringsJson(u.td_names)
-    out = out + ",\"includes\":" + cstringsJson(u.includes)
-    out = out + ",\"items\":" + fromInt(u.funcCount() + u.recordCount() + u.typedefCount())
-    out = out + ",\"symbols\":" + syms
-    out = out + ",\"diagnostics\":" + cdiagsJson(u)
-    ret out
+    out.append("]")
+    out.append(",\"tags\":")
+    out.append(cstringsJson(u.rec_names))
+    out.append(",\"typedefs\":")
+    out.append(cstringsJson(u.td_names))
+    out.append(",\"includes\":")
+    out.append(cstringsJson(u.includes))
+    out.append(",\"items\":")
+    out.appendInt(u.funcCount() + u.recordCount() + u.typedefCount())
+    out.append(",\"diagnostics\":")
+    out.append(cdiagsJson(u))
+    ret out.toString()
 }
 
 /// cfront2-compatible `cparse2` / `symbols2` shape.
 fun cparse2Json(text: str): str {
     val u = parseC(text)
-    var fns = "["
+    val out = StringBuilder(u.funcCount() * 96 + 256)
+    out.append("\"frontend\":\"cfront2\",\"functions\":[")
     var i: i64 = 0
     while i < u.funcCount() {
-        if i > 0 { fns = fns + "," }
-        fns = fns + "{\"name\":\"" + esc(u.func_names.get(i)) + "\",\"return\":\"" + esc(u.func_rets.get(i)) + "\",\"params\":" + fromInt(u.func_params.get(i)) + ",\"variadic\":" + (u.func_variadic.get(i) != 0 ? "true" : "false") + ",\"definition\":" + (u.func_defs.get(i) != 0 ? "true" : "false") + ",\"line\":" + fromInt(u.func_lines.get(i)) + "}"
+        if i > 0 { out.append(",") }
+        out.append("{\"name\":\"")
+        out.append(esc(u.func_names.get(i)))
+        out.append("\",\"return\":\"")
+        out.append(esc(u.func_rets.get(i)))
+        out.append("\",\"params\":")
+        out.appendInt(u.func_params.get(i))
+        out.append(",\"variadic\":")
+        out.append(u.func_variadic.get(i) != 0 ? "true" : "false")
+        out.append(",\"definition\":")
+        out.append(u.func_defs.get(i) != 0 ? "true" : "false")
+        out.append(",\"line\":")
+        out.appendInt(u.func_lines.get(i))
+        out.append("}")
         i = i + 1
     }
-    fns = fns + "]"
-
-    var recs = "["
+    out.append("],\"records\":[")
     i = 0
     while i < u.recordCount() {
-        if i > 0 { recs = recs + "," }
-        recs = recs + "{\"kind\":\"" + esc(u.rec_kinds.get(i)) + "\",\"name\":\"" + esc(u.rec_names.get(i)) + "\",\"fields\":" + fromInt(u.rec_fields.get(i)) + ",\"variants\":" + fromInt(u.rec_variants.get(i)) + "}"
+        if i > 0 { out.append(",") }
+        out.append("{\"kind\":\"")
+        out.append(esc(u.rec_kinds.get(i)))
+        out.append("\",\"name\":\"")
+        out.append(esc(u.rec_names.get(i)))
+        out.append("\",\"fields\":")
+        out.appendInt(u.rec_fields.get(i))
+        out.append(",\"variants\":")
+        out.appendInt(u.rec_variants.get(i))
+        out.append("}")
         i = i + 1
     }
-    recs = recs + "]"
-
-    var tds = "["
+    out.append("],\"typedefs\":[")
     i = 0
     while i < u.typedefCount() {
-        if i > 0 { tds = tds + "," }
-        tds = tds + "{\"name\":\"" + esc(u.td_names.get(i)) + "\",\"type\":\"" + esc(u.td_types.get(i)) + "\"}"
+        if i > 0 { out.append(",") }
+        out.append("{\"name\":\"")
+        out.append(esc(u.td_names.get(i)))
+        out.append("\",\"type\":\"")
+        out.append(esc(u.td_types.get(i)))
+        out.append("\"}")
         i = i + 1
     }
-    tds = tds + "]"
-
-    var out = "\"frontend\":\"cfront2\""
-    out = out + ",\"functions\":" + fns
-    out = out + ",\"records\":" + recs
-    out = out + ",\"typedefs\":" + tds
-    out = out + ",\"includes\":" + cstringsJson(u.includes)
-    out = out + ",\"diagnostics\":" + cdiagsJson(u)
-    ret out
+    out.append("],\"includes\":")
+    out.append(cstringsJson(u.includes))
+    out.append(",\"diagnostics\":")
+    out.append(cdiagsJson(u))
+    ret out.toString()
 }
 
 fun cdiagnoseJson(text: str): str {
@@ -234,8 +303,15 @@ pub fun handleRaw(text: str): str {
         val useTabs = doc.getBool(root, "use_tabs", false)
         ret ok(id, "\"text\":\"" + esc(reindentC(src, base, indent, useTabs)) + "\"")
     }
-    if op == "tokens" { ret ok(id, tokensJson(src).substring(1, tokensJson(src).length() - 1)) }
-    if op == "diagnose" { ret ok(id, cdiagnoseJson(src).substring(1, cdiagnoseJson(src).length() - 1)) }
+    // Build once: calling the builder twice doubled lexing/parsing for every request.
+    if op == "tokens" {
+        val body = tokensJson(src)
+        ret ok(id, body.substring(1, body.length() - 1))
+    }
+    if op == "diagnose" {
+        val body = cdiagnoseJson(src)
+        ret ok(id, body.substring(1, body.length() - 1))
+    }
     if op == "cparse" || op == "symbols" { ret ok(id, cparseJson(src)) }
     if op == "cparse2" || op == "symbols2" { ret ok(id, cparse2Json(src)) }
     if op == "cheader" {

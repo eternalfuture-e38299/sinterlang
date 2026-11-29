@@ -1,0 +1,8 @@
+// sinterlib lib=m
+// Hand-written declarations for the platform C math library.
+// `import m` makes `sinter build` link `-lm`; no [link] section needed.
+module m
+
+bind C fun sqrt(x: f64): f64
+bind C fun pow(x: f64, y: f64): f64
+bind C fun fabs(x: f64): f64

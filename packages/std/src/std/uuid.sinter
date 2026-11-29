@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.uuid` — RFC-4122 version 4 UUID generation from seeded randomness.
+//
+//     import std.uuid
+//
+//     println(uuidV4())          // 550e8400-e29b-41d4-a716-446655440000
+module std.uuid
+
+import std
+import std.random
+
+embed C {
+    #include <time.h>
+    int64_t sinter_uuid_time(void) {
+        return (int64_t)(time(0) * 1000);
+    }
+}
+
+bind C fun sinter_uuid_time(): i64
+
+fun hexDigit(v: i64): str {
+    val digits = "0123456789abcdef"
+    ret digits.substring(v % 16, v % 16 + 1)
+}
+
+fun hexByte(v: i64): str => hexDigit(v / 16) + hexDigit(v % 16)
+
+pub fun currentTimeMillis(): i64 => sinter_uuid_time()
+
+/// Generate a random UUID v4. Pass a seed for reproducible values.
+pub fun uuidV4(seed: i64 = -1): str {
+    val r = seed >= 0 ? seededRandom(seed) : seededRandom(currentTimeMillis())
+    var out = ""
+    var i: i64 = 0
+    while i < 16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { out = out + "-" }
+        var b: i64 = r.nextIntRange(0, 256)
+        if i == 6 { b = (b & 0x0f) | 0x40 }
+        if i == 8 { b = (b & 0x3f) | 0x80 }
+        out = out + hexByte(b)
+        i = i + 1
+    }
+    ret out
+}

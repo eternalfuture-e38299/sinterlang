@@ -1,0 +1,681 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: debug
+//
+// A practical debugging toolkit: leveled logging with counters, scoped groups,
+// timing, value/memory dumps and assertion helpers. Configuration is process-wide
+// and can be seeded from SINTER_DEBUG / SINTER_DEBUG_PREFIX without extra code.
+//
+//   import std.debug
+//
+//   setLevel(parseLevel("debug"))
+//   info("server ready")
+//   debugValue("answer", 42)
+//   group("parse", fun (): void { debug("token read") })
+//   assertEqual(2 + 2, 4, "arithmetic")
+//
+// Log lines are deterministic by default (no timestamp, no ANSI color), which
+// makes them safe for golden-file tests. Timestamps are opt-in via setTimestamp.
+module std.debug
+
+import std
+import std.time
+
+embed C {
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <string.h>
+    #include <time.h>
+
+    void sinter_backtrace(void);
+
+    static int64_t sdbg_level = 3;            /* DebugLevel.Info */
+    static int64_t sdbg_enabled = 1;
+    static int64_t sdbg_fd = 2;               /* stderr */
+    static int64_t sdbg_timestamp = 0;
+    static int64_t sdbg_indent = 0;
+    static int64_t sdbg_env_ready = 0;
+    static char sdbg_prefix[128] = "";
+    static int64_t sdbg_counts[6] = {0, 0, 0, 0, 0, 0};
+    static int64_t sdbg_assert_ok = 0;
+    static int64_t sdbg_assert_fail = 0;
+
+    static int64_t sdbg_clamp_level(int64_t v) {
+        if (v < 0) return 0;
+        if (v > 5) return 5;
+        return v;
+    }
+
+    static const char* sdbg_level_name(int64_t v) {
+        switch (sdbg_clamp_level(v)) {
+            case 0: return "OFF";
+            case 1: return "ERROR";
+            case 2: return "WARN";
+            case 3: return "INFO";
+            case 4: return "DEBUG";
+            default: return "TRACE";
+        }
+    }
+
+    static const char* sdbg_cstr(sinter_string s) {
+        return s.data ? s.data : "";
+    }
+
+    static sinter_string sdbg_level_name_s(int64_t v) {
+        const char* p = sdbg_level_name(v);
+        return sinter_string_from_buf(p, (int64_t)strlen(p));
+    }
+
+    static sinter_string sdbg_prefix_s(void) {
+        return sinter_string_from_buf(sdbg_prefix, (int64_t)strlen(sdbg_prefix));
+    }
+
+    static int64_t sdbg_parse_level_text(const char* v) {
+        if (!v || !*v) return -1;
+        if (!strcmp(v, "off") || !strcmp(v, "none")) return 0;
+        if (!strcmp(v, "error")) return 1;
+        if (!strcmp(v, "warn") || !strcmp(v, "warning")) return 2;
+        if (!strcmp(v, "info")) return 3;
+        if (!strcmp(v, "debug")) return 4;
+        if (!strcmp(v, "trace")) return 5;
+        return -1;
+    }
+
+    static int64_t sdbg_parse_level_s(sinter_string s) {
+        return sdbg_parse_level_text(sdbg_cstr(s));
+    }
+
+    static void sdbg_load_env(void) {
+        if (sdbg_env_ready) return;
+        sdbg_env_ready = 1;
+        const char* v = getenv("SINTER_DEBUG");
+        if (v) {
+            int64_t parsed = sdbg_parse_level_text(v);
+            if (parsed < 0) {
+                char* end = 0;
+                long long n = strtoll(v, &end, 10);
+                if (end && *end == 0) parsed = sdbg_clamp_level((int64_t)n);
+            }
+            if (parsed >= 0) sdbg_level = parsed;
+        }
+        v = getenv("SINTER_DEBUG_PREFIX");
+        if (v) {
+            size_t n = strlen(v);
+            if (n >= sizeof(sdbg_prefix)) n = sizeof(sdbg_prefix) - 1;
+            memcpy(sdbg_prefix, v, n);
+            sdbg_prefix[n] = 0;
+        }
+    }
+
+    static int64_t sdbg_level_get(void) {
+        sdbg_load_env();
+        return sdbg_level;
+    }
+
+    static void sdbg_level_set(int64_t v) {
+        sdbg_load_env();
+        sdbg_level = sdbg_clamp_level(v);
+    }
+
+    static void sdbg_enabled_set(int64_t v) {
+        sdbg_load_env();
+        sdbg_enabled = v ? 1 : 0;
+    }
+
+    static int64_t sdbg_enabled_get(void) {
+        sdbg_load_env();
+        return sdbg_enabled;
+    }
+
+    static int64_t sdbg_is_enabled(int64_t v) {
+        sdbg_load_env();
+        v = sdbg_clamp_level(v);
+        return sdbg_enabled && v > 0 && v <= sdbg_level ? 1 : 0;
+    }
+
+    static void sdbg_set_prefix(sinter_string s) {
+        sdbg_load_env();
+        size_t n = s.data && s.len > 0 ? (size_t)s.len : 0;
+        if (n >= sizeof(sdbg_prefix)) n = sizeof(sdbg_prefix) - 1;
+        if (n > 0) memcpy(sdbg_prefix, s.data, n);
+        sdbg_prefix[n] = 0;
+    }
+
+    static void sdbg_set_fd(int64_t fd) {
+        sdbg_fd = fd == 1 ? 1 : 2;
+    }
+
+    static void sdbg_set_timestamp(int64_t on) {
+        sdbg_timestamp = on ? 1 : 0;
+    }
+
+    static int64_t sdbg_get_timestamp(void) {
+        return sdbg_timestamp;
+    }
+
+    static void sdbg_indent_add(int64_t delta) {
+        sdbg_indent += delta;
+        if (sdbg_indent < 0) sdbg_indent = 0;
+        if (sdbg_indent > 32) sdbg_indent = 32;
+    }
+
+    static void sdbg_emit(int64_t level, sinter_string tag, sinter_string msg) {
+        if (!sdbg_is_enabled(level)) return;
+        level = sdbg_clamp_level(level);
+        ++sdbg_counts[level];
+
+        FILE* out = sdbg_fd == 1 ? stdout : stderr;
+        if (sdbg_timestamp) {
+            time_t now = time(NULL);
+            struct tm* t = localtime(&now);
+            char stamp[16];
+            if (t && strftime(stamp, sizeof(stamp), "%H:%M:%S", t) > 0)
+                fprintf(out, "%s ", stamp);
+        }
+        if (sdbg_prefix[0]) fprintf(out, "%s ", sdbg_prefix);
+        for (int64_t i = 0; i < sdbg_indent; ++i) fputs("  ", out);
+        fprintf(out, "[%s]", sdbg_level_name(level));
+        if (sdbg_cstr(tag)[0]) {
+            fputc(' ', out);
+            fwrite(sdbg_cstr(tag), 1, (size_t)tag.len, out);
+            fputc(':', out);
+        }
+        fputc(' ', out);
+        if (msg.data && msg.len > 0) fwrite(msg.data, 1, (size_t)msg.len, out);
+        fputc('\n', out);
+        fflush(out);
+    }
+
+    static int64_t sdbg_count(int64_t level) {
+        level = sdbg_clamp_level(level);
+        return sdbg_counts[level];
+    }
+
+    static void sdbg_reset_counters(void) {
+        for (int i = 0; i < 6; ++i) sdbg_counts[i] = 0;
+        sdbg_assert_ok = 0;
+        sdbg_assert_fail = 0;
+        sdbg_indent = 0;
+    }
+
+    static int64_t sdbg_assert_result(int64_t cond) {
+        if (cond) ++sdbg_assert_ok; else ++sdbg_assert_fail;
+        return cond ? 1 : 0;
+    }
+
+    static int64_t sdbg_assert_ok_count(void) { return sdbg_assert_ok; }
+    static int64_t sdbg_assert_fail_count(void) { return sdbg_assert_fail; }
+
+    static double sdbg_fabs(double v) { return v < 0 ? -v : v; }
+
+    static sinter_string sdbg_empty(void) {
+        return sinter_string_from_literal("", 0);
+    }
+
+    static sinter_string sdbg_fmt4(const char* fmt, const char* a, const char* b, const char* c, const char* d) {
+        char buf[1024];
+        int n = snprintf(buf, sizeof(buf), fmt, a ? a : "", b ? b : "", c ? c : "", d ? d : "");
+        if (n < 0) n = 0;
+        if (n >= (int)sizeof(buf)) n = (int)sizeof(buf) - 1;
+        return sinter_string_from_buf(buf, n);
+    }
+
+    static sinter_string sdbg_msg_equal(sinter_string what, sinter_string want, sinter_string got) {
+        return sdbg_fmt4("assertion failed: %s (expected %s, got %s)", sdbg_cstr(what), sdbg_cstr(want), sdbg_cstr(got), "");
+    }
+
+    static sinter_string sdbg_msg_not_equal(sinter_string what, sinter_string got) {
+        return sdbg_fmt4("assertion failed: %s (unexpected %s)", sdbg_cstr(what), sdbg_cstr(got), "", "");
+    }
+
+    static sinter_string sdbg_msg_near(sinter_string what, sinter_string want, sinter_string eps, sinter_string got) {
+        return sdbg_fmt4("assertion failed: %s (expected %s +/- %s, got %s)", sdbg_cstr(what), sdbg_cstr(want), sdbg_cstr(eps), sdbg_cstr(got));
+    }
+
+    static sinter_string sdbg_msg_range(sinter_string what, sinter_string got, sinter_string lo, sinter_string hi) {
+        return sdbg_fmt4("assertion failed: %s (%s not in [%s, %s])", sdbg_cstr(what), sdbg_cstr(got), sdbg_cstr(lo), sdbg_cstr(hi));
+    }
+
+    static sinter_string sdbg_hex_bytes(const unsigned char* p, int64_t n) {
+        if (!p || n <= 0) return sdbg_empty();
+        if (n > 4096) n = 4096;
+        char* buf = (char*)malloc((size_t)n * 3 + 1);
+        if (!buf) return sdbg_empty();
+        static const char* digits = "0123456789ABCDEF";
+        int64_t d = 0;
+        for (int64_t i = 0; i < n; ++i) {
+            if (i > 0) buf[d++] = ' ';
+            unsigned char b = p[i];
+            buf[d++] = digits[b >> 4];
+            buf[d++] = digits[b & 15];
+        }
+        buf[d] = 0;
+        sinter_string r = sinter_string_from_buf(buf, d);
+        free(buf);
+        return r;
+    }
+
+    static sinter_string sdbg_hex_str(sinter_string s) {
+        return sdbg_hex_bytes((const unsigned char*)(s.data ? s.data : ""), s.len);
+    }
+
+    static sinter_string sdbg_hex_ptr(void* p, int64_t n) {
+        return sdbg_hex_bytes((const unsigned char*)p, n);
+    }
+
+    /* ---- value rendering ------------------------------------------------- */
+    static sinter_string sdbg_text_i64(int64_t v) { return sinter_string_from_int(v); }
+    static sinter_string sdbg_text_i32(int32_t v) { return sinter_string_from_int((int64_t)v); }
+    static sinter_string sdbg_text_f64(double v) { return sinter_string_from_num(v); }
+    static sinter_string sdbg_text_bool(uint8_t v) { return sinter_string_from_bool(v); }
+    static sinter_string sdbg_text_str(sinter_string v) { return sinter_string_clone(v); }
+
+    static sinter_string sdbg_text_ptr(void* p) {
+        char buf[32];
+        int n = snprintf(buf, sizeof(buf), "%p", p ? p : (void*)0);
+        if (n < 0) n = 0;
+        if (n >= (int)sizeof(buf)) n = (int)sizeof(buf) - 1;
+        return sinter_string_from_buf(buf, n);
+    }
+
+    #define SDBG_TEXT(v) _Generic((v), \
+        sinter_string: sdbg_text_str, \
+        int64_t: sdbg_text_i64, \
+        int32_t: sdbg_text_i32, \
+        double: sdbg_text_f64, \
+        uint8_t: sdbg_text_bool, \
+        void*: sdbg_text_ptr)(v)
+
+    static void sdbg_emit_text(int64_t level, sinter_string tag, sinter_string text) {
+        sdbg_emit(level, tag, text);
+        sinter_string_free(text);
+    }
+
+    static void sdbg_emit_value(int64_t level, sinter_string text) {
+        sinter_string tag = sdbg_empty();
+        sdbg_emit(level, tag, text);
+        sinter_string_free(tag);
+        sinter_string_free(text);
+    }
+
+    static void sdbg_dump_i64(int64_t level, sinter_string tag, int64_t v) { sdbg_emit_text(level, tag, sdbg_text_i64(v)); }
+    static void sdbg_dump_i32(int64_t level, sinter_string tag, int32_t v) { sdbg_emit_text(level, tag, sdbg_text_i32(v)); }
+    static void sdbg_dump_f64(int64_t level, sinter_string tag, double v) { sdbg_emit_text(level, tag, sdbg_text_f64(v)); }
+    static void sdbg_dump_bool(int64_t level, sinter_string tag, uint8_t v) { sdbg_emit_text(level, tag, sdbg_text_bool(v)); }
+    static void sdbg_dump_str(int64_t level, sinter_string tag, sinter_string v) { sdbg_emit_text(level, tag, sdbg_text_str(v)); }
+    static void sdbg_dump_ptr(int64_t level, sinter_string tag, void* v) { sdbg_emit_text(level, tag, sdbg_text_ptr(v)); }
+
+    static void sdbg_dumpv_i64(int64_t level, int64_t v) { sdbg_emit_value(level, sdbg_text_i64(v)); }
+    static void sdbg_dumpv_i32(int64_t level, int32_t v) { sdbg_emit_value(level, sdbg_text_i32(v)); }
+    static void sdbg_dumpv_f64(int64_t level, double v) { sdbg_emit_value(level, sdbg_text_f64(v)); }
+    static void sdbg_dumpv_bool(int64_t level, uint8_t v) { sdbg_emit_value(level, sdbg_text_bool(v)); }
+    static void sdbg_dumpv_str(int64_t level, sinter_string v) { sdbg_emit_value(level, sdbg_text_str(v)); }
+    static void sdbg_dumpv_ptr(int64_t level, void* v) { sdbg_emit_value(level, sdbg_text_ptr(v)); }
+
+    static void sdbg_dump_memory(int64_t level, sinter_string tag, void* p, int64_t n) {
+        sinter_string text = sdbg_hex_ptr(p, n);
+        sdbg_emit(level, tag, text);
+        sinter_string_free(text);
+    }
+
+    #define SDBG_DUMP(level, tag, v) _Generic((v), \
+        sinter_string: sdbg_dump_str, \
+        int64_t: sdbg_dump_i64, \
+        int32_t: sdbg_dump_i32, \
+        double: sdbg_dump_f64, \
+        uint8_t: sdbg_dump_bool, \
+        void*: sdbg_dump_ptr)(level, tag, v)
+
+    #define SDBG_DUMP_VALUE(level, v) _Generic((v), \
+        sinter_string: sdbg_dumpv_str, \
+        int64_t: sdbg_dumpv_i64, \
+        int32_t: sdbg_dumpv_i32, \
+        double: sdbg_dumpv_f64, \
+        uint8_t: sdbg_dumpv_bool, \
+        void*: sdbg_dumpv_ptr)(level, v)
+
+    /* ---- assertion messages ---------------------------------------------- */
+    static sinter_string sdbg_eq_i64(sinter_string what, int64_t a, int64_t b) {
+        if (a == b) return sdbg_empty();
+        sinter_string sa = sdbg_text_i64(a);
+        sinter_string sb = sdbg_text_i64(b);
+        sinter_string r = sdbg_msg_equal(what, sa, sb);
+        sinter_string_free(sa);
+        sinter_string_free(sb);
+        return r;
+    }
+
+    static sinter_string sdbg_eq_i32(sinter_string what, int32_t a, int32_t b) {
+        if (a == b) return sdbg_empty();
+        sinter_string sa = sdbg_text_i32(a);
+        sinter_string sb = sdbg_text_i32(b);
+        sinter_string r = sdbg_msg_equal(what, sa, sb);
+        sinter_string_free(sa);
+        sinter_string_free(sb);
+        return r;
+    }
+
+    static sinter_string sdbg_eq_f64(sinter_string what, double a, double b) {
+        if (a == b) return sdbg_empty();
+        sinter_string sa = sdbg_text_f64(a);
+        sinter_string sb = sdbg_text_f64(b);
+        sinter_string r = sdbg_msg_equal(what, sa, sb);
+        sinter_string_free(sa);
+        sinter_string_free(sb);
+        return r;
+    }
+
+    static sinter_string sdbg_eq_bool(sinter_string what, uint8_t a, uint8_t b) {
+        if (a == b) return sdbg_empty();
+        sinter_string sa = sdbg_text_bool(a);
+        sinter_string sb = sdbg_text_bool(b);
+        sinter_string r = sdbg_msg_equal(what, sa, sb);
+        sinter_string_free(sa);
+        sinter_string_free(sb);
+        return r;
+    }
+
+    static sinter_string sdbg_eq_str(sinter_string what, sinter_string a, sinter_string b) {
+        if (sinter_string_equals(a, b)) return sdbg_empty();
+        sinter_string sa = sdbg_text_str(a);
+        sinter_string sb = sdbg_text_str(b);
+        sinter_string r = sdbg_msg_equal(what, sa, sb);
+        sinter_string_free(sa);
+        sinter_string_free(sb);
+        return r;
+    }
+
+    static sinter_string sdbg_eq_ptr(sinter_string what, void* a, void* b) {
+        if (a == b) return sdbg_empty();
+        sinter_string sa = sdbg_text_ptr(a);
+        sinter_string sb = sdbg_text_ptr(b);
+        sinter_string r = sdbg_msg_equal(what, sa, sb);
+        sinter_string_free(sa);
+        sinter_string_free(sb);
+        return r;
+    }
+
+    static sinter_string sdbg_ne_i64(sinter_string what, int64_t a, int64_t b) {
+        if (a != b) return sdbg_empty();
+        sinter_string sb = sdbg_text_i64(b);
+        sinter_string r = sdbg_msg_not_equal(what, sb);
+        sinter_string_free(sb);
+        return r;
+    }
+
+    static sinter_string sdbg_ne_i32(sinter_string what, int32_t a, int32_t b) {
+        if (a != b) return sdbg_empty();
+        sinter_string sb = sdbg_text_i32(b);
+        sinter_string r = sdbg_msg_not_equal(what, sb);
+        sinter_string_free(sb);
+        return r;
+    }
+
+    static sinter_string sdbg_ne_f64(sinter_string what, double a, double b) {
+        if (a != b) return sdbg_empty();
+        sinter_string sb = sdbg_text_f64(b);
+        sinter_string r = sdbg_msg_not_equal(what, sb);
+        sinter_string_free(sb);
+        return r;
+    }
+
+    static sinter_string sdbg_ne_bool(sinter_string what, uint8_t a, uint8_t b) {
+        if (a != b) return sdbg_empty();
+        sinter_string sb = sdbg_text_bool(b);
+        sinter_string r = sdbg_msg_not_equal(what, sb);
+        sinter_string_free(sb);
+        return r;
+    }
+
+    static sinter_string sdbg_ne_str(sinter_string what, sinter_string a, sinter_string b) {
+        if (!sinter_string_equals(a, b)) return sdbg_empty();
+        sinter_string sb = sdbg_text_str(b);
+        sinter_string r = sdbg_msg_not_equal(what, sb);
+        sinter_string_free(sb);
+        return r;
+    }
+
+    static sinter_string sdbg_ne_ptr(sinter_string what, void* a, void* b) {
+        if (a != b) return sdbg_empty();
+        sinter_string sb = sdbg_text_ptr(b);
+        sinter_string r = sdbg_msg_not_equal(what, sb);
+        sinter_string_free(sb);
+        return r;
+    }
+
+    #define SDBG_CHECK_EQUAL(what, a, b) _Generic((a), \
+        sinter_string: sdbg_eq_str, \
+        int64_t: sdbg_eq_i64, \
+        int32_t: sdbg_eq_i32, \
+        double: sdbg_eq_f64, \
+        uint8_t: sdbg_eq_bool, \
+        void*: sdbg_eq_ptr)(what, a, b)
+
+    #define SDBG_CHECK_NOT_EQUAL(what, a, b) _Generic((a), \
+        sinter_string: sdbg_ne_str, \
+        int64_t: sdbg_ne_i64, \
+        int32_t: sdbg_ne_i32, \
+        double: sdbg_ne_f64, \
+        uint8_t: sdbg_ne_bool, \
+        void*: sdbg_ne_ptr)(what, a, b)
+
+    static sinter_string sdbg_check_near(sinter_string what, double expected, double actual, double eps) {
+        if (sdbg_fabs(expected - actual) <= eps) return sdbg_empty();
+        sinter_string se = sdbg_text_f64(expected);
+        sinter_string sa = sdbg_text_f64(actual);
+        sinter_string sp = sdbg_text_f64(eps);
+        sinter_string r = sdbg_msg_near(what, se, sp, sa);
+        sinter_string_free(se);
+        sinter_string_free(sa);
+        sinter_string_free(sp);
+        return r;
+    }
+
+    static sinter_string sdbg_check_range(sinter_string what, int64_t v, int64_t lo, int64_t hi) {
+        if (v >= lo && v <= hi) return sdbg_empty();
+        sinter_string sv = sdbg_text_i64(v);
+        sinter_string sl = sdbg_text_i64(lo);
+        sinter_string sh = sdbg_text_i64(hi);
+        sinter_string r = sdbg_msg_range(what, sv, sl, sh);
+        sinter_string_free(sv);
+        sinter_string_free(sl);
+        sinter_string_free(sh);
+        return r;
+    }
+}
+
+/// Severity of a debug message. Higher numbers are more verbose.
+pub enum DebugLevel { Off, Error, Warn, Info, Debug, Trace }
+
+// ---- configuration ---------------------------------------------------------
+
+pub fun level(): i64 { ret sdbg_level_get() }
+pub fun setLevel(value: i64): void { sdbg_level_set(value) }
+pub fun enable(on: bool): void { sdbg_enabled_set(on ? 1 : 0) }
+pub fun enabled(): bool { ret sdbg_enabled_get() != 0 }
+pub fun isEnabled(value: i64): bool { ret sdbg_is_enabled(value) != 0 }
+
+pub fun setPrefix(value: str): void { sdbg_set_prefix(value) }
+pub fun prefix(): str { ret sdbg_prefix_s() }
+pub fun setSink(fd: i64): void { sdbg_set_fd(fd) }
+pub fun useStdout(): void { sdbg_set_fd(1) }
+pub fun useStderr(): void { sdbg_set_fd(2) }
+pub fun setTimestamp(on: bool): void { sdbg_set_timestamp(on ? 1 : 0) }
+pub fun timestampEnabled(): bool { ret sdbg_get_timestamp() != 0 }
+
+/// Parse "off" / "error" / "warn" / "info" / "debug" / "trace" or a number.
+/// Returns -1 for an unknown spelling.
+pub fun parseLevel(text: str): i64 { ret sdbg_parse_level_s(text) }
+pub fun levelName(value: i64): str { ret sdbg_level_name_s(value) }
+pub fun configure(text: str): void {
+    val parsed = parseLevel(text)
+    if (parsed >= 0) { setLevel(parsed) }
+}
+
+// Module-qualified enum members are awkward across imports, so named helpers
+// make level selection readable at call sites: `setLevel(dbg.levelDebug())`.
+pub fun levelOff(): i64 { ret DebugLevel.Off }
+pub fun levelError(): i64 { ret DebugLevel.Error }
+pub fun levelWarn(): i64 { ret DebugLevel.Warn }
+pub fun levelInfo(): i64 { ret DebugLevel.Info }
+pub fun levelDebug(): i64 { ret DebugLevel.Debug }
+pub fun levelTrace(): i64 { ret DebugLevel.Trace }
+
+// ---- counters --------------------------------------------------------------
+
+pub fun resetCounters(): void { sdbg_reset_counters() }
+pub fun count(value: i64): i64 { ret sdbg_count(value) }
+pub fun totalCount(): i64 {
+    ret count(DebugLevel.Error) + count(DebugLevel.Warn) + count(DebugLevel.Info) + count(DebugLevel.Debug) + count(DebugLevel.Trace)
+}
+pub fun assertPassed(): i64 { ret sdbg_assert_ok_count() }
+pub fun assertFailed(): i64 { ret sdbg_assert_fail_count() }
+
+// ---- logging ---------------------------------------------------------------
+
+pub fun log(value: i64, message: str): void { sdbg_emit(value, sdbg_empty(), message) }
+pub fun logTagged(value: i64, tag: str, message: str): void { sdbg_emit(value, tag, message) }
+
+pub fun error(message: str): void { log(DebugLevel.Error, message) }
+pub fun errorTagged(tag: str, message: str): void { logTagged(DebugLevel.Error, tag, message) }
+pub fun warn(message: str): void { log(DebugLevel.Warn, message) }
+pub fun warnTagged(tag: str, message: str): void { logTagged(DebugLevel.Warn, tag, message) }
+pub fun info(message: str): void { log(DebugLevel.Info, message) }
+pub fun infoTagged(tag: str, message: str): void { logTagged(DebugLevel.Info, tag, message) }
+pub fun debug(message: str): void { log(DebugLevel.Debug, message) }
+pub fun debugTagged(tag: str, message: str): void { logTagged(DebugLevel.Debug, tag, message) }
+pub fun dbg(message: str): void { debug(message) }
+pub fun trace(message: str): void { log(DebugLevel.Trace, message) }
+pub fun traceTagged(tag: str, message: str): void { logTagged(DebugLevel.Trace, tag, message) }
+
+/// Render any value through Sinter's usual scalar/string formats.
+pub fun textOf<T>(value: T): str { ret SDBG_TEXT(value) }
+pub fun dump<T>(label: str, value: T): void { SDBG_DUMP(DebugLevel.Debug, label, value) }
+pub fun debugValue<T>(label: str, value: T): void { SDBG_DUMP(DebugLevel.Debug, label, value) }
+pub fun dumpValue<T>(value: T): void { SDBG_DUMP_VALUE(DebugLevel.Debug, value) }
+
+pub fun hexOf(data: str): str { ret sdbg_hex_str(data) }
+pub fun hexPtr(p: ptr, bytes: i64): str { ret sdbg_hex_ptr(p, bytes) }
+pub fun dumpMemory(label: str, p: ptr, bytes: i64): void { sdbg_dump_memory(DebugLevel.Debug, label, p, bytes) }
+
+pub fun backtrace(): void { sinter_backtrace() }
+
+// ---- scoped helpers --------------------------------------------------------
+
+pub fun indent(): void { sdbg_indent_add(1) }
+pub fun dedent(): void { sdbg_indent_add(-1) }
+
+pub fun group(label: str, body: () -> void): void {
+    logTagged(DebugLevel.Debug, label, "enter")
+    indent()
+    body()
+    dedent()
+    logTagged(DebugLevel.Debug, label, "leave")
+}
+
+pub fun withLevel(value: i64, body: () -> void): void {
+    val previous = level()
+    setLevel(value)
+    body()
+    setLevel(previous)
+}
+
+pub fun measure(label: str, body: () -> void): i64 {
+    val watch = Stopwatch()
+    body()
+    val elapsed = watch.elapsedMillis()
+    logTagged(DebugLevel.Info, label, "elapsed ${elapsed}ms")
+    ret elapsed
+}
+
+/// RAII scope timer. Destruction emits one `elapsed` line at the chosen level.
+pub class Timer {
+    var label: str
+    var level: i64
+    var watch: Stopwatch
+
+    Timer(label: str, level: i64 = DebugLevel.Info) {
+        self.label = label
+        self.level = level
+        self.watch = Stopwatch()
+    }
+
+    ~Timer() {
+        if (isEnabled(self.level)) {
+            val elapsed = self.watch.elapsedMillis()
+            logTagged(self.level, self.label, "elapsed ${elapsed}ms")
+        }
+    }
+
+    pub fun elapsedMillis(): i64 { ret self.watch.elapsedMillis() }
+}
+
+// ---- assertions ------------------------------------------------------------
+
+/// Soft check: logs an error and returns false; never aborts.
+pub fun check(cond: bool, message: str): bool {
+    if (sdbg_assert_result(cond ? 1 : 0) != 0) { ret true }
+    errorTagged("assert", message)
+    ret false
+}
+
+/// Hard check: aborts with a debug-prefixed panic when the condition is false.
+pub fun require(cond: bool, message: str): void {
+    if (check(cond, message)) { ret }
+    panic("debug requirement failed: " + message)
+}
+
+pub fun assertEqual<T>(expected: T, actual: T, message: str = ""): void {
+    val what = message.length() > 0 ? message : "values differ"
+    val msg: str = SDBG_CHECK_EQUAL(what, expected, actual)
+    if (msg.length() == 0) {
+        sdbg_assert_result(1)
+        ret
+    }
+    sdbg_assert_result(0)
+    panic(msg)
+}
+
+pub fun assertNotEqual<T>(unexpected: T, actual: T, message: str = ""): void {
+    val what = message.length() > 0 ? message : "values should differ"
+    val msg: str = SDBG_CHECK_NOT_EQUAL(what, unexpected, actual)
+    if (msg.length() == 0) {
+        sdbg_assert_result(1)
+        ret
+    }
+    sdbg_assert_result(0)
+    panic(msg)
+}
+
+pub fun assertNear(expected: f64, actual: f64, epsilon: f64, message: str = ""): void {
+    val what = message.length() > 0 ? message : "values are not near"
+    val msg: str = sdbg_check_near(what, expected, actual, epsilon)
+    if (msg.length() == 0) {
+        sdbg_assert_result(1)
+        ret
+    }
+    sdbg_assert_result(0)
+    panic(msg)
+}
+
+pub fun assertInRange(value: i64, low: i64, high: i64, message: str = ""): void {
+    val what = message.length() > 0 ? message : "value out of range"
+    val msg: str = sdbg_check_range(what, value, low, high)
+    if (msg.length() == 0) {
+        sdbg_assert_result(1)
+        ret
+    }
+    sdbg_assert_result(0)
+    panic(msg)
+}
+
+pub fun assertNotNull(p: ptr, message: str = ""): void {
+    if (p != null) {
+        sdbg_assert_result(1)
+        ret
+    }
+    sdbg_assert_result(0)
+    val what = message.length() > 0 ? message : "pointer is null"
+    panic("assertion failed: ${what}")
+}

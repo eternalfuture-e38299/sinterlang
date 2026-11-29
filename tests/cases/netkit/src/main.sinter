@@ -1,6 +1,7 @@
 module netkit
 import std
 import std.net
+import std.bytes
 
 fun main(): void {
     val srv = tcpListen("127.0.0.1", 0)
@@ -10,10 +11,10 @@ fun main(): void {
     val cli = tcpConnect("127.0.0.1", port)
     val conn = tcpAccept(srv)
     println(cli >= 0 && conn >= 0)
-    println(tcpSend(cli, "ping\n"))
-    println(tcpRecvLine(conn))
-    println(tcpSend(conn, "pong"))
-    println(tcpRecv(cli, 16))
+    println(tcpSend(cli, bytesOf("ping\n")))
+    println(textOf(tcpRecvLine(conn)))
+    println(tcpSend(conn, bytesOf("pong")))
+    println(textOf(tcpRecv(cli, 16)))
     tcpClose(cli)
     tcpClose(conn)
     tcpClose(srv)
@@ -21,8 +22,8 @@ fun main(): void {
     val u1 = udpBind("127.0.0.1", 0)
     val u2 = udpBind("127.0.0.1", 0)
     val up = socketLocalPort(u1)
-    println(udpSendTo(u2, "127.0.0.1", up, "dgram"))
-    println(udpRecvFrom(u1, 64))
+    println(udpSendTo(u2, "127.0.0.1", up, bytesOf("dgram")))
+    println(textOf(udpRecvFrom(u1, 64)))
     println(udpLastPeerHost())
     println(udpLastPeerPort() == socketLocalPort(u2))
     tcpClose(u1)

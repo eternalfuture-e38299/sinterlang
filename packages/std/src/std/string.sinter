@@ -331,7 +331,7 @@ pub {
     ext fun str.toInt(): i64 => sinter_str_to_int(self)
     ext fun str.toLong(): i64 => sinter_str_parse_i64(self)
     ext fun str.toFloat(): f64 => sinter_str_to_float(self)
-    ext fun str.toCStr[to_c_str_ext](): cstr => sinter_str_to_cstr(self)
+    ext fun str.toCStr[tOCStrExt](): cstr => sinter_str_to_cstr(self)
 
     ext fun str.hashCode(): i64 => sinter_str_hash(self)
     ext fun str.javaHashCode(): i64 => sinter_str_hash_i32(self)
@@ -339,7 +339,7 @@ pub {
 
     // ---- Factory functions returning primitive `str` ----
     pub fun cloneText(s: str): str => sinter_string_clone(s)
-pub fun fromInt(v: i64): str => sinter_str_from_int(v)
+    pub fun fromInt(v: i64): str => sinter_str_from_int(v)
     pub fun fromFloat(v: f64): str => sinter_str_from_float(v)
     pub fun fromBool(v: bool): str => sinter_str_from_bool(v)
 

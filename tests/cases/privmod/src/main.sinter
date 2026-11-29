@@ -1,0 +1,7 @@
+module privmod
+import std
+import secrets
+
+fun main(): void {
+    println(secrets.hiddenValue())
+}

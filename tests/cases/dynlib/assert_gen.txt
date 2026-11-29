@@ -1,0 +1,4 @@
+# The declaration-only module must not emit a function body for `add`.
+==0|int64_t sh_mlib_add(int64_t v_a, int64_t v_b) {
+# The consumer must call the library symbol, not a local copy.
+>=1|sh_mlib_add(

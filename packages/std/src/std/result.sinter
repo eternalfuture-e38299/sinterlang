@@ -59,6 +59,16 @@ pub class Result<T> : Any {
         if self.okay { ret fallback }
         ret sinter_string_clone(self.err)
     }
+
+    /// Rust `unwrap_or` alias.
+    pub fun unwrapOr(fallback: T): T => self.getOr(fallback)
+
+    /// Rust `map_err` — rewrite the error message.
+    pub fun mapErr(f: (str) -> str): Result<T> {
+        if self.okay { ret self }
+        ret Result<T>(false, sinter_gen_blank(), f(self.err))
+    }
+
 }
 
 // Generic classes only support built-in types / str as arguments, so Result currently provides two

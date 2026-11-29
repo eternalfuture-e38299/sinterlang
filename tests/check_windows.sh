@@ -1,14 +1,14 @@
 #!/bin/sh
 # tests/check_windows.sh —— 用 MinGW 交叉编译 std 测试，再用 Wine 运行。
 #
-#   sh tests/check_windows.sh [sinterc]
+#   sh tests/check_windows.sh [sinter]
 #
 # 要求：x86_64-w64-mingw32-gcc、wine 在 PATH 中。
 # 只走「Sinter -> C -> MinGW exe -> Wine」，不依赖 CMake；
 # 另有一个 CMake 交叉工具链文件：tool/mingw-x86_64.cmake。
 set -u
 
-SINTERC=${1:-${SINTERC:-/tmp/cbin/sinterc}}
+SINTER=${1:-${SINTER:-/tmp/cbin/sinter}}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${TMPDIR:-/tmp}/sinter_win_$$
 PATH=/usr/bin:/bin:$PATH
@@ -17,17 +17,17 @@ export PATH
 for tool in x86_64-w64-mingw32-gcc wine; do
     command -v "$tool" >/dev/null 2>&1 || { echo "skip: $tool not found"; exit 0; }
 done
-[ -x "$SINTERC" ] || { echo "error: sinterc not executable ($SINTERC)"; exit 1; }
+[ -x "$SINTER" ] || { echo "error: sinter not executable ($SINTER)"; exit 1; }
 
 mkdir -p "$WORK"
 cp -r "$ROOT/tests/windows/stdtest/." "$WORK/"
 rm -rf "$WORK/build" "$WORK/gen"
 
-if ! "$SINTERC" "$WORK/src/main.sinter" -o "$WORK/gen" \
+if ! "$SINTER" compile "$WORK/src/main.sinter" -o "$WORK/gen" \
         -I "$ROOT/packages/std/src" -I "$ROOT/packages/std" \
-        -I "$ROOT/packages/net/src" -I "$ROOT/packages/net" >"$WORK/sinterc.log" 2>&1; then
-    echo "FAIL: sinterc"
-    cat "$WORK/sinterc.log"
+        >"$WORK/sinter.log" 2>&1; then
+    echo "FAIL: sinter compile"
+    cat "$WORK/sinter.log"
     exit 1
 fi
 

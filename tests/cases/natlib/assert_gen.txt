@@ -1,0 +1,3 @@
+# A native `.sinterlib` binding must call the real C symbol, not a stub.
+>=1|sqrt(
+>=1|pow(

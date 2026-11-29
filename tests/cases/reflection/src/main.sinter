@@ -1,0 +1,24 @@
+module reflect
+import std
+
+data class Point(val x: i64, val y: i64)
+struct Pair(val a: i64, val b: i64)
+enum Color { Red, Green, Blue }
+class Box(val label: str, val inner: Point) {
+    fun note(): i64 => 1
+}
+
+fun main(): void {
+    val p = Point(3, 4)
+    println(p)
+    println(typeName(p))
+    println(describe(p))
+    val q = Pair(1, 2)
+    println(q)
+    val c = Color.Green
+    println(c)
+    println(typeName(c))
+    val b = Box("hi", p)
+    println(b)
+
+}

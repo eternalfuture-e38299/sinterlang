@@ -12,7 +12,6 @@
 
 ```sh
 BIN=/home/eternalfuture/bin/sinter
-export SINTERC="$BIN/sinterc"
 export CC=clang
 
 "$BIN/sinter" --version     # sinter 1.0.0
@@ -23,8 +22,8 @@ export CC=clang
 
 | 变量 | 用途 |
 | --- | --- |
-| `SINTERC` | 生成 C 的编译器；未设置时使用 PATH 中的 `sinterc` |
-| `CC` | 宿主 C 编译器，默认 `cc`；本机验证用 `clang` |
+| `SINTER_CC` | 显式指定宿主 C 编译器；**留空则交给 CMake 自己选**（CLion 工具链 / 系统默认） |
+| `CC` | 同上，`SINTER_CC` 未设置时的备选（Autotools 惯例） |
 | `SINTER_CMAKE` | 显式指定可用 cmake；未设置时自动探测 |
 | `SINTER_TARGET` | 交叉目标三元组，使用 `zig cc -target` |
 | `SINTER_ZIG` | 指定 Zig 可执行文件 |
@@ -43,7 +42,7 @@ BIN=/home/eternalfuture/bin/sinter
 REPO=/home/eternalfuture/CLionProjects/cinder/Sinter
 
 cd "$REPO/examples/hello"
-SINTERC="$BIN/sinterc" CC=clang "$BIN/sinter" build --run -j8
+CC=clang "$BIN/sinter" build --run -j8
 ```
 
 新建工程：
@@ -51,7 +50,7 @@ SINTERC="$BIN/sinterc" CC=clang "$BIN/sinter" build --run -j8
 ```sh
 "$BIN/sinter" init myapp
 cd myapp
-SINTERC="$BIN/sinterc" "$BIN/sinter" build --run -j8
+"$BIN/sinter" build --run -j8
 ```
 
 `init` 生成 `sinter.toml`、`src/main.sinter` 和 `version.txt`。模板中的 `std = "*"` 需要
@@ -74,7 +73,7 @@ SINTERC="$BIN/sinterc" "$BIN/sinter" build --run -j8
 | `fmt <文件>...` | 原地格式化 Sinter 源码 |
 | `--version` / `-V` / `--help` / `-h` / `help` | 版本与帮助 |
 
-`build` 流程：读清单 → 解析 `path:` / 已安装依赖 → 调用 `sinterc` 生成 C → 生成可移植
+`build` 流程：读清单 → 解析 `path:` / 已安装依赖 → 进程内调用编译器生成 C → 生成可移植
 CMake → 选择可用 cmake 并并行构建。
 
 ### 4. `sinter.toml`
@@ -105,7 +104,11 @@ defs = ["DEMO_LINUX=1"]
 options = ["-static-libgcc"]
 ```
 
-- `artifact = "exe"` 产出可执行文件；`static` 产出 `lib<name>.a`；`header` 不产二进制。
+- `artifact = "exe"` 产出可执行文件；`static` 产出 `lib<name>.a`；`shared` 产出动态库
+  （Linux `lib<name>.so`、macOS `lib<name>.dylib`、Windows `<name>.dll`），并在清单旁生成
+  `<name>.sinterlib` 声明模块；`header` 不产二进制。`sinter build` 会据此生成
+  `add_executable` / `add_library(... STATIC)` / `add_library(... SHARED)`，所以库包不需要
+  `main`。只有 `exe`（或省略 `artifact`）才会被 `--run` 执行。
 - `source = "path:..."` 相对清单所在目录解析，绝对路径也支持。本仓库实际相对路径：
   - `src/<tool>/sinter.toml` → `../../packages/<pkg>` 与 `../libs/<lib>`
   - `src/libs/<lib>/sinter.toml` → `../../../packages/std` 与 `../<lib>`
@@ -119,7 +122,7 @@ options = ["-static-libgcc"]
 #### 4.2 版本与文件引用
 
 `version` 支持 `file:`，路径相对清单目录解析。自举工具统一指向 `src/version.txt`，例如
-`src/sinterc/sinter.toml` 写 `file:../version.txt`，`src/libs/syntax/sinter.toml` 写
+`src/sinter/sinter.toml` 写 `file:../version.txt`，`src/libs/syntax/sinter.toml` 写
 `file:../../version.txt`。仓库根 `VERSION` 是脚本读取的副本；两者内容均为 `1.0.0`。
 若文件缺失，会回退到根 `VERSION`，再回退到 `SINTER_VERSION`。`build` 会把解析结果以
 `-DSINTER_VERSION_STRING="..."` 传给生成的 C。
@@ -128,22 +131,58 @@ options = ["-static-libgcc"]
 
 ```text
 .
-├── packages/             可分发包：std、algo、json、net、toml、zip
+├── packages/             统一标准库：std（含 json/toml/zip/aes/net 模块）
 │   └── std/src/std/      std.string / std.list / std.hashmap / std.arrays / …
 ├── src/libs/             编译器自身库：syntax、sem、codegen、cfront、sfmt、sver
-└── src/<tool>/           sinter、sinterc、sinterd、sinter-lsp
+└── src/<tool>/           sinter、sinterd、sinter-lsp
 ```
 
 `collectIncludes` 会同时把每个 `path:` 依赖的根目录与 `src/` 加入 include 路径，所以
 `import json` 与 `import algo.aes` 这类不同布局都能解析。`std` 只是 prelude，
 `std.string`、`std.list` 等非 prelude 模块必须显式导入。
 
+#### 5.1 动态库与 `.sinterlib`
+
+`.sinterlib` 是**只有声明**的 Sinter 源文件：`module <名字>` 加若干
+`bind C fun <名字>[<C 符号>](a0: <类型>, ...): <返回>`，没有函数体。两种来源：
+
+1. **Sinter 动态库**：`artifact = "shared"` 的包在构建后，只有当入口模块确实导出了
+   `pub` 类型 / 函数，或实现了带函数体的 `bind C fun` 时，才会在 `sinter.toml` 旁写出
+   `<包名>.sinterlib`。其它 artifact 不生成；纯绑定外部符号的无函数体 `bind C fun` 也不算导出项。
+   文件列出公开类型与函数：类 / 结构体 / 枚举带构造签名、字段与方法声明，自由函数带
+   `[<C 符号>]` 别名（如 `sh_mlib_add`）。使用方的 C 后端据此再生出**布局一致**的结构体定义与外部原型。
+2. **原生动态库**：手写一份，用首行 `// sinterlib lib=<名字>` 指定库名（省略则用文件名），
+   例如 `m.sinterlib` 里写 `bind C fun sqrt(x: f64): f64` 就会链接 `-lm`。
+
+使用方只需要：
+
+```sinter
+import mlib
+```
+
+`import` 会在 `src/` 和 include 路径里找 `.sinter`，找不到再找 `.sinterlib`。编译器把命中的
+库记到 `<gen>/sinterlibs.txt`（`目录<TAB>库名`），`sinter build` 据此在生成的 CMake 里追加
+`target_link_directories` / `target_link_libraries` 和 `BUILD_RPATH`，所以包目录与
+`<包>/build/cmake` 都能在运行时被找到。依赖包也可以直接提供 `sinter.toml` 和一个
+`artifact = "shared"` 的工程；`collectIncludes` 已把它的根目录加进搜索路径。
+
+> 支持全部 Sinter 功能：`pub class` / `struct` / `data class` / `enum` 会带完整字段与公开方法导出，
+> 构造参数顺序与字段顺序保持一致，因此布局与库构建完全相同。默认值只有字面量会被保留，
+> 其余默认参数需要在调用方显式传入；泛型实例和带载荷的枚举暂不导出。
+
+`artifact = "header"` 面向纯 C 工程：构建会在包根写出 `<包名>.h`（只有 C 声明）、
+`<包名>.c`（定义 `SINTER_<包名大写>_IMPLEMENTATION` 后包含头文件）以及 `<包名>_gen/`
+（生成的 C 与头文件）。只包含 `<包名>.h` 得到声明；编译 `<包名>.c` 或自行定义该宏即得到实现。
+包内手写 `.c` 文件也会一起进入实现段。
+
 ### 6. 可移植 CMake 与交叉构建
 
 生成物包括 `sinter_runtime.c/.h`、每模块一个 `sinter_<module>.c/.h`、`sources.cmake` 与
-`CMakeLists.txt`。所有路径基于 `${CMAKE_CURRENT_LIST_DIR}`；子构建放在
-`${CMAKE_CURRENT_BINARY_DIR}/deps/...`。输出中**没有** `SINTER_ROOT` / `CMAKE_ROOT`
-自定义根变量，也没有本机绝对路径，可以把生成目录拷到另一台机器再 configure。
+`CMakeLists.txt`；项目里手写的 `.c` / `.h` 也会复制进 `gen/`，生成 C 直接按相对路径包含它们。
+所有路径基于 `${CMAKE_CURRENT_LIST_DIR}`；子构建放在 `${CMAKE_CURRENT_BINARY_DIR}/deps/...`。
+输出中**没有** `SINTER_ROOT` / `CMAKE_ROOT` 自定义根变量，也不再有
+`target_include_directories(<包名> PUBLIC /home/.../src/<包名>)` 这样的本机绝对路径，
+可以把生成目录拷到另一台机器再 configure。
 
 含 `CMakeLists.txt` 的 `path:` 依赖通过 `add_subdirectory` 引入并自动链接。Release 构建在
 Linux/Android 使用 `--strip-all`，macOS 使用 `-S`；Debug 保留符号。
@@ -164,7 +203,7 @@ sh tool/build_release.sh                  # 全部平台
 sh tool/build_release.sh linux.x64 android.arm64   # 只构建指定目标
 ```
 
-输出文件名为 `<platform>.<arch>.zip`，每个压缩包包含 `sinter`、`sinterc`、`sinterd`、
+输出文件名为 `<platform>.<arch>.zip`，每个压缩包包含 `sinter`、`sinterd`、
 `sinter-lsp`、`LICENSE`、`VERSION` 和 `README.txt`。
 
 | 压缩包 | Zig 目标 |
@@ -198,7 +237,7 @@ Android 目标不链接独立的 `pthread`（bionic 已提供），生成的 CMa
   `packages/`。`tests/check.sh` 会保留相对层级并链接 `packages/`。
 - `Could not find CMAKE_ROOT` —— 系统 cmake 坏了；设置 `SINTER_CMAKE` 指向可用版本，或依靠
   自动探测（本机为 `~/.local/bin/cmake`）。
-- `sinterc failed` —— 查看上方 `line:col` 诊断；当前后端不支持的语法见
+- `sinter: compile failed` —— 查看上方 `line:col` 诊断；当前后端不支持的语法见
   [`LANGUAGE.md`](LANGUAGE.md)。
 - `version is empty` —— `file:` 指向的版本文件不存在，且没有根 `VERSION` / `SINTER_VERSION`
   兜底。
@@ -213,7 +252,6 @@ Validated binaries are in `/home/eternalfuture/bin/sinter/`:
 
 ```sh
 BIN=/home/eternalfuture/bin/sinter
-export SINTERC="$BIN/sinterc"
 export CC=clang
 
 "$BIN/sinter" --version     # sinter 1.0.0
@@ -224,8 +262,8 @@ Environment variables:
 
 | Variable | Purpose |
 | --- | --- |
-| `SINTERC` | compiler used to emit C; defaults to `sinterc` on PATH |
-| `CC` | host C compiler (default `cc`; `clang` used for validation here) |
+| `SINTER_CC` | explicit host C compiler; **unset means let CMake choose** (CLion toolchain / system default) |
+| `CC` | fallback when `SINTER_CC` is unset (Autotools convention) |
 | `SINTER_CMAKE` | explicit working cmake; otherwise auto-detected |
 | `SINTER_TARGET` | cross triple, uses `zig cc -target` |
 | `SINTER_ZIG` | explicit Zig executable |
@@ -244,7 +282,7 @@ BIN=/home/eternalfuture/bin/sinter
 REPO=/home/eternalfuture/CLionProjects/cinder/Sinter
 
 cd "$REPO/examples/hello"
-SINTERC="$BIN/sinterc" CC=clang "$BIN/sinter" build --run -j8
+CC=clang "$BIN/sinter" build --run -j8
 ```
 
 Create a new project:
@@ -252,7 +290,7 @@ Create a new project:
 ```sh
 "$BIN/sinter" init myapp
 cd myapp
-SINTERC="$BIN/sinterc" "$BIN/sinter" build --run -j8
+"$BIN/sinter" build --run -j8
 ```
 
 `init` writes `sinter.toml`, `src/main.sinter` and `version.txt`. Its `std = "*"` requires an
@@ -276,7 +314,7 @@ no global install.
 | `fmt <file>...` | format Sinter sources in place |
 | `--version` / `-V` / `--help` / `-h` / `help` | version and help |
 
-`build` reads the manifest → resolves `path:`/installed dependencies → invokes `sinterc` to emit C
+`build` reads the manifest → resolves `path:`/installed dependencies → calls the embedded compiler to emit C
 → generates portable CMake → picks a working cmake and builds in parallel.
 
 ### 4. `sinter.toml`
@@ -307,7 +345,11 @@ defs = ["DEMO_LINUX=1"]
 options = ["-static-libgcc"]
 ```
 
-- `artifact = "exe"` produces an executable; `static` produces `lib<name>.a`; `header` produces no binary.
+- `artifact = "exe"` produces an executable; `static` produces `lib<name>.a`; `shared` produces
+  a dynamic library (Linux `lib<name>.so`, macOS `lib<name>.dylib`, Windows `<name>.dll`) and
+  publishes `<name>.sinterlib` next to the manifest; `header` produces no binary. `sinter build`
+  emits `add_executable` / `add_library(... STATIC)` / `add_library(... SHARED)` accordingly, so
+  library packages need no `main`. Only `exe` (or an omitted `artifact`) is launched by `--run`.
 - `source = "path:..."` is relative to the manifest directory; absolute paths also work. Actual
   relative paths in this repo:
   - `src/<tool>/sinter.toml` → `../../packages/<pkg>` and `../libs/<lib>`
@@ -323,7 +365,7 @@ options = ["-static-libgcc"]
 #### 4.2 Versions and file references
 
 `version` supports `file:`, resolved relative to the manifest directory. Self-hosted tools point at
-`src/version.txt`: `src/sinterc/sinter.toml` uses `file:../version.txt`, while
+`src/version.txt`: `src/sinter/sinter.toml` uses `file:../version.txt`, while
 `src/libs/syntax/sinter.toml` uses `file:../../version.txt`. Repository-root `VERSION` is a copy
 used by scripts; both contain `1.0.0`. If the file is missing, resolution falls back to root
 `VERSION`, then `SINTER_VERSION`. The result is passed to generated C as
@@ -333,27 +375,84 @@ used by scripts; both contain `1.0.0`. If the file is missing, resolution falls 
 
 ```text
 .
-├── packages/             distributable packages: std, algo, json, net, toml, zip
+├── packages/             unified std package (json/toml/zip/aes/net modules)
 │   └── std/src/std/      std.string / std.list / std.hashmap / std.arrays / …
 ├── src/libs/             compiler libraries: syntax, sem, codegen, cfront, sfmt, sver
-└── src/<tool>/           sinter, sinterc, sinterd, sinter-lsp
+└── src/<tool>/           sinter, sinterd, sinter-lsp
 ```
 
 `collectIncludes` adds both the root and `src/` directory of each `path:` dependency to the include
 path, so layouts such as `import json` and `import algo.aes` both resolve. `std` is only the
 prelude; non-prelude modules such as `std.string` and `std.list` need explicit imports.
 
+#### 5.1 Dynamic libraries and `.sinterlib`
+
+A `.sinterlib` is a **declaration-only** Sinter source file: `module <name>` plus several
+`bind C fun <name>[<c symbol>](a0: <type>, ...): <ret>` lines, with no bodies. There are two sources:
+
+1. **Sinter dynamic libraries** — a package with `artifact = "shared"` publishes
+   `<package>.sinterlib` next to `sinter.toml` after `sinter build`, but only when its entry module
+   actually exports something: `pub` types/functions, or a `bind C fun` with a Sinter body.
+   Other artifact kinds generate none, and bodyless `bind C fun` bindings (imports of external C
+   symbols) are not exports. The file lists public types and functions: classes / structs / enums
+   with constructor signatures, field layouts and method declarations, plus free functions with the
+   `[<c symbol>]` alias (e.g. `sh_mlib_add`). The consumer's C backend regenerates a
+   **layout-identical** struct and extern prototypes, then links the shared object.
+2. **Native dynamic libraries** — write one by hand. A first-line `// sinterlib lib=<name>`
+   directive sets the library name (the file name is used otherwise), so `m.sinterlib` containing
+   `bind C fun sqrt(x: f64): f64` links `-lm`.
+
+The consumer only writes:
+
+```sinter
+import mlib
+```
+
+`import` searches for `.sinter` in `src/` and the include paths first, then `.sinterlib`. The
+compiler records each hit in `<gen>/sinterlibs.txt` (`dir<TAB>libname`) and `sinter build` adds
+`target_link_directories` / `target_link_libraries` / `BUILD_RPATH` to the generated CMake, so both
+the package directory and `<package>/build/cmake` resolve at run time. A dependency package can
+simply carry a `sinter.toml` with `artifact = "shared"`; `collectIncludes` already puts its root on
+the search path.
+
+> The full Sinter surface is supported: `pub class` / `struct` / `data class` / `enum` are exported
+> with all fields and public methods; constructor-parameter order and field order are preserved so
+> the layout is identical to the library build. Only literal defaults are reproduced; other default
+> arguments must be passed explicitly. Generic instances and payload enums are not exported yet.
+
+`artifact = "header"` targets plain C projects: the build writes `<name>.h` (C declarations only),
+`<name>.c` (defines `SINTER_<NAME>_IMPLEMENTATION` and includes the header) and `<name>_gen/` (the
+generated C and headers) next to the manifest. Including only `<name>.h` gives declarations;
+compiling `<name>.c` or defining the macro yields the full implementation, including hand-written
+`.c` files from the package.
+
 ### 6. Portable CMake and cross builds
 
 Generated output includes `sinter_runtime.c/.h`, one `sinter_<module>.c/.h` per module,
-`sources.cmake` and `CMakeLists.txt`. All paths are based on `${CMAKE_CURRENT_LIST_DIR}`;
-sub-builds use `${CMAKE_CURRENT_BINARY_DIR}/deps/...`. No `SINTER_ROOT` / `CMAKE_ROOT` custom root
-variable or machine-local absolute path is emitted, so the generated directory can be copied before
-configuring.
+`sources.cmake` and `CMakeLists.txt`; hand-written `.c` / `.h` files from the package are copied
+into `gen/` so generated C includes them by relative path. All paths are based on
+`${CMAKE_CURRENT_LIST_DIR}`; sub-builds use `${CMAKE_CURRENT_BINARY_DIR}/deps/...`. No
+`SINTER_ROOT` / `CMAKE_ROOT` custom root variable and no machine-local absolute path (such as
+`target_include_directories(<name> PUBLIC /home/.../src/<name>)`) is emitted, so the generated
+directory can be copied before configuring.
 
 A `path:` dependency containing `CMakeLists.txt` is imported via `add_subdirectory` and linked
-automatically. Release builds strip with `--strip-all` on Linux/Android and `-S` on macOS;
-Debug keeps symbols.
+automatically. A dependency may also use `source = "cmake:../native"`; `sinter` treats it as the
+same path and adds the CMake project's include directories. To inspect or import an existing native
+project, use:
+
+```sh
+"$BIN/sinter" cmake-info path/to/native        # JSON: targets, includes, libs, subdirs, defs
+"$BIN/sinter" cmake-import path/to/native      # merge a [link] section into sinter.toml
+"$BIN/sinter" ccheck path/to/native            # strict C: missing functions/variables/members
+"$BIN/sinter" build --strict                   # run ccheck on project C sources before building
+```
+
+Conditional CMake branches are skipped by the reader so host-specific targets never leak into a
+generated manifest. `sinter-lsp` uses the same parser for C diagnostics, symbols, hover, definition,
+references and completion in opened `.c` / `.h` documents.
+
+Release builds strip with `--strip-all` on Linux/Android and `-S` on macOS; Debug keeps symbols.
 
 ```sh
 SINTER_TARGET=x86_64-windows-gnu "$BIN/sinter" build -j8
@@ -373,7 +472,7 @@ sh tool/build_release.sh                           # all platforms
 sh tool/build_release.sh linux.x64 android.arm64   # selected targets
 ```
 
-Files are named `<platform>.<arch>.zip`. Each archive contains `sinter`, `sinterc`, `sinterd`,
+Files are named `<platform>.<arch>.zip`. Each archive contains `sinter`, `sinterd`,
 `sinter-lsp`, `LICENSE`, `VERSION` and `README.txt`.
 
 | Archive | Zig target |
@@ -408,7 +507,7 @@ Android targets do not link a separate `pthread` (bionic provides it); generated
   directory without `packages/`. `tests/check.sh` preserves the relative level and links `packages/`.
 - `Could not find CMAKE_ROOT` — the system cmake is broken; set `SINTER_CMAKE` to a working one or
   rely on auto-detection (`~/.local/bin/cmake` here).
-- `sinterc failed` — inspect the `line:col` diagnostic above it; current backend boundaries are in
+- `sinter: compile failed` — inspect the `line:col` diagnostic above it; current backend boundaries are in
   [`LANGUAGE.md`](LANGUAGE.md).
 - `version is empty` — the `file:` target is missing and there is no root `VERSION` /
   `SINTER_VERSION` fallback.

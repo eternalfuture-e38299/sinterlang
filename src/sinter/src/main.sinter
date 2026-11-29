@@ -14,15 +14,68 @@ import std.io
 import std.text
 import sfmt
 import sver
+import cfront
+import cparse
+import csem
+import cmak
+import std.async
+import std.thread
+import std.platform
+import pkg
+import compiler
 
 bind C fun snt_getenv(name: cstr): cstr
 bind C fun snt_system(cmd: cstr): i32
+bind C fun snt_getcwd(): cstr
+bind C fun snt_home(): cstr
+bind C fun snt_set_self(path: cstr): void
+bind C fun snt_self_path(): cstr
+
+// Shared state for the parallel filesystem/dependency walkers.  Every access
+// is guarded by `scanMu`; workers are short-lived and use the CPU count so
+// directory stats and manifest parses overlap instead of serializing.
+var codegenOpt: i64 = 0
+var scanMu: Mutex? = null
+var scanQueue: List<str>
+var scanPos: i64
+var scanOut: List<str>
+var scanSeen: HashMap<str, i64>
+var scanSuffixes: List<str>
+var statFiles: List<str>
+var statLines: List<str>
+var statPos: i64
+var incQueue: List<str>
+var incPos: i64
+var incSeenManifest: HashMap<str, i64>
+var incOut: List<str>
+var incSeenInclude: HashMap<str, i64>
 
 embed C {
+#include <pwd.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
 const char* snt_getenv(const char* name) { return getenv(name); }
 int snt_system(const char* cmd) { return system(cmd); }
+static char s_sinter_cwd[4096];
+const char* snt_getcwd() { return getcwd(s_sinter_cwd, sizeof(s_sinter_cwd)); }
+const char* snt_home() {
+    const char* h = getenv("HOME");
+    if (h && *h) return h;
+    struct passwd* pw = getpwuid(getuid());
+    return pw ? pw->pw_dir : NULL;
+}
+
+// IDE / 桌面启动时 PATH 常常是空的；编译器已融入本二进制，记录 argv[0]
+// 只为生成可复现的构建签名，不再寻找任何外部编译器。
+static char s_sinter_self[4096];
+void snt_set_self(const char* p) {
+    if (!p) { s_sinter_self[0] = 0; return; }
+    snprintf(s_sinter_self, sizeof(s_sinter_self), "%s", p);
+}
+const char* snt_self_path() { return s_sinter_self[0] ? s_sinter_self : NULL; }
 }
 
 fun version(): str => sver.text()
@@ -107,8 +160,12 @@ fun projectVersion(): str {
 }
 
 fun cwdPath(): str {
-    val p = snt_getenv(toCStr("PWD"))
-    if p == null { ret "." }
+    val p = snt_getcwd()
+    if p == null {
+        val fallback = snt_getenv(toCStr("PWD"))
+        if fallback == null { ret "." }
+        ret fromCStr(fallback)
+    }
     ret fromCStr(p)
 }
 
@@ -529,7 +586,9 @@ fun loadManifest(path: str): Manifest {
 fun sinterHome(): str {
     val h = envOr("SINTER_HOME", "")
     if h.length() > 0 { ret h }
-    ret joinPath(envOr("HOME", "."), ".sinter")
+    val home = snt_home()
+    if home == null { ret joinPath(".", ".sinter") }
+    ret joinPath(fromCStr(home), ".sinter")
 }
 
 fun installedVersion(name: str, want: str): str {
@@ -550,8 +609,9 @@ fun installedVersion(name: str, want: str): str {
 }
 
 fun depRoot(d: Dep, projectRoot: str): str {
-    if d.source.startsWith("path:") {
-        val p = d.source.substring(5, d.source.length())
+    if d.source.startsWith("path:") || d.source.startsWith("cmake:") {
+        val cut = d.source.indexOf(":") + 1
+        val p = d.source.substring(cut, d.source.length())
         if p.startsWith("/") { ret p }
         ret joinPath(projectRoot, p)
     }
@@ -560,28 +620,161 @@ fun depRoot(d: Dep, projectRoot: str): str {
     ret joinPath(joinPath(joinPath(sinterHome(), "packages"), d.name), v)
 }
 
-fun addInclude(out: List<str>, p: str): void {
+fun parentDirOf(p: str): str {
+    val i = p.lastIndexOf("/")
+    if i <= 0 { ret "/" }
+    ret p.substring(0, i)
+}
+
+/// Insertion sort keeps parallel results deterministic (cache signatures and
+/// include order must not depend on thread scheduling).
+fun sortPaths(xs: List<str>): void {
+    var i: i64 = 1
+    while i < xs.size() {
+        val v = xs.get(i)
+        var j = i - 1
+        while j >= 0 && xs.get(j).compareTo(v) > 0 {
+            xs.set(j + 1, xs.get(j))
+            j = j - 1
+        }
+        xs.set(j + 1, v)
+        i = i + 1
+    }
+}
+
+/// Caller holds `scanMu`.
+fun addIncludeShared(p: str): void {
+    if p.length() == 0 { ret }
+    val src = joinPath(p, "src")
+    if !incSeenInclude.containsKey(src) {
+        incSeenInclude.put(src, 1)
+        incOut.add(src)
+    }
+    if !incSeenInclude.containsKey(p) {
+        incSeenInclude.put(p, 1)
+        incOut.add(p)
+    }
+}
+
+@no_raii
+fun includeTask(arg: ptr): ptr {
+    while true {
+        val mu = scanMu
+        if mu != null { mu.lock() }
+        if incPos >= incQueue.size() {
+            if mu != null { mu.unlock() }
+            ret null
+        }
+        val manifest = incQueue.get(incPos)
+        incPos = incPos + 1
+        if mu != null { mu.unlock() }
+
+        val root = parentDirOf(manifest)
+        val dm = loadManifest(manifest)
+        var i: i64 = 0
+        while i < dm.deps.size() {
+            val p = depRoot(dm.deps.get(i), root)
+            if p.length() > 0 {
+                if mu != null { mu.lock() }
+                addIncludeShared(p)
+                if mu != null { mu.unlock() }
+
+                val cm = joinPath(p, "CMakeLists.txt")
+                if std.file.exists(cm) {
+                    val cp = cmak.parseCMakeFile(cm)
+                    if mu != null { mu.lock() }
+                    var ci: i64 = 0
+                    while ci < cp.includes.size() {
+                        val inc = cp.includes.get(ci)
+                        if !incSeenInclude.containsKey(inc) {
+                            incSeenInclude.put(inc, 1)
+                            incOut.add(inc)
+                        }
+                        ci = ci + 1
+                    }
+                    if mu != null { mu.unlock() }
+                }
+
+                val next = joinPath(p, "sinter.toml")
+                if mu != null { mu.lock() }
+                if !incSeenManifest.containsKey(next) {
+                    incSeenManifest.put(next, 1)
+                    incQueue.add(next)
+                }
+                if mu != null { mu.unlock() }
+            }
+            i = i + 1
+        }
+    }
+    ret null
+}
+
+fun collectIncludesSerial(m: Manifest, root: str, out: List<str>): void {
+    var i: i64 = 0
+    while i < m.deps.size() {
+        val p = depRoot(m.deps.get(i), root)
+        addIncludeSerial(out, p)
+        if p.length() > 0 && std.file.exists(joinPath(p, "CMakeLists.txt")) {
+            val cp = cmak.parseCMakeFile(joinPath(p, "CMakeLists.txt"))
+            var ci: i64 = 0
+            while ci < cp.includes.size() {
+                val inc = cp.includes.get(ci)
+                if out.indexOf(inc) < 0 { out.add(cloneText(inc)) }
+                ci = ci + 1
+            }
+        }
+        if p.length() > 0 {
+            val dm = loadManifest(joinPath(p, "sinter.toml"))
+            if dm.deps.size() > 0 {
+                var k: i64 = 0
+                while k < dm.deps.size() {
+                    addIncludeSerial(out, depRoot(dm.deps.get(k), p))
+                    k = k + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+}
+
+fun addIncludeSerial(out: List<str>, p: str): void {
     if p.length() == 0 { ret }
     val src = joinPath(p, "src")
     if out.indexOf(src) < 0 { out.add(src) }
     if out.indexOf(p) < 0 { out.add(p) }
 }
 
+/// Dependency graphs smaller than this are cheaper to walk inline than to
+/// hand to a thread pool.
 fun collectIncludes(m: Manifest, root: str, out: List<str>): void {
+    if m.deps.size() >= 12 { collectIncludesParallel(m, root, out) }
+    else { collectIncludesSerial(m, root, out) }
+}
+
+fun collectIncludesParallel(m: Manifest, root: str, out: List<str>): void {
+    scanMu = Mutex()
+    incQueue = List<str>()
+    incPos = 0
+    incSeenManifest = HashMap<str, i64>()
+    incOut = List<str>()
+    incSeenInclude = HashMap<str, i64>()
+    val rootManifest = joinPath(root, "sinter.toml")
+    incSeenManifest.put(rootManifest, 1)
+    incQueue.add(rootManifest)
+
+    val cpus = std.platform.cpuCount()
+    val pool = Executor(cpus)
     var i: i64 = 0
-    while i < m.deps.size() {
-        val p = depRoot(m.deps.get(i), root)
-        addInclude(out, p)
-        if p.length() > 0 {
-            val dm = loadManifest(joinPath(p, "sinter.toml"))
-            if dm.deps.size() > 0 {
-                var k: i64 = 0
-                while k < dm.deps.size() {
-                    addInclude(out, depRoot(dm.deps.get(k), p))
-                    k = k + 1
-                }
-            }
-        }
+    while i < cpus {
+        pool.submit(includeTask, ptrFromInt(i))
+        i = i + 1
+    }
+    pool.shutdown()
+
+    sortPaths(incOut)
+    i = 0
+    while i < incOut.size() {
+        out.add(incOut.get(i))
         i = i + 1
     }
 }
@@ -742,12 +935,248 @@ fun cmdFormat(args: List<str>): i64 {
     ret 0
 }
 
+fun skipScanDir(name: str): bool => name == "build" || name == ".git"
+
+/// Caller holds `scanMu`.
+fun offerScanFile(p: str): void {
+    if !scanSeen.containsKey(p) {
+        scanSeen.put(p, 1)
+        scanOut.add(p)
+    }
+}
+
+fun collectFilesSerialDir(dir: str, suffixes: List<str>): void {
+    if !std.file.exists(dir) || !std.file.isDir(dir) { ret }
+    val entries = std.file.listDir(dir)
+    var i: i64 = 0
+    while i < entries.size {
+        val e = entries.get(i)
+        if e.length() > 0 {
+            val p = joinPath(dir, e)
+            if std.file.isDir(p) {
+                if !skipScanDir(e) { collectFilesSerialDir(p, suffixes) }
+            } else {
+                var k: i64 = 0
+                var match = false
+                while k < suffixes.size() {
+                    if p.endsWith(suffixes.get(k)) { match = true }
+                    k = k + 1
+                }
+                if match { offerScanFile(p) }
+            }
+        }
+        i = i + 1
+    }
+}
+
+@no_raii
+fun scanDirTask(arg: ptr): ptr {
+    while true {
+        val mu = scanMu
+        if mu != null { mu.lock() }
+        if scanPos >= scanQueue.size() {
+            if mu != null { mu.unlock() }
+            ret null
+        }
+        val dir = scanQueue.get(scanPos)
+        scanPos = scanPos + 1
+        if mu != null { mu.unlock() }
+
+        val entries = std.file.listDir(dir)
+        var i: i64 = 0
+        while i < entries.size {
+            val e = entries.get(i)
+            if e.length() > 0 {
+                val p = joinPath(dir, e)
+                if std.file.isDir(p) {
+                    if !skipScanDir(e) {
+                        if mu != null { mu.lock() }
+                        scanQueue.add(p)
+                        if mu != null { mu.unlock() }
+                    }
+                } else {
+                    var k: i64 = 0
+                    var match = false
+                    while k < scanSuffixes.size() {
+                        if p.endsWith(scanSuffixes.get(k)) { match = true }
+                        k = k + 1
+                    }
+                    if match {
+                        if mu != null { mu.lock() }
+                        offerScanFile(p)
+                        if mu != null { mu.unlock() }
+                    }
+                }
+            }
+            i = i + 1
+        }
+    }
+    ret null
+}
+
+fun collectFilesParallel(roots: List<str>, suffixes: List<str>): List<str> {
+    scanMu = Mutex()
+    scanQueue = List<str>()
+    scanPos = 0
+    scanOut = List<str>()
+    scanSeen = HashMap<str, i64>()
+    scanSuffixes = suffixes
+    var i: i64 = 0
+    while i < roots.size() {
+        scanQueue.add(roots.get(i))
+        i = i + 1
+    }
+
+    // A thread pool costs more than it saves for a handful of files.
+    if roots.size() == 1 && std.file.countEntries(roots.get(0)) < 16 {
+        collectFilesSerialDir(roots.get(0), suffixes)
+        sortPaths(scanOut)
+        ret scanOut
+    }
+
+    val cpus = std.platform.cpuCount()
+    val pool = Executor(cpus)
+    i = 0
+    while i < cpus {
+        pool.submit(scanDirTask, ptrFromInt(i))
+        i = i + 1
+    }
+    pool.shutdown()
+
+    sortPaths(scanOut)
+    ret scanOut
+}
+
+fun collectCFiles(dir: str, out: List<str>): void {
+    val roots = List<str>()
+    roots.add(dir)
+    val suffixes = List<str>()
+    suffixes.add(".c")
+    suffixes.add(".h")
+    suffixes.add(".cc")
+    suffixes.add(".cpp")
+    val files = collectFilesParallel(roots, suffixes)
+    var i: i64 = 0
+    while i < files.size() {
+        out.add(files.get(i))
+        i = i + 1
+    }
+}
+
+fun diagLine(path: str, line: i64, col: i64, msg: str): void {
+    writeErrLine(path + ":" + fromInt(line) + ":" + fromInt(col) + ": " + msg)
+}
+
+/// Strict C checks: syntax errors from cfront plus unresolved names from csem.
+fun checkCFiles(files: List<str>): i64 {
+    var bad: i64 = 0
+    var i: i64 = 0
+    while i < files.size() {
+        val path = files.get(i)
+        val text = readText(path)
+        val u = parseC(text)
+        var k: i64 = 0
+        while k < u.diagCount() {
+            diagLine(path, u.diag_lines.get(k), u.diag_cols.get(k), u.diag_msgs.get(k))
+            bad = bad + 1
+            k = k + 1
+        }
+        val sem = checkCStrict(text)
+        k = 0
+        while k < sem.diagCount() {
+            val dg = sem.diags.get(k)
+            diagLine(path, dg.line, dg.col, dg.msg)
+            bad = bad + 1
+            k = k + 1
+        }
+        i = i + 1
+    }
+    ret bad
+}
+
+fun cmdCCheck(args: List<str>): i64 {
+    val files = List<str>()
+    var i: i64 = 1
+    while i < args.size() {
+        val a = args.get(i)
+        if std.file.isDir(a) { collectCFiles(a, files) }
+        else if std.file.exists(a) { files.add(cloneText(a)) }
+        else { writeErrLine("sinter ccheck: no such file: " + a); ret 1 }
+        i = i + 1
+    }
+    if files.size() == 0 { collectCFiles(cwdPath(), files) }
+    if files.size() == 0 { writeErrLine("sinter ccheck: no C files found"); ret 1 }
+    val bad = checkCFiles(files)
+    if bad > 0 {
+        writeErrLine("sinter ccheck: " + fromInt(bad) + " error(s)")
+        ret 1
+    }
+    writeLine("sinter ccheck: ok (" + fromInt(files.size()) + " file(s))")
+    ret 0
+}
+
+fun cmakeFor(args: List<str>): CProject {
+    val dir = args.size() > 1 ? args.get(1) : cwdPath()
+    val path = std.file.isDir(dir) ? joinPath(dir, "CMakeLists.txt") : dir
+    ret cmak.parseCMakeFile(path)
+}
+
+fun cmdCMakeInfo(args: List<str>): i64 {
+    writeLine(cmak.cmakeJson(cmakeFor(args)))
+    ret 0
+}
+
+fun replaceSection(text: str, name: str, body: str): str {
+    val lines = split(text, "\n")
+    var out = ""
+    var found = false
+    var i: i64 = 0
+    while i < lines.size() {
+        val t = trim(lines.get(i))
+        if t == "[" + name + "]" {
+            found = true
+            out = out + body
+            i = i + 1
+            while i < lines.size() {
+                val u = trim(lines.get(i))
+                if u.startsWith("[") && u.endsWith("]") { break }
+                i = i + 1
+            }
+            continue
+        }
+        out = out + lines.get(i) + "\n"
+        i = i + 1
+    }
+    if !found { out = out + "\n" + body }
+    ret out
+}
+
+fun cmdCMakeImport(args: List<str>): i64 {
+    val dir = args.size() > 1 ? args.get(1) : cwdPath()
+    val manifest = joinPath(dir, "sinter.toml")
+    if !std.file.exists(manifest) {
+        writeErrLine("sinter cmake-import: no sinter.toml in " + dir)
+        ret 1
+    }
+    val p = cmakeFor(args)
+    if p.name.length() == 0 && p.targets.size() == 0 && p.libs.size() == 0 {
+        writeErrLine("sinter cmake-import: no CMake project found")
+        ret 1
+    }
+    if !writeText(manifest, replaceSection(readText(manifest), "link", cmak.cmakeLink(p))) {
+        writeErrLine("sinter cmake-import: cannot write " + manifest)
+        ret 1
+    }
+    writeLine("updated " + manifest)
+    ret 0
+}
+
 fun usage(): void {
     writeLine("sinter " + version() + " - Sinter package manager")
     writeLine("")
     writeLine("usage: sinter <command> [args]")
     writeLine("  init [name]                 create sinter.toml and src/main.sinter")
-    writeLine("  build [--run] [--debug|--release] [--opt 0..3|s|z] [-j[N]] [--cstd <std>]")
+    writeLine("  build [--run] [--debug|--release] [--opt 0..3|s|z] [-j[N]] [--cstd <std>] [--strict]")
     writeLine("  emit-c [dir]                emit per-module C sources and headers")
     writeLine("  emit-cmake [dir]            emit a CMakeLists.txt for those sources")
     writeLine("  tree                        print the dependency tree")
@@ -759,9 +1188,15 @@ fun usage(): void {
     writeLine("  info                        print the resolved manifest")
     writeLine("  clean                       remove build/")
     writeLine("  fmt <file>...               format Sinter sources in place")
+    writeLine("  compile <entry> [-o dir]    run the built-in compiler (Sinter -> C)")
+    writeLine("  check <file>...             parse-only diagnostics via the built-in compiler")
+    writeLine("  resolve <dir|manifest>      print JSON module resolution")
+    writeLine("  ccheck <file|dir>...        strict C check (unknown function/variable/member)")
+    writeLine("  cmake-info [dir]            read CMakeLists.txt and print target/link summary")
+    writeLine("  cmake-import [dir]          merge CMake link settings into sinter.toml")
     writeLine("  --version | --help")
     writeLine("")
-    writeLine("environment: SINTERC, CC, SINTER_CMAKE, SINTER_TARGET, SINTER_ZIG")
+    writeLine("environment: SINTER_CC (or CC), SINTER_CMAKE, SINTER_TARGET, SINTER_ZIG")
     writeLine("            SINTER_BUILD_DIR, SINTER_HOME, SINTER_CSTD, SINTER_OPT, SINTER_JOBS")
 }
 
@@ -775,13 +1210,45 @@ fun optFlag(opt: str): str {
     ret "-O2"
 }
 
+/// Release flags for the generated target.  From -O1 on, each function and
+/// global gets its own section so the linker can drop everything the program
+/// never reaches; that is the last layer of dead-code elimination.
+fun releaseFlags(opt: str): str {
+    if opt == "0" { ret "-O0" }
+    ret optFlag(opt) + " -DNDEBUG -ffunction-sections -fdata-sections"
+}
+
+/// Linker-side half of the same idea (gc-sections / dead_strip).
+fun linkerFlagsBlock(opt: str): str {
+    if opt == "0" { ret "" }
+    var s = "if(APPLE)\n"
+    s = s + "  set(CMAKE_EXE_LINKER_FLAGS_RELEASE \"-Wl,-dead_strip\")\n"
+    s = s + "elseif(UNIX)\n"
+    s = s + "  set(CMAKE_EXE_LINKER_FLAGS_RELEASE \"-Wl,--gc-sections\")\n"
+    s = s + "endif()\n"
+    ret s
+}
+
 fun cstd(): str {
     val v = envOr("SINTER_CSTD", "c99")
     ret v
 }
 
-fun compiler(): str => envOr("SINTERC", "sinterc")
-fun targetTriple(): str => envOr("SINTER_TARGET", "")
+/// The compiler is part of this binary.  The build signature uses argv[0]
+/// as the codegen identity.
+fun compilerIdentity(): str {
+    val selfp = snt_self_path()
+    if selfp != null { ret fromCStr(selfp) }
+    ret "sinter"
+}
+fun targetTriple(): str {
+    val t = envOr("SINTER_TARGET", "")
+    // A target triple always has a dash (`x86_64-linux-gnu`, `aarch64-macos`).
+    // Anything else is a mistake — usually a tool exporting a package name
+    // into SINTER_TARGET — and must not reach `zig cc -target`.
+    if t.length() == 0 || t.indexOf("-") < 0 { ret "" }
+    ret t
+}
 fun isWindowsTarget(t: str): bool => t.indexOf("windows") >= 0 || t.indexOf("mingw") >= 0
 fun isAppleTarget(t: str): bool => t.indexOf("darwin") >= 0 || t.indexOf("macos") >= 0
 
@@ -812,9 +1279,19 @@ fun cmakeCommand(): str {
     ret ""
 }
 
+/// C 编译器。
+///
+/// 默认返回空串，表示**不指定**，直接交给 CMake 自己挑选 —— 也就是 CLion
+/// 用的那套工具链 / 系统默认编译器（CMake 会按平台找 `cc`、`cl`、`gcc`、`clang` 等，
+/// 并且尊重 CLion 工具链设置与既有 CMake 缓存）。这样插件和 CLI 都不必猜测路径。
+///
+/// 需要固定编译器时才显式覆盖：`SINTER_CC`（推荐）→ `CC`（Autotools 惯例）。
+/// 交叉编译仍走 `SINTER_ZIG`。
 fun cCompilerPath(): str {
     if targetTriple().length() > 0 { ret envOr("SINTER_ZIG", "zig") }
-    ret envOr("CC", "cc")
+    val explicit = envOr("SINTER_CC", "")
+    if explicit.length() > 0 { ret explicit }
+    ret envOr("CC", "")
 }
 
 fun cCompilerFlags(): str {
@@ -835,9 +1312,209 @@ fun parseJobs(s: str): i64 {
     ret n
 }
 
+/// Name of the built executable.
+///
+/// Must return a **new** string: the caller owns and frees the result, and
+/// returning the parameter would free the caller's own buffer (that bug made
+/// `sinter build` free the manifest's `name` field mid-build).
 fun artifactName(name: str): str {
     if isWindowsTarget(targetTriple()) { ret name + ".exe" }
-    ret name
+    ret cloneText(name)
+}
+
+/// File name CMake gives a `SHARED` library on the target platform.
+fun sharedLibName(name: str): str {
+    val t = targetTriple()
+    if t.length() > 0 {
+        if isWindowsTarget(t) { ret name + ".dll" }
+        if isAppleTarget(t) { ret "lib" + name + ".dylib" }
+        ret "lib" + name + ".so"
+    }
+    if std.platform.isWindows() { ret name + ".dll" }
+    if std.platform.isMacOS() { ret "lib" + name + ".dylib" }
+    ret "lib" + name + ".so"
+}
+
+/// Write `<name>.sinterlib` for a `shared` package.
+///
+/// The compiler emits `exports.sinterlib` (declaration-only Sinter module) into
+/// the gen directory; publishing it next to the package manifest is what makes
+/// `import <name>` in another project resolve to the library.
+fun writeSinterlib(root: str, genDir: str, m: Manifest): void {
+    if m.artifact != "shared" {
+        // Never leave a published declaration module for a non-library package.
+        val stale = joinPath(root, m.name + ".sinterlib")
+        if std.file.exists(stale) { std.file.remove(stale) }
+        ret
+    }
+    val src = joinPath(genDir, "exports.sinterlib")
+    if !std.file.exists(src) { ret }
+    val body = readText(src)
+    if body.length() == 0 { ret }
+    writeTextIfChanged(joinPath(root, m.name + ".sinterlib"), body)
+}
+
+/// Sanitized uppercase C macro prefix for a header package.
+fun headerMacro(name: str): str {
+    var out = "SINTER_"
+    var i: i64 = 0
+    while i < name.length() {
+        val c = name.substring(i, i + 1)
+        val a = c.at(0)
+        var ok = false
+        if a >= 65 { if a <= 90 { ok = true } }
+        if a >= 97 { if a <= 122 { ok = true } }
+        if a >= 48 { if a <= 57 { ok = true } }
+        if ok { out = out + c.uppercase() }
+        else { out = out + "_" }
+        i = i + 1
+    }
+    ret out
+}
+
+/// The published header is self-contained: drop includes of generated sibling
+/// headers (they are inlined below) but keep user `embed C` includes.
+fun stripGenIncludes(text: str): str {
+    val lines = split(text, "\n")
+    val out = StringBuilder()
+    var i: i64 = 0
+    while i < lines.size() {
+        val line = lines.get(i)
+        if !line.startsWith("#include \"sinter") { out.append(line); out.append("\n") }
+        i = i + 1
+    }
+    ret out.toString()
+}
+
+/// Every generated module `.c` repeats the same static output helpers.
+/// Inlined into one C translation unit they would clash, so keep them only in
+/// the first implementation file.
+fun stripDupHelpers(text: str): str {
+    val lines = split(text, "\n")
+    val out = StringBuilder()
+    var i: i64 = 0
+    while i < lines.size() {
+        val line = lines.get(i)
+        var skip = false
+        if line.startsWith("static void snt_out") { skip = true }
+        if line.startsWith("static SINTER_TLS sinter_string snt_seq_slots") { skip = true }
+        if line.startsWith("static void snt_seq_set") { skip = true }
+        if line.startsWith("static sinter_string snt_seq_join") { skip = true }
+        if line.startsWith("#define sinter_gen_") { skip = true }
+        if !skip { out.append(line); out.append("\n") }
+        i = i + 1
+    }
+    ret out.toString()
+}
+
+/// Collect the repeated static helper block so it can be placed once in the
+/// runtime source, before every module implementation.
+fun collectHelperLines(text: str): str {
+    val lines = split(text, "\n")
+    val out = StringBuilder()
+    var i: i64 = 0
+    while i < lines.size() {
+        val line = lines.get(i)
+        var keep = false
+        if line.startsWith("static void snt_out") { keep = true }
+        if line.startsWith("static SINTER_TLS sinter_string snt_seq_slots") { keep = true }
+        if line.startsWith("static void snt_seq_set") { keep = true }
+        if line.startsWith("static sinter_string snt_seq_join") { keep = true }
+        if line.startsWith("#define sinter_gen_") { keep = true }
+        if keep { out.append(line); out.append("\n") }
+        i = i + 1
+    }
+    ret out.toString()
+}
+
+/// Publish a self-contained single-header C library for `artifact = "header"`.
+///
+/// `<name>.h` carries only C declarations (runtime types, forward declarations
+/// and exported prototypes).  Defining `<MACRO>_IMPLEMENTATION` before the
+/// include adds the generated implementation, so a C project can either just
+/// call the API or compile the published `<name>.c` carrier to own the code.
+fun baseOfPath(p: str): str {
+    var last = 0
+    var i: i64 = 0
+    while i < p.length() {
+        if p.at(i) == 47 { last = i + 1 }
+        i = i + 1
+    }
+    ret p.substring(last, p.length())
+}
+
+/// Publish a self-contained single-header C library for `artifact = "header"`.
+///
+/// `<name>.h` carries only C declarations (runtime types, forward declarations
+/// and exported prototypes).  Defining `<MACRO>_IMPLEMENTATION` before the
+/// include adds the generated implementation; compiling the published
+/// `<name>.c` carrier does exactly that.  Generated sources are copied beside
+/// the manifest into `<name>_gen/` so a C project needs no build-system work.
+fun writeHeaderArtifact(root: str, gd: str, m: Manifest): void {
+    if m.artifact != "header" { ret }
+    val mac = headerMacro(m.name)
+    val dir = joinPath(root, m.name + "_gen")
+    std.file.mkdirs(dir)
+    val entries = std.file.listDir(gd)
+    var i: i64 = 0
+    var helpers = ""
+    while i < entries.size {
+        val e = entries.get(i)
+        if e.endsWith(".c") || e.endsWith(".h") {
+            val src = joinPath(gd, e)
+            if std.file.exists(src) {
+                var text = readText(src)
+                // Module `.c` files each repeat the same static output helpers;
+                // move one copy into the runtime source so it is defined before
+                // every module implementation in the combined header.
+                if e.endsWith(".c") && e != "sinter_runtime.c" {
+                    if helpers.length() == 0 { helpers = collectHelperLines(text) }
+                    text = stripDupHelpers(text)
+                }
+                writeTextIfChanged(joinPath(dir, e), text)
+            }
+        }
+        i = i + 1
+    }
+    if helpers.length() > 0 {
+        val rt = joinPath(dir, "sinter_runtime.c")
+        if std.file.exists(rt) { writeTextIfChanged(rt, readText(rt) + "\n" + helpers + "\n") }
+    }
+    // Hand-written `.c` files in the package root are part of the library too.
+    val rootEntries = std.file.listDir(root)
+    var ri: i64 = 0
+    while ri < rootEntries.size {
+        val e = rootEntries.get(ri)
+        if e.endsWith(".c") && e != m.name + ".c" {
+            val src = joinPath(root, e)
+            if std.file.exists(src) { writeTextIfChanged(joinPath(dir, e), readText(src)) }
+        }
+        ri = ri + 1
+    }
+
+    val gen = m.name + "_gen"
+    var h = "/* Generated by sinter - C interface for package " + m.name + ". */\n"
+    h = h + "/* Define " + mac + "_IMPLEMENTATION or compile " + m.name + ".c for the implementation. */\n"
+    h = h + "#ifndef " + mac + "_H\n#define " + mac + "_H\n\n"
+    h = h + "#include \"" + gen + "/sinter_runtime.h\"\n"
+    h = h + "#include \"" + gen + "/sinter_fwd.h\"\n"
+    val stdH = joinPath(gd, "sinter_std.h")
+    if std.file.exists(stdH) { h = h + "#include \"" + gen + "/sinter_std.h\"\n" }
+    h = h + "#include \"" + gen + "/sinter_" + safeName(m.name) + ".h\"\n"
+    h = h + "\n#ifdef " + mac + "_IMPLEMENTATION\n"
+    val srcs = generatedSources(gd)
+    i = 0
+    while i < srcs.size() {
+        h = h + "#include \"" + gen + "/" + baseOfPath(srcs.get(i)) + "\"\n"
+        i = i + 1
+    }
+    h = h + "#endif /* " + mac + "_IMPLEMENTATION */\n#endif /* " + mac + "_H */\n"
+    writeTextIfChanged(joinPath(root, m.name + ".h"), h)
+
+    var c = "/* Generated by sinter - compile this file to include the implementation. */\n"
+    c = c + "#define " + mac + "_IMPLEMENTATION\n"
+    c = c + "#include \"" + m.name + ".h\"\n"
+    writeTextIfChanged(joinPath(root, m.name + ".c"), c)
 }
 
 fun buildDir(root: str): str {
@@ -921,28 +1598,121 @@ fun generatedSources(dir: str): List<str> {
     ret out
 }
 
-fun collectSinterFiles(dir: str, out: List<str>): void {
-    if !std.file.exists(dir) || !std.file.isDir(dir) { ret }
-    val count = std.file.countEntries(dir)
+fun collectSinterFiles(dir: str, out: List<str>, seen: HashMap<str, i64>): void {
+    val roots = List<str>()
+    roots.add(dir)
+    val suffixes = List<str>()
+    suffixes.add(".sinter")
+    val files = collectFilesParallel(roots, suffixes)
     var i: i64 = 0
-    while i < count {
-        val e = std.file.sortedEntryAt(dir, i)
-        if e.length() > 0 {
-            val p = joinPath(dir, e)
-            if std.file.isDir(p) {
-                if e != "build" && e != ".git" { collectSinterFiles(p, out) }
-            } else if p.endsWith(".sinter") {
-                if out.indexOf(p) < 0 { out.add(cloneText(p)) }
-            }
+    while i < files.size() {
+        val p = files.get(i)
+        if !seen.containsKey(p) {
+            seen.put(p, 1)
+            out.add(p)
         }
         i = i + 1
     }
 }
 
+/// Parent directory of a path ("/" separators, as used by joinPath/relPath).
+fun parentDir(path: str): str {
+    val i = path.lastIndexOf("/")
+    if i < 0 { ret "" }
+    ret path.substring(0, i)
+}
+
+/// Copy hand-written C sources and headers into the generated-source directory.
+///
+/// The exported project then contains everything it needs: generated C files
+/// `#include "foo.h"` resolve next to themselves, and CMake lists the copied
+/// `.c` files by a `${CMAKE_CURRENT_LIST_DIR}`-relative path.  No absolute
+/// machine path is emitted into CMakeLists.txt, so the export builds anywhere.
+/// Returns the gen-dir-relative names of the copied `.c` files.
+fun copyNativeIntoGen(root: str, gd: str, native: List<str>): List<str> {
+    val out = List<str>()
+    // `.c` files that become part of the target.
+    var i: i64 = 0
+    while i < native.size() {
+        val p = native.get(i)
+        val rel = relPath(root, p)
+        if rel.startsWith("..") { i = i + 1; continue }
+        val dest = joinPath(gd, rel)
+        val dir = parentDir(dest)
+        if dir.length() > 0 { std.file.mkdirs(dir) }
+        writeTextIfChanged(dest, readText(p))
+        out.add(rel)
+        i = i + 1
+    }
+    // Headers may be included from generated C; copy them too.
+    val hs = List<str>()
+    val roots = List<str>()
+    roots.add(root)
+    val suffixes = List<str>()
+    suffixes.add(".h")
+    val files = collectFilesParallel(roots, suffixes)
+    i = 0
+    while i < files.size() {
+        val p = files.get(i)
+        if p.indexOf("/build/") >= 0 || p.indexOf("/build\\") >= 0 { i = i + 1; continue }
+        val rel = relPath(root, p)
+        if rel.startsWith("..") { i = i + 1; continue }
+        if hs.indexOf(rel) < 0 { hs.add(rel) }
+        i = i + 1
+    }
+    i = 0
+    while i < hs.size() {
+        val rel = hs.get(i)
+        val dest = joinPath(gd, rel)
+        val dir = parentDir(dest)
+        if dir.length() > 0 { std.file.mkdirs(dir) }
+        writeTextIfChanged(dest, readText(joinPath(root, rel)))
+        i = i + 1
+    }
+    ret out
+}
+
+fun collectNativeSources(dir: str, out: List<str>): void {
+    val roots = List<str>()
+    roots.add(dir)
+    val suffixes = List<str>()
+    suffixes.add(".c")
+    val files = collectFilesParallel(roots, suffixes)
+    var i: i64 = 0
+    while i < files.size() {
+        val p = files.get(i)
+        if p.indexOf("/build/") >= 0 || p.indexOf("/build\\") >= 0 { i = i + 1; continue }
+        if out.indexOf(p) < 0 { out.add(p) }
+        i = i + 1
+    }
+}
+
+@no_raii
+fun statTask(arg: ptr): ptr {
+    while true {
+        val mu = scanMu
+        if mu != null { mu.lock() }
+        if statPos >= statFiles.size() {
+            if mu != null { mu.unlock() }
+            ret null
+        }
+        val i = statPos
+        statPos = statPos + 1
+        if mu != null { mu.unlock() }
+
+        val p = statFiles.get(i)
+        val line = "src=" + p + ":" + fromInt(std.file.modifiedAt(p)) + ":" + fromInt(std.file.sizeOf(p)) + "\n"
+        if mu != null { mu.lock() }
+        statLines.set(i, line)
+        if mu != null { mu.unlock() }
+    }
+    ret null
+}
+
 fun cacheSignature(root: str, m: Manifest, debug: bool, stdName: str, incs: List<str>): str {
     var sig = "sinter-cache-v1\n"
-    sig = sig + "compiler=" + compiler() + "\n"
-    sig = sig + "compiler-mtime=" + fromInt(std.file.modifiedAt(compiler())) + "\n"
+    sig = sig + "compiler=" + compilerIdentity() + "\n"
+    sig = sig + "compiler-mtime=" + fromInt(std.file.modifiedAt(compilerIdentity())) + "\n"
     sig = sig + "entry=" + joinPath(root, m.entry) + "\n"
     sig = sig + "manifest=" + fromInt(std.file.modifiedAt(joinPath(root, "sinter.toml"))) + "\n"
     sig = sig + "version=" + m.version + "\n"
@@ -956,18 +1726,43 @@ fun cacheSignature(root: str, m: Manifest, debug: bool, stdName: str, incs: List
         i = i + 1
     }
     val files = List<str>()
-    collectSinterFiles(root, files)
+    val seenFiles = HashMap<str, i64>()
+    collectSinterFiles(root, files, seenFiles)
     i = 0
     while i < incs.size() {
         val inc = incs.get(i)
-        if inc.startsWith("/") && inc != root { collectSinterFiles(inc, files) }
+        if inc.startsWith("/") && inc != root { collectSinterFiles(inc, files, seenFiles) }
         i = i + 1
     }
+    statFiles = files
+    statLines = List<str>()
+    statPos = 0
     i = 0
     while i < files.size() {
-        val p = files.get(i)
-        sig = sig + "src=" + p + ":" + fromInt(std.file.modifiedAt(p))
-        sig = sig + ":" + fromInt(std.file.sizeOf(p)) + "\n"
+        statLines.add("")
+        i = i + 1
+    }
+    if files.size() >= 64 {
+        val cpus = std.platform.cpuCount()
+        val pool = Executor(cpus)
+        i = 0
+        while i < cpus {
+            pool.submit(statTask, ptrFromInt(i))
+            i = i + 1
+        }
+        pool.shutdown()
+    } else {
+        i = 0
+        while i < files.size() {
+            val p = files.get(i)
+            statLines.set(i, "src=" + p + ":" + fromInt(std.file.modifiedAt(p)) + ":" + fromInt(std.file.sizeOf(p)) + "\n")
+            i = i + 1
+        }
+    }
+
+    i = 0
+    while i < statLines.size() {
+        sig = sig + statLines.get(i)
         i = i + 1
     }
     ret sig
@@ -1012,13 +1807,31 @@ fun inputsUpToDate(artifact: str, inputs: List<str>): bool {
 
 fun compileEntry(root: str, m: Manifest, outDir: str, debug: bool, stdName: str, incs: List<str>): i64 {
     std.file.mkdirs(outDir)
-    var cmd = shq(compiler()) + " " + shq(joinPath(root, m.entry)) + " -o " + shq(outDir) + " --emit-sources-list " + shq(joinPath(outDir, "sources.cmake"))
-    var i: i64 = 0
-    while i < incs.size() {
-        cmd = cmd + " -I " + shq(incs.get(i))
-        i = i + 1
+    val manifest = joinPath(root, "sinter.toml")
+    // Compiler and package manager run in the same process: the manifest
+    // already resolved `incs`, so the compiler reuses exactly that module graph.
+    val listPath = joinPath(outDir, "sources.cmake")
+    val wantSinterlib = m.artifact == "shared"
+    val rc = compiler.compileProject(manifest, outDir, incs, listPath, cstd(), codegenOpt, wantSinterlib)
+    // Mixed C projects: include hand-written .c files alongside generated C.
+    val native = List<str>()
+    collectNativeSources(root, native)
+    val copied = copyNativeIntoGen(root, outDir, native)
+    if copied.size() > 0 && std.file.exists(listPath) {
+        val text = readText(listPath)
+        val cut = text.lastIndexOf(")")
+        if cut > 0 {
+            var extra = ""
+            var ni: i64 = 0
+            while ni < copied.size() {
+                extra = extra + "        \"" + "$" + "{CMAKE_CURRENT_LIST_DIR}/" + copied.get(ni) + "\"\n"
+                ni = ni + 1
+            }
+            writeTextIfChanged(listPath, text.substring(0, cut) + extra + text.substring(cut, text.length()))
+        }
     }
-    ret runCmd(cmd)
+    if incs.indexOf(root) < 0 { incs.add(root) }
+    ret rc as i64
 }
 
 fun cstdNumber(s: str): str {
@@ -1069,15 +1882,85 @@ fun linkSpecText(name: str, subs: List<str>, libs: List<str>, incs: List<str>, d
     ret out
 }
 
-fun writeCMake(bd: str, name: str, srcs: List<str>, stdName: str, opt: str, m: Manifest, root: str): void {
+/// `.sinterlib` imports recorded by the compiler: one `dir<TAB>lib` per line.
+fun readSinterlibs(genDir: str): List<str> {
+    val out = List<str>()
+    val p = joinPath(genDir, "sinterlibs.txt")
+    if !std.file.exists(p) { ret out }
+    val lines = split(readText(p), "\n")
+    var i: i64 = 0
+    while i < lines.size() {
+        val l = lines.get(i)
+        if l.length() > 0 { out.add(l) }
+        i = i + 1
+    }
+    ret out
+}
+
+/// CMake link settings for every `.sinterlib` the program imports.
+///
+/// The manifest lives in the package root, the shared object in that
+/// package's `build/cmake`, so both directories are searched and put on the
+/// rpath: `sinter build --run` must find `libfoo.so` without LD_LIBRARY_PATH.
+fun sinterlibLinkText(name: str, libs: List<str>): str {
+    if libs.size() == 0 { ret "" }
+    val dirs = List<str>()
+    val names = List<str>()
+    var i: i64 = 0
+    while i < libs.size() {
+        val line = libs.get(i)
+        val tab = line.indexOf("\t")
+        if tab > 0 {
+            val d = line.substring(0, tab)
+            val l = line.substring(tab + 1, line.length())
+            if dirs.indexOf(d) < 0 { dirs.add(d) }
+            val built = joinPath(d, "build/cmake")
+            if dirs.indexOf(built) < 0 { dirs.add(built) }
+            if names.indexOf(l) < 0 { names.add(l) }
+        }
+        i = i + 1
+    }
+    if names.size() == 0 { ret "" }
+    var out = "target_link_directories(" + name + " PRIVATE"
+    i = 0
+    while i < dirs.size() { out = out + " \"" + dirs.get(i) + "\""; i = i + 1 }
+    out = out + ")\n"
+    out = out + "target_link_libraries(" + name + " PRIVATE"
+    i = 0
+    while i < names.size() { out = out + " " + names.get(i); i = i + 1 }
+    out = out + ")\n"
+    // BUILD_RPATH is portable: `-Wl,-rpath` on ELF, `@loader_path` on Mach-O,
+    // and ignored where it does not apply (Windows finds the DLL next to the exe).
+    var rp = ""
+    i = 0
+    while i < dirs.size() {
+        if rp.length() > 0 { rp = rp + ";" }
+        rp = rp + dirs.get(i)
+        i = i + 1
+    }
+    out = out + "set_target_properties(" + name + " PROPERTIES BUILD_RPATH \"" + rp + "\")\n"
+    ret out
+}
+
+fun writeCMake(bd: str, name: str, srcs: List<str>, stdName: str, opt: str, m: Manifest, root: str, sinterlibs: List<str>): void {
     var cm = "cmake_minimum_required(VERSION 3.20)\n"
     cm = cm + "project(" + name + " VERSION " + m.version + " LANGUAGES C)\n"
     cm = cm + "add_compile_definitions(SINTER_VERSION_STRING=\\\"" + m.version + "\\\")\n"
     cm = cm + "set(CMAKE_C_STANDARD " + cstdNumber(stdName) + ")\n"
     cm = cm + "set(CMAKE_C_STANDARD_REQUIRED ON)\n"
     cm = cm + "set(CMAKE_C_EXTENSIONS OFF)\n"
-    cm = cm + "set(CMAKE_C_FLAGS_RELEASE \"" + (opt == "0" ? "-O0" : optFlag(opt) + " -DNDEBUG") + "\")\n"
-    cm = cm + "add_executable(" + name
+    cm = cm + "set(CMAKE_C_FLAGS_RELEASE \"" + releaseFlags(opt) + "\")\n"
+    cm = cm + linkerFlagsBlock(opt)
+    // `artifact` decides the CMake target, not just the output path: a
+    // `static` package has no `main`, so emitting `add_executable` made
+    // `sinter build` fail at link time with "undefined reference to `main`".
+    if m.artifact == "static" {
+        cm = cm + "add_library(" + name + " STATIC"
+    } else if m.artifact == "shared" {
+        cm = cm + "add_library(" + name + " SHARED"
+    } else {
+        cm = cm + "add_executable(" + name
+    }
     var si: i64 = 0
     while si < srcs.size() {
         cm = cm + " \"" + "$" + "{CMAKE_CURRENT_LIST_DIR}/" + relPath(bd, srcs.get(si)) + "\""
@@ -1085,6 +1968,7 @@ fun writeCMake(bd: str, name: str, srcs: List<str>, stdName: str, opt: str, m: M
     }
     cm = cm + ")\n"
 
+    cm = cm + sinterlibLinkText(name, sinterlibs)
     cm = cm + linkSpecText(name, m.subdirs, m.libs, m.includes, m.defs, m.options, root, bd, "link")
     var ci: i64 = 0
     while ci < m.conds.size() {
@@ -1143,13 +2027,18 @@ fun buildProject(runAfter: bool, debug: bool, stdName: str, opt: str, incs: List
     val sig = cacheSignature(root, m, debug, stdName, incs)
     if !cacheUpToDate(gd, sig, generatedSources(gd)) {
         if compileEntry(root, m, gd, debug, stdName, incs) != 0 {
-            writeErrLine("sinter: sinterc failed")
+            writeErrLine("sinter: compile failed")
             ret 1
         }
         writeTextIfChanged(joinPath(gd, "compile-cache.txt"), sig)
     } else {
         writeLine("  (compile cache hit)")
     }
+    // Publish `<package>.sinterlib` next to the manifest as soon as the
+    // compiler has produced `exports.sinterlib`.  Doing it here (not after the
+    // CMake step) keeps it correct for the "up to date" early return too.
+    writeSinterlib(root, gd, m)
+    writeHeaderArtifact(root, gd, m)
     val srcs = generatedSources(gd)
     if srcs.size() == 0 {
         writeErrLine("sinter: no generated C sources")
@@ -1157,7 +2046,8 @@ fun buildProject(runAfter: bool, debug: bool, stdName: str, opt: str, incs: List
     }
     val bd = buildDir(root)
     std.file.mkdirs(bd)
-    writeCMake(bd, m.name, srcs, stdName, opt, m, root)
+    val sinterlibs = readSinterlibs(gd)
+    writeCMake(bd, m.name, srcs, stdName, opt, m, root, sinterlibs)
     val inputs = List<str>()
     var i: i64 = 0
     while i < srcs.size() {
@@ -1173,7 +2063,18 @@ fun buildProject(runAfter: bool, debug: bool, stdName: str, opt: str, incs: List
         ret 1
     }
 
-    var stamp = "cmake=" + cm + "\ncc=" + cCompilerPath() + "\nflags=" + cCompilerFlags()
+    // SINTER_TARGET is the cross-compile triple.  A tool that exports a
+    // package name into it used to reach `zig cc -target <name>` and fail with
+    // "unknown architecture"; say so instead of letting CMake produce a wall
+    // of compiler output.
+    val rawTarget = envOr("SINTER_TARGET", "")
+    if rawTarget.length() > 0 && rawTarget.indexOf("-") < 0 {
+        writeErrLine("sinter: ignoring SINTER_TARGET='" + rawTarget + "' (not a target triple)")
+    }
+
+    val ccStamp = cCompilerPath()
+    var stamp = "cmake=" + cm + "\ncc=" + (if ccStamp.length() > 0 { ccStamp } else { "auto" })
+    stamp = stamp + "\nflags=" + cCompilerFlags()
     stamp = stamp + "\nstd=" + stdName + "\nopt=" + opt
     stamp = stamp + "\ndebug=" + (debug ? "1" : "0") + "\nversion=" + version
     stamp = stamp + "\ntarget=" + targetTriple() + "\ngen=" + shq(gd) + "\n"
@@ -1186,15 +2087,23 @@ fun buildProject(runAfter: bool, debug: bool, stdName: str, opt: str, incs: List
     inputs.add(stampPath)
 
     if m.artifact == "header" {
-        writeLine("header package: nothing to build")
+        writeLine("header package: generated " + m.name + ".h and " + m.name + ".c")
         ret 0
     }
 
+    // Only executables can be launched: a static archive or a shared library
+    // has no entry point.
+    var runnable = m.artifact == "exe"
+    if m.artifact.length() == 0 { runnable = true }
     var artifact = joinPath(bd, "lib" + m.name + ".a")
-    if m.artifact != "static" { artifact = joinPath(bd, artifactName(m.name)) }
+    if m.artifact == "shared" {
+        artifact = joinPath(bd, sharedLibName(m.name))
+    } else if m.artifact != "static" {
+        artifact = joinPath(bd, artifactName(m.name))
+    }
     if inputsUpToDate(artifact, inputs) {
         writeLine("up to date: " + artifact)
-        if runAfter && m.artifact != "static" {
+        if runAfter && runnable {
             writeLine("---- run ----")
             ret runCmd(shq(artifact))
         }
@@ -1203,7 +2112,10 @@ fun buildProject(runAfter: bool, debug: bool, stdName: str, opt: str, incs: List
 
     var cfg = shq(cm) + " -S " + shq(bd) + " -B " + shq(bd)
     cfg = cfg + " -DCMAKE_BUILD_TYPE=" + (debug ? "Debug" : "Release")
-    cfg = cfg + " -DCMAKE_C_COMPILER=" + shq(cCompilerPath())
+    // 默认不指定编译器：让 CMake 自己选（CLion 工具链 / 系统默认）。
+    // 只有显式给出 SINTER_CC / CC 时才固定。
+    val cc = cCompilerPath()
+    if cc.length() > 0 { cfg = cfg + " -DCMAKE_C_COMPILER=" + shq(cc) }
     cfg = cfg + " -DCMAKE_C_FLAGS_DEBUG=" + shq("-g -O0")
     val cflags = cCompilerFlags()
     if cflags.length() > 0 { cfg = cfg + " -DCMAKE_C_FLAGS=" + shq(cflags) }
@@ -1235,7 +2147,7 @@ fun buildProject(runAfter: bool, debug: bool, stdName: str, opt: str, incs: List
         if std.file.exists(alt) { artifact = alt }
     }
     writeLine("generated " + artifact)
-    if runAfter && m.artifact != "static" {
+    if runAfter && runnable {
         writeLine("---- run ----")
         ret runCmd(shq(artifact))
     }
@@ -1286,10 +2198,13 @@ fun emitCMake(outDir: str, stdName: str, opt: str, incs: List<str>): i64 {
     cm = cm + "set(CMAKE_C_STANDARD " + cstdNumber(stdName) + ")\n"
     cm = cm + "set(CMAKE_C_STANDARD_REQUIRED ON)\n"
     cm = cm + "set(CMAKE_C_EXTENSIONS OFF)\n"
-    cm = cm + "set(CMAKE_C_FLAGS_RELEASE \"" + (opt == "0" ? "-O0" : optFlag(opt) + " -DNDEBUG") + "\")\n"
+    cm = cm + "set(CMAKE_C_FLAGS_RELEASE \"" + releaseFlags(opt) + "\")\n"
+    cm = cm + linkerFlagsBlock(opt)
     cm = cm + "set(SINTER_GENERATED_SOURCES" + sourceText + ")\n"
     if m.artifact == "static" {
         cm = cm + "add_library(" + m.name + " STATIC " + "$" + "{SINTER_GENERATED_SOURCES})\n"
+    } else if m.artifact == "shared" {
+        cm = cm + "add_library(" + m.name + " SHARED " + "$" + "{SINTER_GENERATED_SOURCES})\n"
     } else if m.artifact != "header" {
         cm = cm + "add_executable(" + m.name + " " + "$" + "{SINTER_GENERATED_SOURCES})\n"
     }
@@ -1365,6 +2280,7 @@ fun initProject(name: str): i64 {
 }
 
 fun main(argc: i32, argv: **u8): i32 {
+    if argc > 0 { snt_set_self(argv[0]) }
     val args = List<str>()
     var i: i32 = 1
     while i < argc {
@@ -1375,6 +2291,28 @@ fun main(argc: i32, argv: **u8): i32 {
     val cmd = args.get(0)
     if cmd == "--version" || cmd == "-V" { writeLine("sinter " + version()); ret 0 }
     if cmd == "--help" || cmd == "-h" || cmd == "help" { usage(); ret 0 }
+    // Fused compiler subcommands: package management and compilation now live
+    // in one binary and share the same manifest/module resolution.
+    if cmd == "compile" || cmd == "c" {
+        val rest = List<str>()
+        var k: i64 = 1
+        while k < args.size() { rest.add(args.get(k)); k = k + 1 }
+        ret compiler.run(rest, "sinter compile")
+    }
+    if cmd == "check" {
+        val rest = List<str>()
+        rest.add("--check")
+        var k: i64 = 1
+        while k < args.size() { rest.add(args.get(k)); k = k + 1 }
+        ret compiler.run(rest, "sinter check")
+    }
+    if cmd == "resolve" {
+        val rest = List<str>()
+        rest.add("--resolve")
+        var k: i64 = 1
+        while k < args.size() { rest.add(args.get(k)); k = k + 1 }
+        ret compiler.run(rest, "sinter resolve")
+    }
     if cmd == "init" { ret initProject(args.size() > 1 ? args.get(1) : "") as i32 }
     if cmd == "clean" { ret cleanBuild() as i32 }
     if cmd == "fmt" || cmd == "format" { ret cmdFormat(args) as i32 }
@@ -1394,6 +2332,9 @@ fun main(argc: i32, argv: **u8): i32 {
         if args.size() < 2 { writeErrLine("usage: sinter search <keyword>"); ret 1 }
         ret cmdSearch(args.get(1)) as i32
     }
+    if cmd == "ccheck" { ret cmdCCheck(args) }
+    if cmd == "cmake-info" { ret cmdCMakeInfo(args) }
+    if cmd == "cmake-import" { ret cmdCMakeImport(args) }
 
     val root = cwdPath()
     val m = loadManifest(joinPath(root, "sinter.toml"))
@@ -1406,12 +2347,15 @@ fun main(argc: i32, argv: **u8): i32 {
         var stdName = cstd()
         var opt = m.opt
         var jobs = parseJobs(envOr("SINTER_JOBS", "0"))
+        var strict = false
         if opt.length() == 0 { opt = envOr("SINTER_OPT", "2") }
+        codegenOpt = opt == "z" || opt == "s" ? 2 : (opt == "3" ? 3 : (opt == "1" ? 1 : (opt == "0" ? 0 : 2)))
         if m.cstd.length() > 0 { stdName = m.cstd }
         var k: i64 = 1
         while k < args.size() {
             val a = args.get(k)
             if a == "--run" { runAfter = true }
+            else if a == "--strict" { strict = true }
             else if a == "--debug" { debug = true; opt = "0" }
             else if a == "--release" { debug = false; opt = "3" }
             else if a == "--opt" && k + 1 < args.size() { opt = args.get(k + 1); k = k + 1 }
@@ -1422,6 +2366,17 @@ fun main(argc: i32, argv: **u8): i32 {
             else if a == "--jobs" && k + 1 < args.size() { jobs = parseJobs(args.get(k + 1)); k = k + 1 }
             else if a.startsWith("--jobs=") { jobs = parseJobs(a.substring(7, a.length())) }
             k = k + 1
+        }
+        if strict {
+            val cfiles = List<str>()
+            collectCFiles(root, cfiles)
+            if cfiles.size() > 0 {
+                val bad = checkCFiles(cfiles)
+                if bad > 0 {
+                    writeErrLine("sinter build: strict C check failed with " + fromInt(bad) + " error(s)")
+                    ret 1
+                }
+            }
         }
         ret buildProject(runAfter, debug, stdName, opt, incs, jobs) as i32
     }

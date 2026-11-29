@@ -19,7 +19,6 @@ src/
 │   ├── cfront/        C99 词法/解析与 C 格式化
 │   ├── sfmt/          Sinter 源码格式化
 │   └── sver/          构建期版本字符串
-├── sinterc/           编译器 CLI
 ├── sinter/            包管理器与构建前端
 ├── sinterd/           JSON-line Unix socket 守护进程
 └── sinter-lsp/        stdio 语言服务器
@@ -27,7 +26,7 @@ src/
 
 所有 `sinter.toml` 使用相对依赖：
 
-- `src/<tool>/sinter.toml` → `../../packages/std`、`../../packages/json`、`../libs/<lib>`
+- `src/<tool>/sinter.toml` → `../../packages/std`、`../libs/<lib>`
 - `src/libs/<lib>/sinter.toml` → `../../../packages/std`、`../<lib>`
 - `examples/<name>/sinter.toml` → `../../packages/std`
 - `tests/cases/<name>/sinter.toml` → `../../../packages/<pkg>`
@@ -49,14 +48,26 @@ src/
 
 验证入口是 `tests/check_sinter.sh`：
 
-1. **stage0**：已安装的 `sinterc` 编译 `src/sinterc/src/main.sinter`，生成 stage1 C。
+1. **stage0**：已安装的 `sinter` 通过 `sinter compile` 编译 `src/sinter/src/main.sinter`，生成 stage1 C。
 2. **stage1**：宿主 C 编译器把 stage1 C 编成可执行编译器。
 3. **stage2**：stage1 编译自己的源码；stage2 与 stage3 生成的 C 必须逐字节一致。
 4. **stage3**：stage2 编译并运行 `tests/fib.sinter`，输出与 `tests/expected/fib.txt` 一致。
-5. 之后用 stage2 编译 Sinter 版 `sinter`，再由它构建 `sinter`、`sinterc`、`sinterd`、
+5. 之后用 stage2 编译 Sinter 版 `sinter`，再由它构建 `sinter`、`sinterd`、
    `sinter-lsp`，并验证版本输出、格式化、`sinterd --self-test` 与 LSP initialize/shutdown。
 
-当前机器上的结果：**15 PASS，0 FAIL**；`sinterd --self-test` 为 **21 passed**。
+当前机器上的结果：**19 PASS，0 FAIL**；`sinterd --self-test` 为 **21 passed**。
+
+### 两阶段自举
+
+`tool/rebuild.sh` 做两阶段自举，保证安装目录里是优化后的编译器：
+
+1. **stage1**：用一个已知可用的编译器以 `-O0` 编译 `src/sinter/src/main.sinter`，
+   得到最小体积、构建最快的编译器。
+2. **stage2**：用 stage1 以 `-O3` 编译同一份源码，得到最终编译器，安装为
+   `sinter`。`BOOT=<已知可用二进制> sh tool/rebuild.sh` 可指定引导编译器。
+
+代码生成不再做激进的编译期死代码消除：每个模块只发出自己的 `.c`/`.h`，优化交给
+C 工具链（`-ffunction-sections`/`-fdata-sections` + 链接期 `--gc-sections`）。
 
 ### 工具服务
 
@@ -73,17 +84,17 @@ src/
 ```sh
 BIN=/home/eternalfuture/bin/sinter
 
-for p in sinterc sinter sinterd sinter-lsp; do
-  (cd "src/$p" && SINTERC="$BIN/sinterc" CC=clang "$BIN/sinter" build -j8)
+for p in sinter sinterd sinter-lsp; do
+  (cd "src/$p" && CC=clang "$BIN/sinter" build -j8)
   cp "src/$p/build/cmake/$p" "$BIN/$p"
 done
 
-CC=clang sh tests/check.sh "$BIN/sinter" "$BIN/sinterc"
-CC=clang sh tests/check_sinter.sh "$BIN/sinter" "$BIN/sinterc"
-SINTER="$BIN/sinter" SINTERC="$BIN/sinterc" CC=clang sh tests/cross.sh
+CC=clang sh tests/check.sh "$BIN/sinter"
+CC=clang sh tests/check_sinter.sh "$BIN/sinter"
+SINTER="$BIN/sinter" CC=clang sh tests/cross.sh
 ```
 
-`tests/check.sh` 当前为 **35 PASS，0 FAIL**；`tests/cross.sh` 覆盖 x86_64/aarch64 的 Linux、
+`tests/check.sh` 当前为 **50 PASS，0 FAIL**；`tests/cross.sh` 覆盖 x86_64/aarch64 的 Linux、
 macOS、Windows 共 6 个目标 × 4 个工具。生成 CMake 中 `SINTER_ROOT` / `CMAKE_ROOT` 出现次数为 0。
 
 ---
@@ -104,7 +115,6 @@ src/
 │   ├── cfront/        C99 lexer/parser plus C formatter
 │   ├── sfmt/          Sinter source formatter
 │   └── sver/          build-time version string
-├── sinterc/           compiler CLI
 ├── sinter/            package manager and build frontend
 ├── sinterd/           JSON-line Unix-socket daemon
 └── sinter-lsp/        stdio language server
@@ -112,7 +122,7 @@ src/
 
 Every `sinter.toml` uses relative dependencies:
 
-- `src/<tool>/sinter.toml` → `../../packages/std`, `../../packages/json`, `../libs/<lib>`
+- `src/<tool>/sinter.toml` → `../../packages/std`, `../libs/<lib>`
 - `src/libs/<lib>/sinter.toml` → `../../../packages/std`, `../<lib>`
 - `examples/<name>/sinter.toml` → `../../packages/std`
 - `tests/cases/<name>/sinter.toml` → `../../../packages/<pkg>`
@@ -135,14 +145,27 @@ Every `sinter.toml` uses relative dependencies:
 
 The entry point is `tests/check_sinter.sh`:
 
-1. **stage0** — the installed `sinterc` compiles `src/sinterc/src/main.sinter` to stage1 C.
+1. **stage0** — the installed `sinter` compiles `src/sinter/src/main.sinter` via `sinter compile` to stage1 C.
 2. **stage1** — a host C compiler turns that C into an executable compiler.
 3. **stage2** — stage1 compiles its own sources; stage2 and stage3 C output must be byte-identical.
 4. **stage3** — stage2 compiles and runs `tests/fib.sinter`, compared with `tests/expected/fib.txt`.
 5. The script then compiles the Sinter-written `sinter` with stage2, rebuilds all four tools and
    smoke-tests version output, formatting, `sinterd --self-test` and the LSP handshake.
 
-On this machine: **15 PASS, 0 FAIL**; `sinterd --self-test` reports **21 passed**.
+On this machine: **19 PASS, 0 FAIL**; `sinterd --self-test` reports **21 passed**.
+
+### Two-stage bootstrap
+
+`tool/rebuild.sh` runs a two-stage bootstrap so the installed compiler is the optimized one:
+
+1. **stage 1** — a known-good compiler builds `src/sinter/src/main.sinter` at `-O0`, giving a
+   small, fast-to-build compiler.
+2. **stage 2** — stage 1 builds the same sources at `-O3`, producing the final compiler installed
+   as `sinter`. `BOOT=<known-good binary> sh tool/rebuild.sh` selects the bootstrap compiler.
+
+Code generation no longer performs aggressive compile-time dead code elimination: each module emits
+only its own `.c`/`.h` and optimization is left to the C toolchain
+(`-ffunction-sections`/`-fdata-sections` plus link-time `--gc-sections`).
 
 ### Tool services
 
@@ -160,16 +183,16 @@ On this machine: **15 PASS, 0 FAIL**; `sinterd --self-test` reports **21 passed*
 ```sh
 BIN=/home/eternalfuture/bin/sinter
 
-for p in sinterc sinter sinterd sinter-lsp; do
-  (cd "src/$p" && SINTERC="$BIN/sinterc" CC=clang "$BIN/sinter" build -j8)
+for p in sinter sinterd sinter-lsp; do
+  (cd "src/$p" && CC=clang "$BIN/sinter" build -j8)
   cp "src/$p/build/cmake/$p" "$BIN/$p"
 done
 
-CC=clang sh tests/check.sh "$BIN/sinter" "$BIN/sinterc"
-CC=clang sh tests/check_sinter.sh "$BIN/sinter" "$BIN/sinterc"
-SINTER="$BIN/sinter" SINTERC="$BIN/sinterc" CC=clang sh tests/cross.sh
+CC=clang sh tests/check.sh "$BIN/sinter"
+CC=clang sh tests/check_sinter.sh "$BIN/sinter"
+SINTER="$BIN/sinter" CC=clang sh tests/cross.sh
 ```
 
-`tests/check.sh` currently reports **35 PASS, 0 FAIL**; `tests/cross.sh` covers six targets
+`tests/check.sh` currently reports **50 PASS, 0 FAIL**; `tests/cross.sh` covers six targets
 (x86_64/aarch64 Linux, macOS and Windows) times four tools. Generated CMake contains zero
 `SINTER_ROOT` / `CMAKE_ROOT` occurrences.

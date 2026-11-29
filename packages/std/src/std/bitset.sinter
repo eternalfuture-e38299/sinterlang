@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.bitset` — bit manipulation helpers on 64-bit masks.
+//
+//     import std.bitset
+//
+//     var m: u64 = 0
+//     m = bitSet(m, 3)
+//     println(bitTest(m, 3))     // true
+//     println(popcount(m))       // 1
+module std.bitset
+
+import std
+
+embed C {
+    int64_t sinter_bits_popcount(uint64_t v) {
+        int64_t n = 0;
+        while (v) { v &= v - 1; ++n; }
+        return n;
+    }
+    int64_t sinter_bits_clz(uint64_t v) {
+        if (!v) return 64;
+        int64_t n = 0;
+        while (!(v & 0x8000000000000000ULL)) { v <<= 1; ++n; }
+        return n;
+    }
+    int64_t sinter_bits_ctz(uint64_t v) {
+        if (!v) return 64;
+        int64_t n = 0;
+        while (!(v & 1)) { v >>= 1; ++n; }
+        return n;
+    }
+}
+
+bind C fun sinter_bits_popcount(v: u64): i64
+bind C fun sinter_bits_clz(v: u64): i64
+bind C fun sinter_bits_ctz(v: u64): i64
+
+pub fun bitSet(mask: u64, i: i64): u64 {
+    if i < 0 || i >= 64 { ret mask }
+    ret mask | ((1u64 << i) as u64)
+}
+pub fun bitClear(mask: u64, i: i64): u64 {
+    if i < 0 || i >= 64 { ret mask }
+    ret mask & ~((1u64 << i) as u64)
+}
+pub fun bitToggle(mask: u64, i: i64): u64 {
+    if i < 0 || i >= 64 { ret mask }
+    ret mask ^ ((1u64 << i) as u64)
+}
+pub fun bitTest(mask: u64, i: i64): bool {
+    if i < 0 || i >= 64 { ret false }
+    ret (mask & ((1u64 << i) as u64)) != 0u64
+}
+pub fun popcount(mask: u64): i64 => sinter_bits_popcount(mask)
+pub fun countLeadingZeros(mask: u64): i64 => sinter_bits_clz(mask)
+pub fun countTrailingZeros(mask: u64): i64 => sinter_bits_ctz(mask)
+pub fun isPowerOfTwo(v: u64): bool => v != 0u64 && (v & (v - 1u64)) == 0u64
+pub fun maskLow(bits: i64): u64 {
+    if bits <= 0 { ret 0u64 }
+    if bits >= 64 { ret 0xFFFFFFFFFFFFFFFFu64 }
+    ret ((1u64 << bits) - 1u64) as u64
+}

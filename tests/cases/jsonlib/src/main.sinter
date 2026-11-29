@@ -1,6 +1,6 @@
 module jsonlib
 import std
-import json
+import std.json
 
 fun main(): void {
     val doc = Json()

@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.dl` — load a dynamic library at runtime and call its symbols.
+//
+// This is a thin dlopen-style wrapper. A library handle is an opaque
+// `cfnptr`; a resolved symbol is a `cfnptr` that can be cast to a Sinter
+// function type and called directly:
+//
+//     import std.dl
+//
+//     val lib = dlOpen("libm.so.6")
+//     val sqrtFn = dlSym(lib, "sqrt") as (f64) -> f64
+//     println(sqrtFn(9.0))
+//     dlClose(lib)
+//
+// Windows uses `LoadLibraryA` / `GetProcAddress` / `FreeLibrary` with the same
+// interface, so callers need no platform branches.  Errors are reported by
+// `dlError()`; an empty string means "no error".
+module std.dl
+
+import std
+
+embed C {
+#ifndef _WIN32
+    #include <dlfcn.h>
+    #ifndef RTLD_LOCAL
+    #define RTLD_LOCAL 0
+    #endif
+#else
+    #include <windows.h>
+#endif
+#include <stdlib.h>
+#include <string.h>
+
+    /* Copy a Sinter string into a NUL-terminated C buffer. */
+    static char* sinter_dl_cstr(sinter_string s) {
+        size_t n = (size_t)(s.len > 0 ? s.len : 0);
+        char* p = (char*)malloc(n + 1);
+        if (!p) return NULL;
+        if (n > 0 && s.data) memcpy(p, s.data, n);
+        p[n] = '\0';
+        return p;
+    }
+
+    void* sinter_dl_open(sinter_string path) {
+        char* p = sinter_dl_cstr(path);
+        void* h = NULL;
+        if (!p) return NULL;
+#ifndef _WIN32
+        h = dlopen(p, RTLD_NOW | RTLD_LOCAL);
+#else
+        h = (void*)LoadLibraryA(p);
+#endif
+        free(p);
+        return h;
+    }
+
+    void* sinter_dl_sym(void* handle, sinter_string name) {
+        if (!handle) return NULL;
+        char* p = sinter_dl_cstr(name);
+        void* f = NULL;
+        if (!p) return NULL;
+#ifndef _WIN32
+        f = dlsym(handle, p);
+#else
+        f = (void*)GetProcAddress((HMODULE)handle, p);
+#endif
+        free(p);
+        return f;
+    }
+
+    int sinter_dl_close(void* handle) {
+        if (!handle) return 1;
+#ifndef _WIN32
+        return dlclose(handle);
+#else
+        return FreeLibrary((HMODULE)handle) ? 0 : 1;
+#endif
+    }
+
+    sinter_string sinter_dl_error(void) {
+#ifndef _WIN32
+        const char* e = dlerror();
+        if (!e) return sinter_string_from_literal("", 0);
+        return sinter_string_from_cstr(e);
+#else
+        return sinter_string_from_int((int64_t)GetLastError());
+#endif
+    }
+}
+
+bind C fun sinter_dl_open(path: str): cfnptr
+bind C fun sinter_dl_sym(handle: cfnptr, name: str): cfnptr
+bind C fun sinter_dl_close(handle: cfnptr): cint
+bind C fun sinter_dl_error(): str
+
+/// Load a shared library. Returns an opaque handle, or `null` on failure
+/// (call `dlError()` for the reason). The platform's usual search rules apply.
+pub fun dlOpen(path: str): cfnptr => sinter_dl_open(path)
+
+/// Resolve a symbol into a function pointer, or `null` if it does not exist.
+/// Cast the result to the target function type before calling it:
+///
+///     val f = dlSym(lib, "sqrt") as (f64) -> f64
+pub fun dlSym(handle: cfnptr, name: str): cfnptr => sinter_dl_sym(handle, name)
+
+/// Release a library handle. Returns `true` on success.
+pub fun dlClose(handle: cfnptr): bool => sinter_dl_close(handle) == 0
+
+/// Last loader error text, or `""` when there was no error.
+pub fun dlError(): str => sinter_dl_error()

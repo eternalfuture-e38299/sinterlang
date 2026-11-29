@@ -23,10 +23,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LEXER_KT = ROOT / "tool/editor/SinterLexer.kt"
+LEXER_KT = ROOT.parent / "clion-plugin/src/main/kotlin/dev/sinter/clion/SinterLexer.kt"
 
 if not LEXER_KT.exists():
-    print("SKIP: optional CLion lexer fixture not present (tool/editor/SinterLexer.kt)")
+    print("SKIP: optional CLion lexer fixture not present (clion-plugin/.../SinterLexer.kt)")
     sys.exit(0)
 
 # ---------------------------------------------------------------- 抽规则表

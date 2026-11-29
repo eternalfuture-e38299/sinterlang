@@ -56,11 +56,11 @@ cmake -S "$ROOT" -B "$BUILD" -G Ninja \
     -DANDROID_API="$API" \
     -DCMAKE_BUILD_TYPE=Release \
     -DSINTER_BUILD_TESTS=OFF
-cmake --build "$BUILD" --target sinterc sinter sinter-lsp sinterd -j"$(nproc 2>/dev/null || echo 4)"
+cmake --build "$BUILD" --target sinter sinter-lsp sinterd -j"$(nproc 2>/dev/null || echo 4)"
 
 # ---- 3. 同步到 jniLibs（改名的原因见文件头第 3 条）----
 #
-# 先 strip：带符号的 sinterc 是 8MB，strip 后不到 1MB。四个加起来从 27MB
+# 先 strip：带符号的 sinter 是 8MB，strip 后不到 1MB。三个加起来从 27MB
 # 降到 4MB 左右——APK 体积几乎全部由它们决定。
 mkdir -p "$JNI"
 strip_one() {
@@ -68,7 +68,6 @@ strip_one() {
     strip --strip-all "$2"
     chmod 755 "$2"
 }
-strip_one "$BUILD/bin/sinterc"    "$JNI/libsinter_tool_sinterc.so"
 strip_one "$BUILD/bin/sinter"       "$JNI/libsinter_tool_sinter.so"
 strip_one "$BUILD/bin/sinter-lsp" "$JNI/libsinter_tool_lsp.so"
 strip_one "$BUILD/bin/sinterd"    "$JNI/libsinter_tool_sinterd.so"

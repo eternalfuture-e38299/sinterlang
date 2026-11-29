@@ -1,0 +1,16 @@
+module mlib
+
+import std
+
+pub fun add(a: i64, b: i64): i64 {
+    ret a + b
+}
+
+pub fun twice(a: i64): i64 => a * 2
+
+pub fun greet(name: str): str {
+    ret "hello, " + name
+}
+
+// Not exported: no `pub`.
+fun hidden(a: i64): i64 => a - 1

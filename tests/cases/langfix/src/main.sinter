@@ -23,4 +23,11 @@ fun main(): void {
     // 反斜杠自己也是 1 字节，内容 10 字节
     println("back\\slash")
     println("back\\slash".length())
+
+    // L4  整数字面量降级为可移植 C：十六进制/二进制/八进制、下划线与类型后缀。
+    println(0xFF)
+    println(0b1010)
+    println(0o17)
+    println(1_000i32)
+    println(0x10u8)
 }

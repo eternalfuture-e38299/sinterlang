@@ -33,8 +33,16 @@ pub class Lexer {
     }
 
     fun startsWith(s: str): bool {
-        if self.pos + s.length() > self.len { ret false }
-        ret self.src.substring(self.pos, self.pos + s.length()) == s
+        val n = s.length()
+        if self.pos + n > self.len { ret false }
+        // 旧写法 substring() 每次都分配新字符串；readPunct 对单个标点会调用
+        // 近 30 次，大文件里这 dominates 整个扫描。逐字符比较零分配。
+        var i: i64 = 0
+        while i < n {
+            if self.src.at(self.pos + i) != s.at(i) { ret false }
+            i = i + 1
+        }
+        ret true
     }
 
     fun advance(): i64 {
@@ -154,7 +162,8 @@ pub class Lexer {
         val saveLine = self.line
         val saveCol = self.col
         self.skipSpaces()
-        if self.at(self.pos) != 67 {
+        val cc = self.at(self.pos)
+        if cc != 67 && cc != 99 {
             self.pos = savePos
             self.line = saveLine
             self.col = saveCol
@@ -305,8 +314,11 @@ pub class Lexer {
         if self.startsWith("--") { out.add(TokenKind.Punct, "--", ln, cl); self.advance(); self.advance(); ret }
         if self.startsWith("::") { out.add(TokenKind.Punct, "::", ln, cl); self.advance(); self.advance(); ret }
         if self.startsWith("...") { out.add(TokenKind.Punct, "...", ln, cl); self.advance(); self.advance(); self.advance(); ret }
+        if self.startsWith("..<") { out.add(TokenKind.Punct, "..<", ln, cl); self.advance(); self.advance(); self.advance(); ret }
         if self.startsWith("..") { out.add(TokenKind.Punct, "..", ln, cl); self.advance(); self.advance(); ret }
         if self.startsWith("?.") { out.add(TokenKind.Punct, "?.", ln, cl); self.advance(); self.advance(); ret }
+        if self.startsWith("?:") { out.add(TokenKind.Punct, "?:", ln, cl); self.advance(); self.advance(); ret }
+        if self.startsWith("|>") { out.add(TokenKind.Punct, "|>", ln, cl); self.advance(); self.advance(); ret }
         val c = self.src.at(self.pos)
         if c == 40 || c == 41 || c == 123 || c == 125 || c == 91 || c == 93 || c == 44 || c == 59 || c == 58 || c == 46 || c == 60 || c == 62 || c == 43 || c == 45 || c == 42 || c == 47 || c == 37 || c == 38 || c == 124 || c == 94 || c == 33 || c == 126 || c == 61 || c == 63 || c == 64 || c == 35 || c == 36 {
             out.add(TokenKind.Punct, self.src.substring(self.pos, self.pos + 1), ln, cl)

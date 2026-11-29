@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.algorithm` — the useful part of STL <algorithm> and Kotlin's collection
+// extensions, expressed over `Vector<T>` with compile-time monomorphization.
+//
+//     import std.algorithm
+//     import std.vector
+import std.string
+//
+//     val xs = Vector<i64>()
+//     xs.pushBack(3); xs.pushBack(1); xs.pushBack(2)
+//     sortI64(xs)
+//     println(any<i64>(xs, fun (v: i64): bool => v == 2))   // true
+//     println(sumI64(xs))                                  // 6
+module std.algorithm
+
+import std
+import std.vector
+
+/// True when every element satisfies `pred` (Kotlin `all` / Rust `all`).
+pub fun all<T>(xs: Vector<T>, pred: (T) -> bool): bool {
+    var i: i64 = 0
+    while i < xs.size() {
+        if !pred(xs.get(i)) { ret false }
+        i = i + 1
+    }
+    ret true
+}
+
+/// True when at least one element satisfies `pred`.
+pub fun any<T>(xs: Vector<T>, pred: (T) -> bool): bool {
+    var i: i64 = 0
+    while i < xs.size() {
+        if pred(xs.get(i)) { ret true }
+        i = i + 1
+    }
+    ret false
+}
+
+/// True when no element satisfies `pred`.
+pub fun none<T>(xs: Vector<T>, pred: (T) -> bool): bool => !any<T>(xs, pred)
+
+/// Number of occurrences of `v`.
+pub fun count<T>(xs: Vector<T>, v: T): i64 {
+    var i: i64 = 0
+    var n: i64 = 0
+    while i < xs.size() {
+        if xs.get(i) == v { n = n + 1 }
+        i = i + 1
+    }
+    ret n
+}
+
+/// Index of the first element equal to `v`, or -1 (C++ `find`).
+pub fun find<T>(xs: Vector<T>, v: T): i64 => xs.indexOf(v)
+
+/// Apply `f` to every element (Kotlin `forEach`).
+pub fun forEach<T>(xs: Vector<T>, f: (T) -> void): void {
+    var i: i64 = 0
+    while i < xs.size() {
+        f(xs.get(i))
+        i = i + 1
+    }
+}
+
+/// Transform into a new vector (C++ `transform` / Kotlin `map`).
+pub fun map<T, R>(xs: Vector<T>, f: (T) -> R): Vector<R> {
+    val out = Vector<R>(xs.size())
+    var i: i64 = 0
+    while i < xs.size() {
+        out.pushBack(f(xs.get(i)))
+        i = i + 1
+    }
+    ret out
+}
+
+/// Keep elements satisfying `pred` (Kotlin `filter` / Rust `filter`).
+pub fun filter<T>(xs: Vector<T>, pred: (T) -> bool): Vector<T> {
+    val out = Vector<T>(xs.size())
+    var i: i64 = 0
+    while i < xs.size() {
+        val v: T = xs.get(i)
+        if pred(v) { out.pushBack(v) }
+        i = i + 1
+    }
+    ret out
+}
+
+/// Left fold (Kotlin `fold` / Rust `fold`).
+pub fun fold<T>(xs: Vector<T>, init: T, f: (T, T) -> T): T {
+    var acc: T = init
+    var i: i64 = 0
+    while i < xs.size() {
+        acc = f(acc, xs.get(i))
+        i = i + 1
+    }
+    ret acc
+}
+
+/// Reduce without an explicit seed (Kotlin `reduce`). Empty vector yields blank.
+pub fun reduce<T>(xs: Vector<T>, f: (T, T) -> T): T {
+    if xs.isEmpty() { ret xs.blank() }
+    var acc: T = xs.get(0)
+    var i: i64 = 1
+    while i < xs.size() {
+        acc = f(acc, xs.get(i))
+        i = i + 1
+    }
+    ret acc
+}
+
+/// i64 conveniences ---------------------------------------------------------
+pub fun minI64(xs: Vector<i64>): i64 {
+    if xs.isEmpty() { ret 0 }
+    var best: i64 = xs.get(0)
+    var i: i64 = 1
+    while i < xs.size() {
+        val v: i64 = xs.get(i)
+        if v < best { best = v }
+        i = i + 1
+    }
+    ret best
+}
+
+pub fun maxI64(xs: Vector<i64>): i64 {
+    if xs.isEmpty() { ret 0 }
+    var best: i64 = xs.get(0)
+    var i: i64 = 1
+    while i < xs.size() {
+        val v: i64 = xs.get(i)
+        if v > best { best = v }
+        i = i + 1
+    }
+    ret best
+}
+
+pub fun sumI64(xs: Vector<i64>): i64 => fold<i64>(xs, 0, fun (a: i64, b: i64): i64 => a + b)
+
+/// In-place ascending sort (insertion sort: small vectors, no allocation).
+pub fun sortI64(xs: Vector<i64>): void {
+    var i: i64 = 1
+    while i < xs.size() {
+        val v: i64 = xs.get(i)
+        var j: i64 = i - 1
+        while j >= 0 && xs.get(j) > v {
+            xs.set(j + 1, xs.get(j))
+            j = j - 1
+        }
+        xs.set(j + 1, v)
+        i = i + 1
+    }
+}
+
+/// Binary search on a sorted vector; index or -1 (C++ `lower_bound` style).
+pub fun binarySearchI64(xs: Vector<i64>, v: i64): i64 {
+    var lo: i64 = 0
+    var hi: i64 = xs.size() - 1
+    while lo <= hi {
+        val mid: i64 = (lo + hi) / 2
+        val got: i64 = xs.get(mid)
+        if got == v { ret mid }
+        if got < v { lo = mid + 1 } else { hi = mid - 1 }
+    }
+    ret -1
+}
+
+/// Kotlin scope helpers ----------------------------------------------------
+
+/// Kotlin `let`: pass the receiver to `f` and return its result.
+pub fun letValue<T, R>(v: T, f: (T) -> R): R => f(v)
+
+/// Kotlin `also`: run a side effect on the value, then return the value.
+pub fun alsoValue<T>(v: T, f: (T) -> void): T {
+    f(v)
+    ret v
+}
+
+/// Kotlin `takeIf`: return the value when `pred` holds, otherwise blank.
+pub fun takeIf<T>(v: T, pred: (T) -> bool): T {
+    if pred(v) { ret v }
+    ret sinter_gen_blank()
+}
+
+/// Kotlin `takeUnless`: inverse of `takeIf`.
+pub fun takeUnless<T>(v: T, pred: (T) -> bool): T {
+    if !pred(v) { ret v }
+    ret sinter_gen_blank()
+}
+
+
+/// ---- more STL/Kotlin-style algorithms -----------------------------------
+
+pub fun iotaI64(n: i64): Vector<i64> {
+    val out = Vector<i64>(n)
+    var i: i64 = 0
+    while i < n { out.pushBack(i); i = i + 1 }
+    ret out
+}
+
+pub fun repeatI64(v: i64, n: i64): Vector<i64> {
+    val out = Vector<i64>(n)
+    var i: i64 = 0
+    while i < n { out.pushBack(v); i = i + 1 }
+    ret out
+}
+
+pub fun take<T>(xs: Vector<T>, n: i64): Vector<T> {
+    val out = Vector<T>(n)
+    var i: i64 = 0
+    while i < n && i < xs.size() { out.pushBack(xs.get(i)); i = i + 1 }
+    ret out
+}
+
+pub fun drop<T>(xs: Vector<T>, n: i64): Vector<T> {
+    val out = Vector<T>(xs.size() - n)
+    var i: i64 = n
+    while i < xs.size() { out.pushBack(xs.get(i)); i = i + 1 }
+    ret out
+}
+
+pub fun countIf<T>(xs: Vector<T>, pred: (T) -> bool): i64 {
+    var n: i64 = 0
+    var i: i64 = 0
+    while i < xs.size() { if pred(xs.get(i)) { n = n + 1 }; i = i + 1 }
+    ret n
+}
+
+pub fun uniqueI64(xs: Vector<i64>): Vector<i64> {
+    val out = Vector<i64>(xs.size())
+    var i: i64 = 0
+    while i < xs.size() {
+        val v: i64 = xs.get(i)
+        if i == 0 || v != xs.get(i - 1) { out.pushBack(v) }
+        i = i + 1
+    }
+    ret out
+}
+
+pub fun rotateI64(xs: Vector<i64>, k: i64): void {
+    if xs.isEmpty() { ret }
+    val n = xs.size()
+    var shift = k % n
+    if shift < 0 { shift = shift + n }
+    if shift == 0 { ret }
+    val tmp = Vector<i64>(n)
+    var i: i64 = 0
+    while i < n { tmp.pushBack(xs.get((i + shift) % n)); i = i + 1 }
+    var j: i64 = 0
+    while j < n { xs.set(j, tmp.get(j)); j = j + 1 }
+}
+
+pub fun prefixSumsI64(xs: Vector<i64>): Vector<i64> {
+    val out = Vector<i64>(xs.size())
+    var acc: i64 = 0
+    var i: i64 = 0
+    while i < xs.size() { acc = acc + xs.get(i); out.pushBack(acc); i = i + 1 }
+    ret out
+}
+
+pub fun zipSum(a: Vector<i64>, b: Vector<i64>): Vector<i64> {
+    val out = Vector<i64>(a.size())
+    var i: i64 = 0
+    while i < a.size() && i < b.size() { out.pushBack(a.get(i) + b.get(i)); i = i + 1 }
+    ret out
+}
+
+pub fun allEqualI64(xs: Vector<i64>): bool {
+    if xs.size() <= 1 { ret true }
+    var i: i64 = 1
+    while i < xs.size() { if xs.get(i) != xs.get(0) { ret false }; i = i + 1 }
+    ret true
+}
+
+// ---- string-vector algorithms --------------------------------------------
+pub fun sortStr(xs: Vector<str>): void {
+    var i: i64 = 1
+    while i < xs.size() {
+        val v: str = xs.get(i)
+        var j: i64 = i - 1
+        while j >= 0 && xs.get(j).compareTo(v) > 0 {
+            xs.set(j + 1, xs.get(j))
+            j = j - 1
+        }
+        xs.set(j + 1, v)
+        i = i + 1
+    }
+}
+
+pub fun binarySearchStr(xs: Vector<str>, v: str): i64 {
+    var lo: i64 = 0
+    var hi: i64 = xs.size() - 1
+    while lo <= hi {
+        val mid: i64 = (lo + hi) / 2
+        val c: i64 = xs.get(mid).compareTo(v)
+        if c == 0 { ret mid }
+        if c < 0 { lo = mid + 1 } else { hi = mid - 1 }
+    }
+    ret -1
+}

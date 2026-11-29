@@ -1,0 +1,43 @@
+module operators
+import std
+
+class Bits(val v: i64) {
+    operator fun and(o: Bits): Bits => Bits(self.v & o.v)
+    operator fun or(o: Bits): Bits => Bits(self.v | o.v)
+    operator fun xor(o: Bits): Bits => Bits(self.v ^ o.v)
+    operator fun shl(k: i64): Bits => Bits(self.v << k)
+    operator fun shr(k: i64): Bits => Bits(self.v >> k)
+    operator fun unaryMinus(): Bits => Bits(-self.v)
+    operator fun get(i: i64): i64 => self.v + i
+    operator fun set(i: i64, value: i64): void { println("set " + i + " " + value) }
+    fun value(): i64 => self.v
+}
+
+class Money(val cents: i64) {
+    operator fun plus(o: Money): Money => Money(self.cents + o.cents)
+    operator fun minus(o: Money): Money => Money(self.cents - o.cents)
+    operator fun times(k: i64): Money => Money(self.cents * k)
+    operator fun equals(o: Money): bool => self.cents == o.cents
+    operator fun less(o: Money): bool => self.cents < o.cents
+    fun value(): i64 => self.cents
+}
+
+fun main(): void {
+    val a = Bits(12)
+    val b = Bits(10)
+    println((a & b).value())
+    println((a | b).value())
+    println((a ^ b).value())
+    println((a << 1).value())
+    println((a >> 2).value())
+    println((-a).value())
+    println(a[5])
+    a[3] = 9
+    val m1 = Money(125)
+    val m2 = Money(75)
+    println((m1 + m2).value())
+    println((m1 - m2).value())
+    println((m1 * 2).value())
+    println(m1 == m2)
+    println(m1 < m2)
+}

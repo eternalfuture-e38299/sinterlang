@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Compile-time platform detection.
+//
+// `target()` returns SINTER_TARGET when set (cross build), otherwise the host
+// triple discovered by the C preprocessor.  The `os()` / `arch()` helpers and
+// `isXxx()` predicates work for both cases.  Use these instead of sprinkling
+// `#ifdef _WIN32` through your own `embed C` blocks.
+module std.platform
+
+import std
+import std.string
+import std.env
+
+embed C {
+    #include <stdlib.h>
+    #include <string.h>
+
+    #if defined(_WIN32) || defined(__CYGWIN__)
+      #include <windows.h>
+    #else
+      #include <unistd.h>
+    #endif
+
+    #if defined(_WIN32) || defined(__CYGWIN__)
+      #define SINTER_HOST_OS_NAME "windows"
+    #elif defined(__APPLE__)
+      #define SINTER_HOST_OS_NAME "macos"
+    #elif defined(__ANDROID__)
+      #define SINTER_HOST_OS_NAME "android"
+    #elif defined(__linux__)
+      #define SINTER_HOST_OS_NAME "linux"
+    #elif defined(__FreeBSD__)
+      #define SINTER_HOST_OS_NAME "freebsd"
+    #else
+      #define SINTER_HOST_OS_NAME "unknown"
+    #endif
+
+    #if defined(__x86_64__) || defined(_M_X64)
+      #define SINTER_HOST_ARCH_NAME "x86_64"
+    #elif defined(__aarch64__) || defined(_M_ARM64)
+      #define SINTER_HOST_ARCH_NAME "aarch64"
+    #elif defined(__i386__) || defined(_M_IX86)
+      #define SINTER_HOST_ARCH_NAME "x86"
+    #elif defined(__arm__)
+      #define SINTER_HOST_ARCH_NAME "arm"
+    #else
+      #define SINTER_HOST_ARCH_NAME "unknown"
+    #endif
+
+    static inline sinter_string sinter_platform_host_os(void) {
+        return sinter_string_from_literal(SINTER_HOST_OS_NAME, strlen(SINTER_HOST_OS_NAME));
+    }
+    static inline sinter_string sinter_platform_host_arch(void) {
+        return sinter_string_from_literal(SINTER_HOST_ARCH_NAME, strlen(SINTER_HOST_ARCH_NAME));
+    }
+    static int64_t sinter_platform_cpu_count(void) {
+        int64_t n = 1;
+    #if defined(_WIN32) || defined(__CYGWIN__)
+        SYSTEM_INFO si;
+        GetSystemInfo(&si);
+        n = (int64_t)si.dwNumberOfProcessors;
+    #else
+        n = (int64_t)sysconf(_SC_NPROCESSORS_ONLN);
+    #endif
+        if (n < 1) n = 1;
+        if (n > 32) n = 32;
+        return n;
+    }
+}
+
+/// Normalized target triple, or "" when building for the host.
+pub fun target(): str {
+    ret std.env.getenv("SINTER_TARGET").getOr("")
+}
+
+/// Operating system: windows / macos / linux / android / freebsd / unknown.
+pub fun os(): str {
+    val t = target()
+    if t.indexOf("windows") >= 0 || t.indexOf("mingw") >= 0 { ret "windows" }
+    if t.indexOf("darwin") >= 0 || t.indexOf("macos") >= 0 { ret "macos" }
+    if t.indexOf("android") >= 0 { ret "android" }
+    if t.indexOf("linux") >= 0 { ret "linux" }
+    ret sinter_platform_host_os()
+}
+
+/// CPU architecture: x86_64 / aarch64 / x86 / arm / unknown.
+pub fun arch(): str {
+    val t = target()
+    if t.indexOf("x86_64") >= 0 || t.indexOf("amd64") >= 0 { ret "x86_64" }
+    if t.indexOf("aarch64") >= 0 || t.indexOf("arm64") >= 0 { ret "aarch64" }
+    if t.startsWith("i386") || t.startsWith("i686") { ret "x86" }
+    if t.startsWith("arm") { ret "arm" }
+    ret sinter_platform_host_arch()
+}
+
+pub fun isWindows(): bool => os() == "windows"
+pub fun isMacOS(): bool => os() == "macos"
+pub fun isLinux(): bool => os() == "linux"
+pub fun isAndroid(): bool => os() == "android"
+pub fun isX86_64(): bool => arch() == "x86_64"
+pub fun isAArch64(): bool => arch() == "aarch64"
+
+/// Number of online CPUs (clamped to 1..32), for sizing worker pools.
+pub fun cpuCount(): i64 => sinter_platform_cpu_count()
+
+/// Convenience: "os/arch" string, e.g. "linux/x86_64".
+pub fun name(): str => os() + "/" + arch()

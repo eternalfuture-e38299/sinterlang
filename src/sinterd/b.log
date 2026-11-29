@@ -1,0 +1,73 @@
+[sinter] sinterd 1.1.0
+  [module] main -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_main.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_main.h
+  [module] std -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std.h
+  [module] std.file -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_file.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_file.h
+  [module] std.core -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_core.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_core.h
+  [module] std.string -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_string.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_string.h
+  [module] std.arrays -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_arrays.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_arrays.h
+  [module] std.generic -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_generic.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_generic.h
+  [module] std.path -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_path.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_path.h
+  [module] std.filesystem -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_filesystem.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_filesystem.h
+  [module] std.hashmap -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_hashmap.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_hashmap.h
+  [module] std.stream -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_stream.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_stream.h
+  [module] std.list -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_list.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_list.h
+  [module] std.map -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_map.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_map.h
+  [module] std.io -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_io.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_io.h
+  [module] ops -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_ops.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_ops.h
+  [module] std.text -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_text.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_text.h
+  [module] std.json -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_json.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_json.h
+  [module] syntax -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_syntax.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_syntax.h
+  [module] lexer -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_lexer.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_lexer.h
+  [module] parser -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_parser.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_parser.h
+  [module] cfront -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_cfront.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_cfront.h
+  [module] cparse -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_cparse.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_cparse.h
+  [module] cformat -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_cformat.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_cformat.h
+  [module] sfmt -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_sfmt.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_sfmt.h
+  [module] sver -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_sver.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_sver.h
+  [module] server -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_server.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_server.h
+  [module] csupport -> /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_csupport.c + /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_csupport.h
+
+Link command:
+  gcc -std=c99 /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_runtime.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_main.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_file.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_core.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_string.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_arrays.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_generic.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_path.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_filesystem.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_hashmap.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_stream.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_list.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_map.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_io.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_ops.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_text.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_std_json.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_syntax.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_lexer.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_parser.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_cfront.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_cparse.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_cformat.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_sfmt.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_sver.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_server.c /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/sinter_csupport.c -o /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen/program -I /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/gen -lm -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections
+-- The C compiler identification is GNU 16.2.1
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Configuring done (0.4s)
+-- Generating done (0.0s)
+-- Build files have been written to: /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake
+[  3%] Building C object CMakeFiles/sinterd.dir/gen/sinter_runtime.c.o
+[  6%] Building C object CMakeFiles/sinterd.dir/gen/sinter_main.c.o
+[ 10%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std.c.o
+[ 13%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_file.c.o
+[ 17%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_core.c.o
+[ 20%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_string.c.o
+[ 24%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_arrays.c.o
+[ 27%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_generic.c.o
+[ 31%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_path.c.o
+[ 34%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_filesystem.c.o
+[ 37%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_hashmap.c.o
+[ 41%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_stream.c.o
+[ 44%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_list.c.o
+[ 48%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_map.c.o
+[ 51%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_io.c.o
+[ 55%] Building C object CMakeFiles/sinterd.dir/gen/sinter_ops.c.o
+[ 58%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_text.c.o
+[ 62%] Building C object CMakeFiles/sinterd.dir/gen/sinter_std_json.c.o
+[ 65%] Building C object CMakeFiles/sinterd.dir/gen/sinter_syntax.c.o
+[ 68%] Building C object CMakeFiles/sinterd.dir/gen/sinter_lexer.c.o
+[ 72%] Building C object CMakeFiles/sinterd.dir/gen/sinter_parser.c.o
+[ 75%] Building C object CMakeFiles/sinterd.dir/gen/sinter_cfront.c.o
+[ 79%] Building C object CMakeFiles/sinterd.dir/gen/sinter_cparse.c.o
+[ 82%] Building C object CMakeFiles/sinterd.dir/gen/sinter_cformat.c.o
+[ 86%] Building C object CMakeFiles/sinterd.dir/gen/sinter_sfmt.c.o
+[ 89%] Building C object CMakeFiles/sinterd.dir/gen/sinter_sver.c.o
+[ 93%] Building C object CMakeFiles/sinterd.dir/gen/sinter_server.c.o
+[ 96%] Building C object CMakeFiles/sinterd.dir/gen/sinter_csupport.c.o
+[100%] Linking C executable sinterd
+Stripping symbols from sinterd using strip command
+Stripping symbols from sinterd...
+[100%] Built target sinterd
+generated /home/eternalfuture/CLionProjects/cinder/Sinter/src/sinterd/build/cmake/sinterd

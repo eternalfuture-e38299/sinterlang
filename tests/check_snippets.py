@@ -26,11 +26,11 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FEATURES = ROOT / "tool/editor/features.cpp"
-TEMPLATES = ROOT / "tool/editor/Sinter.xml"
+FEATURES = ROOT.parent / "bootstrap-compiler/tools/sinter-lsp/features.cpp"
+TEMPLATES = ROOT.parent / "clion-plugin/src/main/resources/liveTemplates/Sinter.xml"
 
 if not FEATURES.exists() or not TEMPLATES.exists():
-    print("SKIP: optional editor fixtures not present (tool/editor/)")
+    print("SKIP: optional editor fixtures not present (bootstrap-compiler/... clion-plugin/...)")
     sys.exit(0)
 
 # LSP: ${1:name}  ${2}  $0

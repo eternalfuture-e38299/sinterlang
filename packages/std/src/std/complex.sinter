@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.complex` — complex numbers with operator overloading and reflection.
+//
+//     import std.complex
+//
+//     val z = Complex(3.0, 4.0)
+//     println(z + Complex(1.0, 2.0))   // Complex(re=4, im=6)
+//     println(z.abs())                 // 5
+module std.complex
+
+import std
+
+embed C {
+    double sqrt(double);
+    double cos(double);
+    double sin(double);
+    static double sinter_complex_abs(double re, double im) { return sqrt(re * re + im * im); }
+}
+
+pub class Complex {
+    var re: f64
+    var im: f64
+
+    Complex(r: f64 = 0.0, i: f64 = 0.0) {
+        self.re = r
+        self.im = i
+    }
+
+    operator fun plus(o: Complex): Complex => Complex(self.re + o.re, self.im + o.im)
+    operator fun minus(o: Complex): Complex => Complex(self.re - o.re, self.im - o.im)
+    operator fun times(o: Complex): Complex => Complex(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re)
+    operator fun timesScalar(k: f64): Complex => Complex(self.re * k, self.im * k)
+
+    pub fun div(o: Complex): Complex {
+        val d = o.re * o.re + o.im * o.im
+        if d == 0.0 { ret Complex(0.0, 0.0) }
+        ret Complex((self.re * o.re + self.im * o.im) / d, (self.im * o.re - self.re * o.im) / d)
+    }
+    pub fun abs(): f64 => sinter_complex_abs(self.re, self.im)
+    pub fun conj(): Complex => Complex(self.re, -self.im)
+    pub fun real(): f64 => self.re
+    pub fun imag(): f64 => self.im
+}
+
+pub fun complexFromPolar(r: f64, angle: f64): Complex => Complex(r * cos(angle), r * sin(angle))
+pub fun complexI(): Complex => Complex(0.0, 1.0)

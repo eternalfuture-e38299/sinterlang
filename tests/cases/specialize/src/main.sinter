@@ -1,0 +1,21 @@
+module spec
+import std
+
+class Box<T>(val value: T) {
+    fun get(): T => self.value
+    fun label(): str => "generic"
+}
+
+specialize class Box<i64>(val value: i64) {
+    fun get(): i64 => self.value
+    fun label(): str => "i64-specialized"
+}
+
+fun main(): void {
+    val a = Box<i64>(7)
+    val b = Box<str>("hi")
+    println(a.get())
+    println(a.label())
+    println(b.get())
+    println(b.label())
+}

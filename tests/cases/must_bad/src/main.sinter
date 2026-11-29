@@ -1,0 +1,8 @@
+module must_bad
+import std
+
+fun show<T must str>(x: T): T => x
+
+fun main(): void {
+    println(show<i64>(5))
+}

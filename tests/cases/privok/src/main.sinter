@@ -1,0 +1,7 @@
+module privok
+import std
+import api
+
+fun main(): void {
+    println(api.value())
+}

@@ -22,13 +22,13 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PLUGIN = ROOT / "tool/editor/clion-plugin"
+PLUGIN = ROOT.parent / "clion-plugin"
 KT_DIR = PLUGIN / "src/main/kotlin/dev/sinter/clion"
 XML = PLUGIN / "src/main/resources/META-INF/plugin.xml"
 GRADLE = PLUGIN / "build.gradle.kts"
 
 if not PLUGIN.exists():
-    print("SKIP: optional CLion plugin project not present (tool/editor/clion-plugin/)")
+    print("SKIP: optional CLion plugin project not present (clion-plugin/)")
     sys.exit(0)
 
 

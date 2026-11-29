@@ -6,6 +6,7 @@ import std.path
 import std.thread
 import std.async
 import std.net
+import std.bytes
 import std.memory
 import std.env
 import std.random
@@ -65,8 +66,8 @@ fun main(): void {
     val port = socketLocalPort(srv)
     val cli = tcpConnect("127.0.0.1", port)
     val conn = tcpAccept(srv)
-    tcpSend(cli, "ping\n")
-    println(tcpRecvLine(conn))
+    tcpSend(cli, bytesOf("ping\n"))
+    println(textOf(tcpRecvLine(conn)))
     tcpClose(cli); tcpClose(conn); tcpClose(srv)
 
     val p = alloc(8)

@@ -1,0 +1,1387 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+//
+// Workspace model for the self-hosted language server.
+//
+// The workspace owns every parsed .sinter document, a flat symbol pool and
+// name/qualified-name hash chains.  It is deliberately independent from the
+// JSON-RPC layer so the same model can be reused by tests and by `sinterd`.
+module ws
+
+import std
+import std.list
+import std.string
+import std.text
+import std.hashmap
+import std.file
+import std.path
+import syntax
+import lexer
+import parser
+import pkg
+
+// LSP SymbolKind values (kept numeric so the index stays backend agnostic).
+pub const SK_FILE: i64 = 1
+pub const SK_MODULE: i64 = 2
+pub const SK_NAMESPACE: i64 = 3
+pub const SK_PACKAGE: i64 = 4
+pub const SK_CLASS: i64 = 5
+pub const SK_METHOD: i64 = 6
+pub const SK_PROPERTY: i64 = 7
+pub const SK_FIELD: i64 = 8
+pub const SK_CONSTRUCTOR: i64 = 9
+pub const SK_ENUM: i64 = 10
+pub const SK_INTERFACE: i64 = 11
+pub const SK_FUNCTION: i64 = 12
+pub const SK_VARIABLE: i64 = 13
+pub const SK_CONSTANT: i64 = 14
+pub const SK_STRUCT: i64 = 23
+pub const SK_ENUM_MEMBER: i64 = 22
+pub const SK_TYPE_PARAM: i64 = 26
+
+@no_raii
+pub fun cwd(): str => std.path.cwd()
+
+@no_raii
+pub fun joinPath(a: str, b: str): str {    if a.length() == 0 { ret cloneText(b) }
+    if b.length() == 0 { ret cloneText(a) }
+    if a.endsWith("/") { ret a + b }
+    ret a + "/" + b
+}
+
+@no_raii
+pub fun parentPath(p: str): str {
+    val i = p.lastIndexOf("/")
+    if i <= 0 { ret "/" }
+    ret p.substring(0, i)
+}
+
+@no_raii
+pub fun pathName(p: str): str {
+    val i = p.lastIndexOf("/")
+    if i < 0 { ret p }
+    ret p.substring(i + 1, p.length())
+}
+
+@no_raii
+pub fun normalizePath(p: str): str {
+    if p.length() == 0 { ret p }
+    var out = ""
+    val parts = split(p, "/")
+    val keep = List<str>()
+    var i: i64 = 0
+    while i < parts.size() {
+        val s = parts.get(i)
+        if s.length() == 0 || s == "." { }
+        else if s == ".." {
+            if keep.size() > 0 { keep.removeLast() }
+        } else {
+            keep.add(s)
+        }
+        i = i + 1
+    }
+    if p.startsWith("/") { out = "/" }
+    i = 0
+    while i < keep.size() {
+        if i > 0 { out = out + "/" }
+        out = out + keep.get(i)
+        i = i + 1
+    }
+    if out.length() == 0 { ret "/" }
+    ret out
+}
+
+@no_raii
+pub fun hexDigit(c: i64): i64 {
+    if c >= 48 && c <= 57 { ret c - 48 }
+    if c >= 65 && c <= 70 { ret c - 55 }
+    if c >= 97 && c <= 102 { ret c - 87 }
+    ret -1
+}
+
+@no_raii
+pub fun uriToPath(uri: str): str {
+    var raw = uri
+    if raw.startsWith("file://") { raw = raw.substring(7, raw.length()) }
+    val sb = StringBuilder()
+    var i: i64 = 0
+    while i < raw.length() {
+        val c = raw.at(i)
+        if c == 37 && i + 2 < raw.length() {
+            val a = hexDigit(raw.at(i + 1))
+            val b = hexDigit(raw.at(i + 2))
+            if a >= 0 && b >= 0 {
+                sb.appendByte(((a * 16 + b) % 256) as u8)
+                i = i + 3
+                continue
+            }
+        }
+        sb.appendByte((c % 256) as u8)
+        i = i + 1
+    }
+    var p = sb.toString()
+    if p.startsWith("localhost/") { p = p.substring(9, p.length()) }
+    if p.length() > 2 && p.at(0) == 47 && p.at(2) == 58 && p.at(1) >= 65 && p.at(1) <= 90 {
+        // file:///C:/x -> C:/x (Windows editor clients)
+        p = p.substring(1, p.length())
+    }
+    ret normalizePath(p)
+}
+
+@no_raii
+fun hexChar(v: i64): str {
+    val digits = "0123456789ABCDEF"
+    ret digits.substring(v % 16, v % 16 + 1)
+}
+
+@no_raii
+pub fun pathToUri(path: str): str {
+    val p = normalizePath(path)
+    val sb = StringBuilder()
+    sb.append("file://")
+    var i: i64 = 0
+    while i < p.length() {
+        val c = p.at(i)
+        if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 47 || c == 45 || c == 46 || c == 95 || c == 58 || c == 126) {
+            sb.appendByte((c % 256) as u8)
+        } else {
+            sb.append("%" + hexChar(c / 16) + hexChar(c % 16))
+        }
+        i = i + 1
+    }
+    ret sb.toString()
+}
+
+@no_raii
+pub fun isIdentStart(c: i64): bool =>
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+
+@no_raii
+pub fun isIdentChar(c: i64): bool =>
+    isIdentStart(c) || (c >= 48 && c <= 57)
+
+@no_raii
+pub fun isSpace(c: i64): bool => c == 32 || c == 9 || c == 10 || c == 13
+
+@no_raii
+pub fun trimLeft(s: str): str {
+    var i: i64 = 0
+    while i < s.length() && isSpace(s.at(i)) { i = i + 1 }
+    ret s.substring(i, s.length())
+}
+
+@no_raii
+pub fun trimRight(s: str): str {
+    var i: i64 = s.length()
+    while i > 0 && isSpace(s.at(i - 1)) { i = i - 1 }
+    ret s.substring(0, i)
+}
+
+@no_raii
+pub fun trimText(s: str): str => trimRight(trimLeft(s))
+
+@no_raii
+pub fun asciiLower(c: i64): i64 {
+    if c >= 65 && c <= 90 { ret c + 32 }
+    ret c
+}
+
+@no_raii
+pub fun lowerText(s: str): str {
+    val sb = StringBuilder()
+    var i: i64 = 0
+    while i < s.length() {
+        sb.appendByte((asciiLower(s.at(i)) % 256) as u8)
+        i = i + 1
+    }
+    ret sb.toString()
+}
+
+@no_raii
+pub fun containsText(hay: str, needle: str): bool {
+    if needle.length() == 0 { ret true }
+    if hay.length() < needle.length() { ret false }
+    var i: i64 = 0
+    while i + needle.length() <= hay.length() {
+        if hay.substring(i, i + needle.length()) == needle { ret true }
+        i = i + 1
+    }
+    ret false
+}
+
+@no_raii
+pub fun splitComma(s: str): List<str> {
+    val out = List<str>()
+    val parts = split(s, ",")
+    var i: i64 = 0
+    while i < parts.size() {
+        val t = trimText(parts.get(i))
+        if t.length() > 0 { out.add(t) }
+        i = i + 1
+    }
+    ret out
+}
+
+/// Base name of a Sinter type expression: strips pointers, references,
+/// nullability, generic arguments, array suffixes and function arrows.
+@no_raii
+pub fun baseType(t: str): str {
+    var s = trimText(t)
+    var changed = true
+    while changed {
+        changed = false
+        if s.startsWith("*") || s.startsWith("&") {
+            s = trimText(s.substring(1, s.length()))
+            changed = true
+        }
+        if s.endsWith("?") {
+            s = trimText(s.substring(0, s.length() - 1))
+            changed = true
+        }
+    }
+    if s.indexOf("(") >= 0 && s.indexOf("->") >= 0 { ret "" }
+    val out = StringBuilder()
+    var i: i64 = 0
+    var depth: i64 = 0
+    while i < s.length() {
+        val c = s.at(i)
+        if c == 60 { depth = depth + 1; i = i + 1; continue }
+        if c == 62 { if depth > 0 { depth = depth - 1 }; i = i + 1; continue }
+        if c == 91 { break }
+        if depth == 0 {
+            if isIdentChar(c) || c == 46 { out.appendByte((c % 256) as u8) }
+            else if out.length() > 0 { break }
+        }
+        i = i + 1
+    }
+    var r = out.toString()
+    val dot = r.lastIndexOf(".")
+    if dot >= 0 { r = r.substring(dot + 1, r.length()) }
+    ret r
+}
+
+@no_raii
+pub fun isBuiltinType(t: str): bool {
+    if t == "i8" || t == "i16" || t == "i32" || t == "i64" { ret true }
+    if t == "u8" || t == "u16" || t == "u32" || t == "u64" { ret true }
+    if t == "f32" || t == "f64" || t == "bool" || t == "char" { ret true }
+    if t == "str" || t == "void" || t == "ptr" || t == "cstr" { ret true }
+    if t == "any" || t == "Any" || t == "self" { ret true }
+    ret false
+}
+
+/// A declaration discovered in one document.
+pub class Sym {
+    var name: str
+    var kind: i64
+    var module: str
+    var owner: str
+    var sig: str
+    var typeText: str
+    var retType: str
+    var uri: str
+    var path: str
+    var project: str
+    var line: i64
+    var col: i64
+    var len: i64
+    var endLine: i64
+    var endCol: i64
+    var docText: str
+    var flags: i64
+    var params: List<str>
+    var paramTypes: List<str>
+    var bases: List<str>
+    var alive: bool
+    var nextName: i64
+    var nextQual: i64
+    var nextMember: i64
+    var nextModule: i64
+    var node: i64
+    var docIndex: i64
+
+    Sym() {
+        self.name = ""
+        self.kind = 0
+        self.module = ""
+        self.owner = ""
+        self.sig = ""
+        self.typeText = ""
+        self.retType = ""
+        self.uri = ""
+        self.path = ""
+        self.project = ""
+        self.line = 0
+        self.col = 0
+        self.len = 0
+        self.endLine = 0
+        self.endCol = 0
+        self.docText = ""
+        self.flags = 0
+        self.params = List<str>()
+        self.paramTypes = List<str>()
+        self.bases = List<str>()
+        self.alive = true
+        self.nextName = -1
+        self.nextQual = -1
+        self.nextMember = -1
+        self.nextModule = -1
+        self.node = -1
+        self.docIndex = -1
+    }
+}
+
+/// One parsed document plus its cached token stream and AST.
+pub class Doc {
+    var uri: str
+    var path: str
+    var text: str
+    var module: str
+    var project: str
+    var version: i64
+    var size: i64
+    var mtime: i64
+    var open: bool
+    var deleted: bool
+    var parsed: bool
+    var toks: Tokens
+    var ast: Ast
+    var diags: Diagnostics
+    var syms: List<i64>
+    var imports: List<str>
+    var lineStarts: List<i64>
+    var braceMatch: List<i64>
+
+    Doc() {
+        self.uri = ""
+        self.path = ""
+        self.text = ""
+        self.module = "program"
+        self.project = ""
+        self.version = 0
+        self.size = -1
+        self.mtime = -1
+        self.open = false
+        self.deleted = false
+        self.parsed = false
+        self.toks = Tokens()
+        self.ast = Ast()
+        self.diags = Diagnostics()
+        self.syms = List<i64>()
+        self.imports = List<str>()
+        self.lineStarts = List<i64>()
+        self.braceMatch = List<i64>()
+    }
+}
+
+pub class Workspace {
+    var docs: List<Doc>
+    var docByUri: HashMap<str, i64>
+    var syms: List<Sym>
+    var headName: HashMap<str, i64>
+    var headQual: HashMap<str, i64>
+    var headMember: HashMap<str, i64>
+    var headModule: HashMap<str, i64>
+    var moduleDoc: HashMap<str, i64>
+    var roots: List<str>
+    var seenDirs: HashMap<str, i64>
+    var maxFileSize: i64
+    var fileCount: i64
+
+    Workspace() {
+        self.docs = List<Doc>()
+        self.docByUri = HashMap<str, i64>()
+        self.syms = List<Sym>()
+        self.headName = HashMap<str, i64>()
+        self.headQual = HashMap<str, i64>()
+        self.headMember = HashMap<str, i64>()
+        self.headModule = HashMap<str, i64>()
+        self.moduleDoc = HashMap<str, i64>()
+        self.roots = List<str>()
+        self.seenDirs = HashMap<str, i64>()
+        self.maxFileSize = 4194304
+        self.fileCount = 0
+    }
+
+    @no_raii
+    pub fun addRoot(root: str): void {
+        val p = normalizePath(root)
+        if p.length() == 0 { ret }
+        if self.roots.indexOf(p) < 0 { self.roots.add(p) }
+    }
+
+    @no_raii
+    pub fun reset(): void {
+        self.docs = List<Doc>()
+        self.docByUri = HashMap<str, i64>()
+        self.syms = List<Sym>()
+        self.headName = HashMap<str, i64>()
+        self.headQual = HashMap<str, i64>()
+        self.headMember = HashMap<str, i64>()
+        self.headModule = HashMap<str, i64>()
+        self.moduleDoc = HashMap<str, i64>()
+        self.seenDirs = HashMap<str, i64>()
+        self.fileCount = 0
+    }
+
+    /// Merge a privately built workspace (e.g. one produced by a scan worker)
+    /// into this one.  Docs and symbols are adopted by pointer, so the source
+    /// workspace must not be destroyed afterwards.  Symbol indices are remapped
+    /// and lookup maps are rebuilt by the caller via `rebuildMaps()`.
+    @no_raii
+    pub fun adopt(other: Workspace): void {
+        val remap = HashMap<i64, i64>()
+        val symRemap = HashMap<i64, i64>()
+        var next = self.docs.size()
+        var i: i64 = 0
+        while i < other.docs.size() {
+            val d = other.docs.get(i)
+            if self.docByUri.containsKey(d.uri) {
+                remap.put(i, -1)
+            } else {
+                self.docs.add(d)
+                self.docByUri.put(d.uri, next)
+                self.fileCount = self.fileCount + 1
+                remap.put(i, next)
+                next = next + 1
+            }
+            i = i + 1
+        }
+        i = 0
+        while i < other.syms.size() {
+            val s = other.syms.get(i)
+            val target = remap.getOr(s.docIndex, -1)
+            if target >= 0 {
+                s.docIndex = target
+                symRemap.put(i, self.syms.size())
+                self.syms.add(s)
+            }
+            i = i + 1
+        }
+        // Docs are shared with the worker workspace; their sym lists must
+        // point at the adopted indices, not the worker-local ones.
+        i = 0
+        while i < other.docs.size() {
+            if remap.getOr(i, -1) >= 0 {
+                val d = other.docs.get(i)
+                var j: i64 = 0
+                while j < d.syms.size() {
+                    val mapped = symRemap.getOr(d.syms.get(j), -1)
+                    if mapped >= 0 { d.syms.set(j, mapped) }
+                    j = j + 1
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    @no_raii
+    pub fun scan(): void {
+        var i: i64 = 0
+        while i < self.roots.size() {
+            val r = self.roots.get(i)
+            self.scanDir(r, self.projectOf(r), 0)
+            i = i + 1
+        }
+        self.rebuildMaps()
+    }
+
+    @no_raii
+    pub fun projectOf(path: str): str {
+        var p = path
+        if p.length() > 0 && !std.file.isDir(p) { p = parentPath(p) }
+        var guard: i64 = 0
+        while p.length() > 1 && guard < 64 {
+            if std.file.exists(joinPath(p, "sinter.toml")) { ret p }
+            val up = parentPath(p)
+            if up == p { break }
+            p = up
+            guard = guard + 1
+        }
+        ret ""
+    }
+
+    /// `.sinterlib` is a declaration-only Sinter source (dynamic library
+    /// interface), so the workspace index must treat it like `.sinter`.
+    @no_raii
+    fun isSourcePath(name: str): bool {
+        if name.endsWith(".sinter") { ret true }
+        if name.endsWith(".sinterlib") { ret true }
+        ret false
+    }
+
+    @no_raii
+    fun skipDir(name: str): bool {
+        if name == ".git" || name == ".idea" || name == ".operit" || name == ".tinaide" { ret true }
+        if name == "build" || name == "node_modules" || name == "__pycache__" { ret true }
+        if name.startsWith("cmake-build-") { ret true }
+        if name.length() > 0 && name.at(0) == 46 && name != "." { ret true }
+        ret false
+    }
+
+    @no_raii
+    fun scanDir(dir: str, project: str, depth: i64): void {
+        if depth > 24 { ret }
+        val d = normalizePath(dir)
+        if d.length() == 0 { ret }
+        if self.seenDirs.containsKey(d) { ret }
+        self.seenDirs.put(d, 1)
+        if !std.file.exists(d) || !std.file.isDir(d) { ret }
+
+        var proj = project
+        if proj.length() == 0 { proj = self.projectOf(d) }
+
+        val manifest = joinPath(d, "sinter.toml")
+        if std.file.exists(manifest) {
+            val deps = pkg.dependencyRoots(manifest)
+            var di: i64 = 0
+            while di < deps.size() {
+                val dep = deps.get(di)
+                if dep != d { self.scanDir(dep, self.projectOf(dep), depth + 1) }
+                di = di + 1
+            }
+        }
+
+        // 一次 listDir 拿全量；旧写法对每个 entry 调 sortedEntryAt，
+        // 每次都会重读目录 + 排序 + split，目录越大越接近 O(n² log n)。
+        val entries = std.file.listDir(d)
+        var i: i64 = 0
+        while i < entries.size {
+            val e = entries.get(i)
+            if e.length() > 0 {
+                val p = joinPath(d, e)
+                if std.file.isDir(p) {
+                    if !self.skipDir(e) { self.scanDir(p, proj, depth + 1) }
+                } else if self.isSourcePath(e) {
+                    self.addFile(p, proj)
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    @no_raii
+    pub fun collectFiles(dir: str, out: List<str>): void {
+        val d = normalizePath(dir)
+        if d.length() == 0 || d == "/" { ret }
+        if !std.file.exists(d) || !std.file.isDir(d) { ret }
+        // Prevent symlink/cycle duplicates from growing output or recursing forever.
+        if self.seenDirs.containsKey(d) { ret }
+        self.seenDirs.put(d, 1)
+        val proj = self.projectOf(d)
+        val manifest = joinPath(d, "sinter.toml")
+        if std.file.exists(manifest) {
+            val deps = pkg.dependencyRoots(manifest)
+            var di: i64 = 0
+            while di < deps.size() {
+                val dep = deps.get(di)
+                if dep != d { self.collectFiles(dep, out) }
+                di = di + 1
+            }
+        }
+        val entries = std.file.listDir(d)
+        var i: i64 = 0
+        while i < entries.size {
+            val e = entries.get(i)
+            if e.length() > 0 {
+                val p = joinPath(d, e)
+                if std.file.isDir(p) {
+                    if !self.skipDir(e) { self.collectFiles(p, out) }
+                } else if self.isSourcePath(e) {
+                    if out.indexOf(p) < 0 { out.add(p) }
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    @no_raii
+    pub fun addFile(path: str, project: str): i64 {
+        val p = normalizePath(path)
+        val uri = pathToUri(p)
+        if !std.file.exists(p) || !std.file.isFile(p) { ret -1 }
+        val size = std.file.sizeOf(p)
+        if size > self.maxFileSize { ret -1 }
+        val mtime = std.file.modifiedAt(p)
+        if self.docByUri.containsKey(uri) {
+            val idx = self.docByUri.get(uri)
+            val old = self.docs.get(idx)
+            // 打开中的缓冲区以编辑器内容为准；磁盘未变则完全跳过解析。
+            if old.open || (old.size == size && old.mtime == mtime) { ret idx }
+            val oldModule = old.module
+            old.text = std.file.readText(p)
+            old.size = size
+            old.mtime = mtime
+            old.lineStarts = self.computeLineStarts(old.text)
+            self.parseDoc(idx)
+            self.indexDoc(idx)
+            if oldModule != old.module { self.rebuildMaps() }
+            else { self.updateMapsForDoc(idx) }
+            ret idx
+        }
+        val d = Doc()
+        d.uri = uri
+        d.path = p
+        d.text = std.file.readText(p)
+        d.project = cloneText(project)
+        d.version = 0
+        d.size = size
+        d.mtime = mtime
+        d.open = false
+        d.lineStarts = self.computeLineStarts(d.text)
+        val idx = self.docs.size()
+        self.docs.add(d)
+        self.docByUri.put(uri, idx)
+        self.fileCount = self.fileCount + 1
+        self.parseDoc(idx)
+        self.indexDoc(idx)
+        ret idx
+    }
+
+    @no_raii
+    pub fun docIndex(uri: str): i64 {
+        if self.docByUri.containsKey(uri) { ret self.docByUri.get(uri) }
+        ret -1
+    }
+
+    @no_raii
+    pub fun docAt(uri: str): Doc {
+        val i = self.docIndex(uri)
+        if i < 0 { ret Doc() }
+        ret self.docs.get(i)
+    }
+
+    @no_raii
+    pub fun openDoc(uri: str, text: str, version: i64): i64 {
+        var idx = self.docIndex(uri)
+        if idx < 0 {
+            val p = uriToPath(uri)
+            val d = Doc()
+            d.uri = uri
+            d.path = p
+            d.text = text
+            d.project = cloneText(self.projectOf(p))
+            d.version = version
+            d.open = true
+            d.lineStarts = self.computeLineStarts(text)
+            idx = self.docs.size()
+            self.docs.add(d)
+            self.docByUri.put(uri, idx)
+            self.fileCount = self.fileCount + 1
+        } else {
+            val d = self.docs.get(idx)
+            d.text = text
+            d.version = version
+            d.open = true
+            d.deleted = false
+            d.lineStarts = self.computeLineStarts(text)
+        }
+        val oldModule = self.docs.get(idx).module
+        self.parseDoc(idx)
+        self.indexDoc(idx)
+        // 每次按键都全量 rebuildMaps 是 O(全工程符号数)。模块没变时只把
+        // 当前文件的新符号挂到链头；旧符号已 alive=false，查询会跳过。
+        if oldModule != self.docs.get(idx).module { self.rebuildMaps() }
+        else { self.updateMapsForDoc(idx) }
+        ret idx
+    }
+
+    @no_raii
+    pub fun changeDoc(uri: str, text: str, version: i64): i64 {
+        ret self.openDoc(uri, text, version)
+    }
+
+    @no_raii
+    pub fun closeDoc(uri: str): void {
+        val idx = self.docIndex(uri)
+        if idx < 0 { ret }
+        val d = self.docs.get(idx)
+        d.open = false
+    }
+
+    @no_raii
+    pub fun deleteDoc(uri: str): void {
+        val idx = self.docIndex(uri)
+        if idx < 0 { ret }
+        val d = self.docs.get(idx)
+        d.deleted = true
+        d.text = ""
+        d.parsed = false
+        var i: i64 = 0
+        while i < d.syms.size() {
+            self.syms.get(d.syms.get(i)).alive = false
+            i = i + 1
+        }
+        d.syms = List<i64>()
+        self.rebuildMaps()
+    }
+
+    @no_raii
+    pub fun reindexAll(): void {
+        var i: i64 = 0
+        while i < self.docs.size() {
+            if !self.docs.get(i).deleted {
+                self.parseDoc(i)
+                self.indexDoc(i)
+            }
+            i = i + 1
+        }
+        self.rebuildMaps()
+    }
+
+    @no_raii
+    pub fun parseDoc(idx: i64): void {
+        if idx < 0 || idx >= self.docs.size() { ret }
+        val d = self.docs.get(idx)
+        val toks = Tokens()
+        val diags = Diagnostics()
+        Lexer(d.text).tokenize(toks, diags)
+        val ast = Ast()
+        Parser(toks, ast, diags).parseProgram()
+        d.toks = toks
+        d.ast = ast
+        d.diags = diags
+        // 一次 O(tokens) 预计算大括号配对；braceEndLine 不再为每个符号扫到文件尾。
+        d.braceMatch = List<i64>()
+        var bi: i64 = 0
+        while bi < toks.size() {
+            d.braceMatch.add(-1)
+            bi = bi + 1
+        }
+        val braceStack = List<i64>()
+        bi = 0
+        while bi < toks.size() {
+            val bt = toks.text(bi)
+            if bt == "{" { braceStack.add(bi) }
+            else if bt == "}" && braceStack.size() > 0 {
+                val open = braceStack.removeLast()
+                d.braceMatch.set(open, bi)
+                d.braceMatch.set(bi, open)
+            }
+            bi = bi + 1
+        }
+        d.parsed = true
+        d.module = "program"
+        var i: i64 = 0
+        while i < ast.size(0) {
+            val n = ast.child(0, i)
+            if ast.kind(n) == NodeKind.Module {
+                val modName = ast.text(n)
+                d.module = cloneText(modName)
+                break
+            }
+            i = i + 1
+        }
+        d.imports = List<str>()
+        i = 0
+        while i < ast.size(0) {
+            val n = ast.child(0, i)
+            if ast.kind(n) == NodeKind.Import {
+                val impName = ast.text(n)
+                d.imports.add(cloneText(impName))
+            }
+            i = i + 1
+        }
+    }
+
+    // ---- symbol collection -------------------------------------------------
+
+    /** 二分定位第一个 line >= line1 的 token；nameOnLine / braceEndLine 不再从文件头扫。 */
+    @no_raii
+    fun tokenIndexForLine(d: Doc, line1: i64): i64 {
+        var lo: i64 = 0
+        var hi: i64 = d.toks.size()
+        while lo < hi {
+            val mid = (lo + hi) / 2
+            if d.toks.line(mid) < line1 { lo = mid + 1 } else { hi = mid }
+        }
+        ret lo
+    }
+
+    @no_raii
+    fun nameOnLine(d: Doc, line1: i64, startCol1: i64, name: str): i64 {
+        // AST nodes are created before their name token; locate the first
+        // identifier token with the expected spelling on the same line.
+        var i: i64 = self.tokenIndexForLine(d, line1)
+        while i < d.toks.size() {
+            val ln = d.toks.line(i)
+            if ln > line1 { break }
+            if ln == line1 && d.toks.col(i) >= startCol1 && d.toks.text(i) == name {
+                if d.toks.kind(i) == TokenKind.Ident { ret d.toks.col(i) }
+            }
+            i = i + 1
+        }
+        ret startCol1
+    }
+
+    @no_raii
+    pub fun nameColOf(d: Doc, line1: i64, startCol1: i64, name: str): i64 =>
+        self.nameOnLine(d, line1, startCol1, name)
+
+    @no_raii
+    fun lineOf(d: Doc, line0: i64): str {
+        if line0 < 0 || line0 >= d.lineStarts.size() { ret "" }
+        val start = d.lineStarts.get(line0)
+        var end = d.text.length()
+        if line0 + 1 < d.lineStarts.size() { end = d.lineStarts.get(line0 + 1) }
+        while end > start {
+            val c = d.text.at(end - 1)
+            if c == 10 || c == 13 { end = end - 1 } else { break }
+        }
+        ret d.text.substring(start, end)
+    }
+
+    @no_raii
+    fun docComment(d: Doc, line0: i64): str {
+        val sb = StringBuilder()
+        var ln = line0 - 1
+        var guard: i64 = 0
+        while ln >= 0 && guard < 40 {
+            val t = trimText(self.lineOf(d, ln))
+            if t.startsWith("///") {
+                val part = trimText(t.substring(3, t.length()))
+                if sb.length() == 0 { sb.append(part) }
+                else { sb.append("\n" + part) }
+            } else if t.length() == 0 {
+                // keep scanning through a single blank line
+            } else {
+                break
+            }
+            ln = ln - 1
+            guard = guard + 1
+        }
+        ret sb.toString()
+    }
+
+    @no_raii
+    fun braceEndLine(d: Doc, line1: i64, col1: i64): i64 {
+        var i: i64 = self.tokenIndexForLine(d, line1)
+        while i < d.toks.size() {
+            val ln = d.toks.line(i)
+            if ln > line1 || (ln == line1 && d.toks.col(i) >= col1) { break }
+            i = i + 1
+        }
+        while i < d.toks.size() {
+            val t = d.toks.text(i)
+            if t == "=>" { ret line1 - 1 }
+            if t == "{" {
+                val m = d.braceMatch.get(i)
+                if m >= 0 { ret d.toks.line(m) - 1 }
+                ret line1 - 1
+            }
+            if t == "}" { ret line1 - 1 }
+            i = i + 1
+        }
+        ret line1 - 1
+    }
+
+    @no_raii
+    fun paramText(d: Doc, p: i64): str {
+        val name = d.ast.text(p)
+        val t = d.ast.auxText(p)
+        if t.length() == 0 { ret name }
+        ret name + ": " + t
+    }
+
+    @no_raii
+    fun signatureOf(d: Doc, n: i64): str {
+        val k = d.ast.kind(n)
+        val name = d.ast.text(n)
+        if k == NodeKind.Class {
+            if ((d.ast.flag(n) / F_STRUCT) % 2 == 1) { ret "struct " + name }
+            if ((d.ast.flag(n) / F_INTERFACE) % 2 == 1) { ret "interface " + name }
+            ret "class " + name
+        }
+        if k == NodeKind.Enum { ret "enum " + name }
+        val sb = StringBuilder()
+        sb.append("fun " + name + "(")
+        var first = true
+        var i: i64 = 0
+        while i < d.ast.size(n) {
+            val p = d.ast.child(n, i)
+            if d.ast.kind(p) == NodeKind.Param {
+                if !first { sb.append(", ") }
+                sb.append(self.paramText(d, p))
+                first = false
+            }
+            i = i + 1
+        }
+        val retText = d.ast.auxText(n)
+        sb.append("): " + retText)
+        ret sb.toString()
+    }
+
+    @no_raii
+    fun addSym(d: Doc, idx: i64, node: i64, kind: i64, owner: str, name: str, line1: i64, col1: i64): i64 {
+        if name.length() == 0 { ret -1 }
+        val s = Sym()
+        s.name = cloneText(name)
+        s.kind = kind
+        s.module = cloneText(d.module)
+        s.owner = cloneText(owner)
+        s.uri = cloneText(d.uri)
+        s.path = cloneText(d.path)
+        s.project = cloneText(d.project)
+        s.line = line1 - 1
+        s.col = col1 - 1
+        s.len = name.length()
+        val nk = d.ast.kind(node)
+        if nk == NodeKind.Fun || nk == NodeKind.Class || nk == NodeKind.Enum {
+            s.endLine = self.braceEndLine(d, line1, col1)
+        } else {
+            s.endLine = line1 - 1
+        }
+        s.endCol = 0
+        s.flags = d.ast.flag(node)
+        s.node = node
+        s.docIndex = idx
+        s.docText = self.docComment(d, s.line)
+        if d.ast.kind(node) == NodeKind.Fun {
+            val retTypeText = d.ast.auxText(node)
+            s.retType = cloneText(retTypeText)
+            s.sig = self.signatureOf(d, node)
+            var i: i64 = 0
+            while i < d.ast.size(node) {
+                val p = d.ast.child(node, i)
+                if d.ast.kind(p) == NodeKind.Param {
+                    s.params.add(self.paramText(d, p))
+                    val pt = d.ast.auxText(p)
+                    s.paramTypes.add(cloneText(pt))
+                }
+                i = i + 1
+            }
+        } else if d.ast.kind(node) == NodeKind.Class {
+            s.sig = self.signatureOf(d, node)
+            s.bases = splitComma(d.ast.extOf(node))
+        } else if d.ast.kind(node) == NodeKind.Enum {
+            s.sig = "enum " + name
+        } else {
+            val aux = d.ast.auxText(node)
+            s.typeText = cloneText(aux)
+            if s.typeText.length() > 0 { s.sig = name + ": " + s.typeText }
+            else { s.sig = name }
+        }
+        val si = self.syms.size()
+        self.syms.add(s)
+        d.syms.add(si)
+        ret si
+    }
+
+    @no_raii
+    fun collectMembers(d: Doc, idx: i64, parent: i64, owner: str, ownerKind: i64): void {
+        var i: i64 = 0
+        while i < d.ast.size(parent) {
+            val n = d.ast.child(parent, i)
+            val k = d.ast.kind(n)
+            val name = d.ast.text(n)
+            if k == NodeKind.Field {
+                var kind = SK_FIELD
+                if ownerKind == SK_ENUM { kind = SK_ENUM_MEMBER }
+                val col = self.nameOnLine(d, d.ast.line(n), d.ast.col(n), name)
+                self.addSym(d, idx, n, kind, owner, name, d.ast.line(n), col)
+            } else if k == NodeKind.Fun {
+                var kind = SK_METHOD
+                // The parser adds F_CTOR twice for in-class constructors; name
+                // matching is stable for both forms and excludes destructors.
+                if name == owner { kind = SK_CONSTRUCTOR }
+                val col = self.nameOnLine(d, d.ast.line(n), d.ast.col(n), name)
+                self.addSym(d, idx, n, kind, owner, name, d.ast.line(n), col)
+            } else if k == NodeKind.Class || k == NodeKind.Enum {
+                // nested declaration
+                var kind = SK_CLASS
+                if k == NodeKind.Enum { kind = SK_ENUM }
+                else if ((d.ast.flag(n) / F_STRUCT) % 2 == 1) { kind = SK_STRUCT }
+                else if ((d.ast.flag(n) / F_INTERFACE) % 2 == 1) { kind = SK_INTERFACE }
+                val col = self.nameOnLine(d, d.ast.line(n), d.ast.col(n), name)
+                self.addSym(d, idx, n, kind, owner, name, d.ast.line(n), col)
+                self.collectMembers(d, idx, n, name, kind)
+            }
+            i = i + 1
+        }
+    }
+
+    @no_raii
+    pub fun indexDoc(idx: i64): void {
+        if idx < 0 || idx >= self.docs.size() { ret }
+        val d = self.docs.get(idx)
+        // retire only this doc's symbols: scanning all symbols here makes a full
+        // workspace scan O(files * symbols). d.syms already has the exact list.
+        var i: i64 = 0
+        while i < d.syms.size() {
+            self.syms.get(d.syms.get(i)).alive = false
+            i = i + 1
+        }
+        d.syms = List<i64>()
+        if !d.parsed { ret }
+        i = 0
+        while i < d.ast.size(0) {
+            val n = d.ast.child(0, i)
+            val k = d.ast.kind(n)
+            val name = d.ast.text(n)
+            if k == NodeKind.Fun {
+                val col = self.nameOnLine(d, d.ast.line(n), d.ast.col(n), name)
+                val ext = d.ast.extOf(n)
+                var owner = cloneText(ext)
+                var kind = SK_FUNCTION
+                if owner.length() > 0 { owner = baseType(owner); kind = SK_METHOD }
+                self.addSym(d, idx, n, kind, owner, name, d.ast.line(n), col)
+            } else if k == NodeKind.Class {
+                var kind = SK_CLASS
+                if ((d.ast.flag(n) / F_STRUCT) % 2 == 1) { kind = SK_STRUCT }
+                else if ((d.ast.flag(n) / F_INTERFACE) % 2 == 1) { kind = SK_INTERFACE }
+                val col = self.nameOnLine(d, d.ast.line(n), d.ast.col(n), name)
+                self.addSym(d, idx, n, kind, "", name, d.ast.line(n), col)
+                self.collectMembers(d, idx, n, name, kind)
+            } else if k == NodeKind.Enum {
+                val col = self.nameOnLine(d, d.ast.line(n), d.ast.col(n), name)
+                self.addSym(d, idx, n, SK_ENUM, "", name, d.ast.line(n), col)
+                self.collectMembers(d, idx, n, name, SK_ENUM)
+            } else if k == NodeKind.Field {
+                var kind = SK_VARIABLE
+                if ((d.ast.flag(n) / F_VAR) % 2 == 0) { kind = SK_CONSTANT }
+                val col = self.nameOnLine(d, d.ast.line(n), d.ast.col(n), name)
+                self.addSym(d, idx, n, kind, "", name, d.ast.line(n), col)
+            }
+            i = i + 1
+        }
+    }
+
+    @no_raii
+    fun qualKey(module: str, owner: str, name: str): str {
+        if owner.length() > 0 { ret module + "." + owner + "." + name }
+        ret module + "." + name
+    }
+
+    /** 只把某个文件刚索引出的符号挂到链头，避免编辑时重建全工程 map。 */
+    @no_raii
+    pub fun updateMapsForDoc(idx: i64): void {
+        if idx < 0 || idx >= self.docs.size() { ret }
+        val d = self.docs.get(idx)
+        var i: i64 = 0
+        while i < d.syms.size() {
+            val si = d.syms.get(i)
+            val s = self.syms.get(si)
+            if s.alive {
+                if self.headName.containsKey(s.name) { s.nextName = self.headName.get(s.name) }
+                else { s.nextName = -1 }
+                self.headName.put(s.name, si)
+                val q = self.qualKey(s.module, s.owner, s.name)
+                if self.headQual.containsKey(q) { s.nextQual = self.headQual.get(q) }
+                else { s.nextQual = -1 }
+                self.headQual.put(q, si)
+                if s.owner.length() > 0 {
+                    if self.headMember.containsKey(s.owner) { s.nextMember = self.headMember.get(s.owner) }
+                    else { s.nextMember = -1 }
+                    self.headMember.put(s.owner, si)
+                }
+                if s.owner.length() == 0 {
+                    if self.headModule.containsKey(s.module) { s.nextModule = self.headModule.get(s.module) }
+                    else { s.nextModule = -1 }
+                    self.headModule.put(s.module, si)
+                }
+                if !self.moduleDoc.containsKey(s.module) { self.moduleDoc.put(s.module, idx) }
+            }
+            i = i + 1
+        }
+    }
+
+    @no_raii
+    pub fun rebuildMaps(): void {
+        self.headName = HashMap<str, i64>()
+        self.headQual = HashMap<str, i64>()
+        self.headMember = HashMap<str, i64>()
+        self.headModule = HashMap<str, i64>()
+        self.moduleDoc = HashMap<str, i64>()
+        var i: i64 = 0
+        while i < self.syms.size() {
+            val s = self.syms.get(i)
+            if s.alive {
+                if self.headName.containsKey(s.name) {
+                    s.nextName = self.headName.get(s.name)
+                } else {
+                    s.nextName = -1
+                }
+                self.headName.put(s.name, i)
+                val q = self.qualKey(s.module, s.owner, s.name)
+                if self.headQual.containsKey(q) { s.nextQual = self.headQual.get(q) }
+                else { s.nextQual = -1 }
+                self.headQual.put(q, i)
+                if s.owner.length() > 0 {
+                    if self.headMember.containsKey(s.owner) { s.nextMember = self.headMember.get(s.owner) }
+                    else { s.nextMember = -1 }
+                    self.headMember.put(s.owner, i)
+                }
+                if s.owner.length() == 0 {
+                    if self.headModule.containsKey(s.module) { s.nextModule = self.headModule.get(s.module) }
+                    else { s.nextModule = -1 }
+                    self.headModule.put(s.module, i)
+                }
+                if !self.moduleDoc.containsKey(s.module) { self.moduleDoc.put(s.module, s.docIndex) }
+            }
+            i = i + 1
+        }
+    }
+
+    @no_raii
+    pub fun sym(i: i64): Sym {
+        if i < 0 || i >= self.syms.size() { ret Sym() }
+        ret self.syms.get(i)
+    }
+
+    @no_raii
+    pub fun firstByName(name: str): i64 {
+        if !self.headName.containsKey(name) { ret -1 }
+        var i = self.headName.get(name)
+        while i >= 0 {
+            val s = self.sym(i)
+            if s.alive { ret i }
+            i = s.nextName
+        }
+        ret -1
+    }
+
+    @no_raii
+    pub fun firstQual(module: str, owner: str, name: str): i64 {
+        val q = self.qualKey(module, owner, name)
+        if !self.headQual.containsKey(q) { ret -1 }
+        var i = self.headQual.get(q)
+        while i >= 0 {
+            val s = self.sym(i)
+            if s.alive { ret i }
+            i = s.nextQual
+        }
+        ret -1
+    }
+
+    /** 第一个仍然存活的 owner 成员；成员查找不再扫全工程符号。 */
+    @no_raii
+    pub fun firstMember(owner: str): i64 {
+        if !self.headMember.containsKey(owner) { ret -1 }
+        var i = self.headMember.get(owner)
+        while i >= 0 {
+            if self.sym(i).alive { ret i }
+            i = self.sym(i).nextMember
+        }
+        ret -1
+    }
+
+    /** 第一个仍然存活的模块顶层符号；import 补全不再扫全工程符号。 */
+    @no_raii
+    pub fun firstByModule(module: str): i64 {
+        if !self.headModule.containsKey(module) { ret -1 }
+        var i = self.headModule.get(module)
+        while i >= 0 {
+            if self.sym(i).alive { ret i }
+            i = self.sym(i).nextModule
+        }
+        ret -1
+    }
+
+    @no_raii
+    pub fun moduleExists(module: str): bool => self.moduleDoc.containsKey(module)
+
+    @no_raii
+    pub fun moduleNames(): List<str> {
+        val out = List<str>()
+        val seen = HashMap<str, i64>()
+        var i: i64 = 0
+        while i < self.docs.size() {
+            val d = self.docs.get(i)
+            if !d.deleted && d.module.length() > 0 && !seen.containsKey(d.module) {
+                seen.put(d.module, 1)
+                out.add(cloneText(d.module))
+            }
+            i = i + 1
+        }
+        ret out
+    }
+
+    @no_raii
+    pub fun moduleIndexOf(module: str): i64 {
+        if self.moduleDoc.containsKey(module) { ret self.moduleDoc.get(module) }
+        ret -1
+    }
+
+    // ---- positions ---------------------------------------------------------
+
+    @no_raii
+    pub fun lineText(d: Doc, line0: i64): str => self.lineOf(d, line0)
+
+    @no_raii
+    pub fun lineCount(d: Doc): i64 => d.lineStarts.size()
+
+    /// UTF-16 code unit column -> byte column in the line.
+    @no_raii
+    pub fun utf16ToByte(line: str, units: i64): i64 {
+        if units <= 0 { ret 0 }
+        var i: i64 = 0
+        var u: i64 = 0
+        while i < line.length() && u < units {
+            val c = line.at(i)
+            var n: i64 = 1
+            if c < 128 { n = 1 }
+            else if c < 224 { n = 2 }
+            else if c < 240 { n = 3 }
+            else { n = 4 }
+            var cp = c
+            if n == 2 && i + 1 < line.length() { cp = (c - 192) * 64 + (line.at(i + 1) - 128) }
+            else if n == 3 && i + 2 < line.length() { cp = (c - 224) * 4096 + (line.at(i + 1) - 128) * 64 + (line.at(i + 2) - 128) }
+            else if n == 4 && i + 3 < line.length() { cp = (c - 240) * 262144 + (line.at(i + 1) - 128) * 4096 + (line.at(i + 2) - 128) * 64 + (line.at(i + 3) - 128) }
+            if cp > 65535 { u = u + 2 } else { u = u + 1 }
+            i = i + n
+        }
+        ret i
+    }
+
+    /// Byte column in the line -> UTF-16 code unit column.
+    @no_raii
+    pub fun byteToUtf16(line: str, byteCol: i64): i64 {
+        var i: i64 = 0
+        var u: i64 = 0
+        while i < line.length() && i < byteCol {
+            val c = line.at(i)
+            var n: i64 = 1
+            if c < 128 { n = 1 }
+            else if c < 224 { n = 2 }
+            else if c < 240 { n = 3 }
+            else { n = 4 }
+            var cp = c
+            if n == 2 && i + 1 < line.length() { cp = (c - 192) * 64 + (line.at(i + 1) - 128) }
+            else if n == 3 && i + 2 < line.length() { cp = (c - 224) * 4096 + (line.at(i + 1) - 128) * 64 + (line.at(i + 2) - 128) }
+            else if n == 4 && i + 3 < line.length() { cp = (c - 240) * 262144 + (line.at(i + 1) - 128) * 4096 + (line.at(i + 2) - 128) * 64 + (line.at(i + 3) - 128) }
+            if cp > 65535 { u = u + 2 } else { u = u + 1 }
+            i = i + n
+        }
+        ret u
+    }
+
+    @no_raii
+    pub fun byteOffset(d: Doc, line0: i64, charUtf16: i64): i64 {
+        if d.lineStarts.size() == 0 { ret 0 }
+        var ln = line0
+        if ln < 0 { ln = 0 }
+        if ln >= d.lineStarts.size() { ret d.text.length() }
+        val lt = self.lineOf(d, ln)
+        val bc = self.utf16ToByte(lt, charUtf16)
+        ret d.lineStarts.get(ln) + bc
+    }
+
+    @no_raii
+    pub fun positionOf(d: Doc, byteOffset: i64): i64 {
+        // returns a packed pair (line << 32 | utf16 column) in i64; callers
+        // usually use lineAt/colAt instead.
+        var i: i64 = 0
+        var line: i64 = 0
+        while i < d.lineStarts.size() && d.lineStarts.get(i) <= byteOffset {
+            line = i
+            i = i + 1
+        }
+        val lt = self.lineOf(d, line)
+        val bc = byteOffset - d.lineStarts.get(line)
+        ret (line * 1073741824) + self.byteToUtf16(lt, bc)
+    }
+
+    @no_raii
+    pub fun lineAtPacked(packed: i64): i64 => packed / 1073741824
+    @no_raii
+    pub fun colAtPacked(packed: i64): i64 => packed % 1073741824
+
+    /// Token index containing a UTF-16 position, or -1.
+    @no_raii
+    pub fun tokenAt(d: Doc, line0: i64, charUtf16: i64): i64 {
+        val line = self.lineOf(d, line0)
+        val byteCol = self.utf16ToByte(line, charUtf16)
+        val line1 = line0 + 1
+        var i = self.tokenIndexForLine(d, line1)
+        while i < d.toks.size() && d.toks.line(i) == line1 {
+            val tc = d.toks.col(i) - 1
+            val len = d.toks.text(i).length()
+            if byteCol >= tc && byteCol < tc + len { ret i }
+            if byteCol == tc + len && len > 0 { ret i }
+            i = i + 1
+        }
+        ret -1
+    }
+
+    @no_raii
+    pub fun wordAt(d: Doc, line0: i64, charUtf16: i64): str {
+        val ti = self.tokenAt(d, line0, charUtf16)
+        if ti >= 0 {
+            val k = d.toks.kind(ti)
+            if k == TokenKind.Ident { ret d.toks.text(ti) }
+        }
+        val line = self.lineOf(d, line0)
+        val c = self.utf16ToByte(line, charUtf16)
+        var b = c
+        while b > 0 && isIdentChar(line.at(b - 1)) { b = b - 1 }
+        var e = c
+        while e < line.length() && isIdentChar(line.at(e)) { e = e + 1 }
+        if e <= b { ret "" }
+        ret line.substring(b, e)
+    }
+
+    @no_raii
+    pub fun wordRangeAt(d: Doc, line0: i64, charUtf16: i64): i64 {
+        val ti = self.tokenAt(d, line0, charUtf16)
+        if ti >= 0 {
+            val k = d.toks.kind(ti)
+            if k == TokenKind.Ident {
+                val line = self.lineOf(d, line0)
+                val start = self.byteToUtf16(line, d.toks.col(ti) - 1)
+                ret (line0 * 1073741824) + start + (d.toks.text(ti).length() * 4096)
+            }
+        }
+        val w = self.wordAt(d, line0, charUtf16)
+        val line = self.lineOf(d, line0)
+        val c = self.utf16ToByte(line, charUtf16)
+        var b = c
+        while b > 0 && isIdentChar(line.at(b - 1)) { b = b - 1 }
+        val start = self.byteToUtf16(line, b)
+        ret (line0 * 1073741824) + start + (w.length() * 4096)
+    }
+
+    @no_raii
+    pub fun enclosingSymbol(d: Doc, line0: i64): i64 {
+        var best: i64 = -1
+        var bestSpan: i64 = 0
+        var i: i64 = 0
+        while i < d.syms.size() {
+            val s = self.sym(d.syms.get(i))
+            if s.line <= line0 && s.endLine >= line0 {
+                val span = s.endLine - s.line
+                if best < 0 || span < bestSpan {
+                    best = d.syms.get(i)
+                    bestSpan = span
+                }
+            }
+            i = i + 1
+        }
+        ret best
+    }
+
+    @no_raii
+    pub fun symAt(d: Doc, line0: i64, charUtf16: i64): i64 {
+        val name = self.wordAt(d, line0, charUtf16)
+        if name.length() == 0 { ret -1 }
+        var i: i64 = 0
+        while i < d.syms.size() {
+            val si = d.syms.get(i)
+            val s = self.sym(si)
+            if s.name == name && s.line == line0 { ret si }
+            i = i + 1
+        }
+        ret -1
+    }
+
+    @no_raii
+    pub fun computeLineStarts(text: str): List<i64> {
+        val out = List<i64>()
+        out.add(0)
+        var i: i64 = 0
+        while i < text.length() {
+            if text.at(i) == 10 { out.add(i + 1) }
+            i = i + 1
+        }
+        ret out
+    }
+}

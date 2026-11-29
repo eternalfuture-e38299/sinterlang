@@ -1,0 +1,25 @@
+dbg [INFO] ready
+dbg [WARN] careful
+dbg [ERROR] broken
+dbg [DEBUG] detail
+dbg [DEBUG] answer: 42
+dbg [DEBUG] word: hi
+dbg [DEBUG] true
+41 42
+dbg [DEBUG] work: enter
+dbg   [INFO] inside
+dbg [DEBUG] work: leave
+true
+true
+true
+dbg [ERROR] assert: soft-bad
+false
+DEBUG
+2
+42
+true
+2
+6
+11
+7
+1

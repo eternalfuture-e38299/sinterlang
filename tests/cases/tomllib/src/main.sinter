@@ -1,6 +1,6 @@
 module tomllib
 import std
-import toml
+import std.toml
 
 fun main(): void {
     val doc = Toml()

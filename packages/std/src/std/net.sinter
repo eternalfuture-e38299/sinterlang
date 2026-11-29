@@ -16,6 +16,8 @@
 // Windows uses Winsock2; sockets remain plain i64 handles on both platforms.
 module std.net
 
+import std.bytes
+
 import std
 import std.string
 import std.sys
@@ -32,13 +34,13 @@ pub fun tcpConnect(host: str, port: i64): i64 => osTcpConnect(host, port)
 pub fun tcpAccept(server: i64): i64 => osTcpAccept(server)
 
 /// Write the whole string. Returns bytes written, or -1 on failure.
-pub fun tcpSend(fd: i64, text: str): i64 => osTcpSend(fd, text)
+fun tcpSend_text(fd: i64, text: str): i64 => osTcpSend(fd, text)
 /// Read up to `maxBytes`; returns an empty string on EOF or error.
-pub fun tcpRecv(fd: i64, maxBytes: i64): str => osTcpRecv(fd, maxBytes)
+fun tcpRecv_text(fd: i64, maxBytes: i64): str => osTcpRecv(fd, maxBytes)
 /// Read until EOF (or `maxBytes`, 0 means no limit).
-pub fun tcpRecvAll(fd: i64, maxBytes: i64): str => osTcpRecvAll(fd, maxBytes)
+fun tcpRecvAll_text(fd: i64, maxBytes: i64): str => osTcpRecvAll(fd, maxBytes)
 /// Read one line without the trailing newline; returns "" on EOF.
-pub fun tcpRecvLine(fd: i64): str => osTcpRecvLine(fd)
+fun tcpRecvLine_text(fd: i64): str => osTcpRecvLine(fd)
 
 pub fun tcpClose(fd: i64): void => osTcpClose(fd)
 pub fun tcpShutdown(fd: i64): void => osTcpShutdown(fd)
@@ -51,10 +53,10 @@ pub fun socketLastError(): str => osSocketLastError()
 
 /// Bind a UDP socket. Returns a descriptor, or -1 on failure.
 pub fun udpBind(host: str, port: i64): i64 => osUdpBind(host, port)
-pub fun udpSendTo(fd: i64, host: str, port: i64, text: str): i64 =>
+fun udpSendTo_text(fd: i64, host: str, port: i64, text: str): i64 =>
     osUdpSendTo(fd, host, port, text)
 /// Receive one datagram and remember its sender (see udpLastPeer*).
-pub fun udpRecvFrom(fd: i64, maxBytes: i64): str => osUdpRecvFrom(fd, maxBytes)
+fun udpRecvFrom_text(fd: i64, maxBytes: i64): str => osUdpRecvFrom(fd, maxBytes)
 pub fun udpLastPeerHost(): str => osUdpLastPeerHost()
 pub fun udpLastPeerPort(): i64 => osUdpLastPeerPort()
 
@@ -92,12 +94,12 @@ pub class TcpConnection {
 
     pub fun write(text: str): i64 {
         if self.fd < 0 { ret -1 }
-        ret tcpSend(self.fd, text)
+        ret tcpSend(self.fd, bytesOf(text))
     }
 
     pub fun writeLine(text: str): i64 {
         if self.fd < 0 { ret -1 }
-        ret tcpSend(self.fd, text + "\n")
+        ret tcpSend(self.fd, bytesOf(text + "\n"))
     }
 
     pub fun setTimeout(ms: i64): bool {
@@ -115,7 +117,7 @@ pub class TcpConnection {
             ret out
         }
         if self.fd < 0 { ret "" }
-        val out = tcpRecv(self.fd, n)
+        val out = textOf(tcpRecv(self.fd, n))
         if out.length() == 0 { self.eof = true }
         ret out
     }
@@ -132,7 +134,7 @@ pub class TcpConnection {
                 ret line
             }
             if self.fd < 0 || self.eof { ret "" }
-            val chunk = tcpRecv(self.fd, 4096)
+            val chunk = textOf(tcpRecv(self.fd, 4096))
             if chunk.length() == 0 {
                 self.eof = true
                 val rest = self.buf
@@ -151,7 +153,7 @@ pub class TcpConnection {
         var left: i64 = maxBytes > 0 ? maxBytes - out.length() : 0
         while self.fd >= 0 && !self.eof && (maxBytes <= 0 || left > 0) {
             val want = maxBytes > 0 && left < 4096 ? left : 4096
-            val chunk = tcpRecv(self.fd, want)
+            val chunk = textOf(tcpRecv(self.fd, want))
             if chunk.length() == 0 { self.eof = true; break }
             out = out + chunk
             if maxBytes > 0 { left = left - chunk.length() }
@@ -184,3 +186,11 @@ pub class TcpListener {
     /// Accept a connection descriptor. Wrap it with `TcpConnection(fd)`.
     pub fun acceptFd(): i64 => tcpAccept(self.fd)
 }
+
+/// ---- byte-oriented public API -------------------------------------------
+pub fun tcpSend(fd: i64, data: ByteArray): i64 => osTcpSendBytes(fd, data)
+pub fun tcpRecv(fd: i64, maxBytes: i64): ByteArray => osTcpRecvBytes(fd, maxBytes)
+pub fun tcpRecvAll(fd: i64, maxBytes: i64): ByteArray => osTcpRecvAllBytes(fd, maxBytes)
+pub fun tcpRecvLine(fd: i64): ByteArray => osTcpRecvLineBytes(fd)
+pub fun udpSendTo(fd: i64, host: str, port: i64, data: ByteArray): i64 => osUdpSendBytes(fd, host, port, data)
+pub fun udpRecvFrom(fd: i64, maxBytes: i64): ByteArray => osUdpRecvBytes(fd, maxBytes)

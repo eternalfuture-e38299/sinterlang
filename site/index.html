@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sinter — a modern language that compiles to plain C</title>
+  <meta name="description" content="Sinter: static types, classes, RAII, generics and C interoperability, compiling to portable C99.">
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="i18n.js" defer></script>
+  <script src="playground.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="appbar">
+    <div class="brand"><img src="assets/logo.svg" alt=""><span>Sinter</span></div>
+    <nav>
+      <a href="#guide" data-i18n="nav.guide">Guide</a>
+      <a href="#playground" data-i18n="nav.playground">Playground</a>
+      <a href="#install" data-i18n="nav.install">Install</a>
+      <a href="#docs" data-i18n="nav.docs">Docs</a>
+    </nav>
+    <div class="controls">
+      <label><span data-i18n="lang.label">Language</span>
+        <select id="lang-select" aria-label="Language"></select>
+      </label>
+      <input type="color" id="theme-color" value="#6750a4" aria-label="Theme color" title="Theme color">
+      <button id="theme-toggle" class="btn btn-tonal" type="button"><span data-i18n="theme.dark">Dark</span></button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div>
+        <p class="tag" data-i18n="hero.tag">A modern language that compiles to plain C</p>
+        <h1>Sinter</h1>
+        <p class="desc" data-i18n="hero.desc">Static types, classes, RAII, generics and C interoperability — with no proprietary VM and no garbage collector. The output is ordinary C you can build anywhere.</p>
+        <div class="hero-actions">
+          <a class="btn btn-filled" href="#install"><span data-i18n="hero.start">Get started</span></a>
+          <a class="btn btn-tonal" href="#playground"><span data-i18n="hero.try">Try online</span></a>
+        </div>
+        <span class="version-pill" data-i18n="hero.version">Version 1.1.0</span>
+      </div>
+      <div class="hero-art">
+        <div class="code-card"><pre><code>module hello
+
+import std
+
+fun main(): void {
+    println("hello, sinter")
+}</code></pre></div>
+      </div>
+    </section>
+
+    <section id="features">
+      <h2 data-i18n="feat.title">Why Sinter</h2>
+      <div class="grid">
+        <div class="card"><h3 data-i18n="f1.t">Real native output</h3><p data-i18n="f1.d">Generates C99 and per-module headers. The C toolchain does the optimization.</p></div>
+        <div class="card"><h3 data-i18n="f2.t">Full-featured libraries</h3><p data-i18n="f2.d">Shared libraries export classes, structs, enums and methods through a declaration-only .sinterlib.</p></div>
+        <div class="card"><h3 data-i18n="f3.t">C, first class</h3><p data-i18n="f3.d">embed C blocks, bind C bindings, and bind C functions with bodies implemented in Sinter.</p></div>
+        <div class="card"><h3 data-i18n="f4.t">Rich standard library</h3><p data-i18n="f4.d">std covers strings, containers, files, net, crypto, MD5 and a dlopen-style dynamic loader.</p></div>
+        <div class="card"><h3 data-i18n="f5.t">Editor support</h3><p data-i18n="f5.d">CLion and Kate plugins: completion, navigation, rename, inspections and build/run actions.</p></div>
+        <div class="card"><h3 data-i18n="f6.t">Portable everywhere</h3><p data-i18n="f6.d">13 cross-compile targets; exported projects contain only relative paths.</p></div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="install">
+        <h2 data-i18n="install.title">Install</h2>
+        <p data-i18n="install.desc">One script builds the toolchain and installs std plus all built-in packages.</p>
+        <div class="codebox">
+          <pre id="install-cmd">git clone https://github.com/eternalfuture-e38299/sinterlang.git
+cd sinterlang/Sinter
+sh install.sh</pre>
+          <button class="btn btn-tonal" id="copy-install" type="button"><span data-i18n="install.copy">Copy</span></button>
+        </div>
+        <p data-i18n="install.after">Then add to your shell:</p>
+        <div class="codebox"><pre>export PATH="$HOME/.sinter/bin:$PATH"
+export SINTER_HOME="$HOME/.sinter"
+export SINTER_STD="$HOME/.sinter/packages/std/1.6.0"</pre></div>
+      </div>
+    </section>
+
+    <section id="playground">
+      <h2 data-i18n="play.title">Online playground</h2>
+      <p data-i18n="play.desc">A lightweight in-browser compiler for the Sinter subset. It shows the generated C and runs the equivalent code locally — nothing is uploaded.</p>
+      <div class="play">
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Sinter</h3>
+            <span class="spacer"></span>
+            <select id="example-select" aria-label="Example"></select>
+            <button class="btn btn-filled" id="run-btn" type="button"><span data-i18n="play.run">Run</span></button>
+          </div>
+          <textarea id="code" spellcheck="false">module demo
+
+import std
+
+fun main(): void {
+    println("hello, sinter")
+}</textarea>
+          <p class="note" data-i18n="play.note">Demo compiler: supports variables, arithmetic, println, if/else, while and for ranges. The full language needs the native toolchain.</p>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3 data-i18n="play.output">Output</h3></div>
+          <pre class="out" id="output">hello, sinter</pre>
+          <div class="panel-head" style="margin-top:14px"><h3 data-i18n="play.generated">Generated C</h3></div>
+          <pre class="out" id="generated-c"></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="guide">
+      <h2 data-i18n="guide.title">Language at a glance</h2>
+      <div class="tabs" id="guide-tabs">
+        <button class="tab active" data-tab="hello" data-i18n="guide.hello">Hello world</button>
+        <button class="tab" data-tab="types" data-i18n="guide.types">Types and variables</button>
+        <button class="tab" data-tab="control" data-i18n="guide.control">Control flow</button>
+        <button class="tab" data-tab="fun" data-i18n="guide.fun">Functions</button>
+        <button class="tab" data-tab="class" data-i18n="guide.class">Classes</button>
+        <button class="tab" data-tab="dl" data-i18n="guide.dl">Dynamic library</button>
+        <button class="tab" data-tab="c" data-i18n="guide.c">C interop</button>
+      </div>
+      <div id="guide-panels">
+        <pre class="snippet" data-panel="hello">module hello
+
+import std
+
+fun main(): void {
+    println("hello, sinter")
+}</pre>
+        <pre class="snippet" data-panel="types" hidden>module demo
+
+import std
+
+val answer: i64 = 42
+var counter: i64 = 0
+counter = counter + 1
+
+val pi: f64 = 3.14159
+val flag: bool = true
+val name: str = "sinter"
+
+fun main(): void {
+    println("answer = " + answer)
+    println("pi = " + pi)
+}</pre>
+        <pre class="snippet" data-panel="control" hidden>module demo
+
+import std
+
+fun main(): void {
+    var sum: i64 = 0
+    for (i in 1..10) { sum = sum + i }
+    if (sum > 40) {
+        println("big")
+    } else {
+        println("small")
+    }
+}</pre>
+        <pre class="snippet" data-panel="fun" hidden>module demo
+
+import std
+
+fun add(a: i64, b: i64): i64 => a + b
+
+fun fib(n: i64): i64 {
+    if (n < 2) { ret n }
+    ret fib(n - 1) + fib(n - 2)
+}
+
+fun main(): void {
+    println(add(20, 22))
+}</pre>
+        <pre class="snippet" data-panel="class" hidden>module demo
+
+import std
+
+class Counter(start: i64) {
+    var value: i64
+
+    Counter(start: i64) { self.value = start }
+
+    pub fun inc(): void { self.value = self.value + 1 }
+    pub fun get(): i64 => self.value
+}
+
+fun main(): void {
+    val c = Counter(41)
+    c.inc()
+    println(c.get())
+}</pre>
+        <pre class="snippet" data-panel="dl" hidden>// shared library: artifact = "shared"
+module geom
+
+pub class Point(x: i64, y: i64) {
+    pub fun sum(): i64 => self.x + self.y
+}
+
+pub fun describe(p: Point): str => "point"
+
+// consumer: import the generated geom.sinterlib
+// and call Point(3, 4).sum() — layout is identical.</pre>
+        <pre class="snippet" data-panel="c" hidden>module demo
+
+import std
+import std.dl
+
+embed C {
+    int64_t sinter_twice(int64_t x) { return x * 2; }
+}
+
+bind C fun sinter_twice(x: i64): i64
+
+// Implement a C function in Sinter:
+bind C fun sinter_c_add(a: i64, b: i64): i64 => a + b
+
+fun main(): void {
+    println(sinter_twice(21))
+}</pre>
+      </div>
+    </section>
+
+    <section id="docs">
+      <h2 data-i18n="docs.title">Documentation</h2>
+      <p data-i18n="docs.desc">Start with the language guide, then self-hosting and package layout.</p>
+      <div class="links">
+        <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/Sinter/docs/LANGUAGE.md"><span data-i18n="docs.lang">Language guide</span><small>docs/LANGUAGE.md</small></a>
+        <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/Sinter/docs/SELFHOST.md"><span data-i18n="docs.selfhost">Self-hosting</span><small>docs/SELFHOST.md</small></a>
+        <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/Sinter/docs/SELFHOST_PACKAGES.md"><span data-i18n="docs.pkg">Packages &amp; dynamic libraries</span><small>docs/SELFHOST_PACKAGES.md</small></a>
+        <a href="https://github.com/eternalfuture-e38299/sinterlang"><small>Source &amp; releases</small><small>github.com/eternalfuture-e38299/sinterlang</small></a>
+      </div>
+    </section>
+  </main>
+
+  <footer><span data-i18n="footer.note">Open source, MIT licensed.</span></footer>
+</body>
+</html>

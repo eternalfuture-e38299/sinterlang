@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sinter contributors
 //
-// Minimal self-hosted LSP server: JSON-RPC over stdio, syntax diagnostics,
-// document symbols and hover.  It reuses the same lexer/parser as the
-// bootstrap compiler.
+// Self-hosted Sinter language server.
+//
+// Features: diagnostics, document/workspace symbols, hover, completion,
+// signature help, definition, type definition, implementation, references,
+// rename, highlights, folding, links, call hierarchy, type hierarchy and
+// semantic tokens.  All cross-file analysis goes through `ws` + `analysis`.
 module lsp
 
 import std
@@ -12,12 +15,62 @@ import std.string
 import std.text
 import std.list
 import std.hashmap
-import json
+import std.json
 import syntax
 import lexer
 import parser
+import sfmt
+import ws
+import analysis
+import csrv
 import rt
+import std.async
+import std.thread
+import std.platform
 
+var taskMu: Mutex? = null
+var taskRoots: HashMap<i64, str>
+var taskResults: HashMap<i64, List<str>>
+var taskChunks: HashMap<i64, List<str>>
+var taskWorkspaces: HashMap<i64, Workspace>
+
+@no_raii
+fun collectTask(arg: ptr): ptr {
+    val id = intFromPtr(arg)
+    val root = taskRoots.get(id)
+    val w = Workspace()
+    val out = List<str>()
+    w.collectFiles(root, out)
+    val m = taskMu
+    if m != null { m.lock() }
+    taskResults.put(id, out)
+    if m != null { m.unlock() }
+    ret null
+}
+
+@no_raii
+fun indexTask(arg: ptr): ptr {
+    val id = intFromPtr(arg)
+    val files = taskChunks.get(id)
+    val w = Workspace()
+    var j: i64 = 0
+    while j < files.size() {
+        val p = files.get(j)
+        w.addFile(p, w.projectOf(p))
+        j = j + 1
+    }
+    val m = taskMu
+    if m != null { m.lock() }
+    taskWorkspaces.put(id, w)
+    if m != null { m.unlock() }
+    ret null
+}
+
+// ---------------------------------------------------------------------------
+// JSON-RPC plumbing
+// ---------------------------------------------------------------------------
+
+@no_raii
 fun jquote(s: str): str {
     val sb = StringBuilder()
     sb.appendByte(34u8)
@@ -37,6 +90,7 @@ fun jquote(s: str): str {
     ret sb.toString()
 }
 
+@no_raii
 fun readHeaderLine(): str {
     val sb = StringBuilder()
     while true {
@@ -48,6 +102,7 @@ fun readHeaderLine(): str {
     ret sb.toString()
 }
 
+@no_raii
 fun readMessage(): str {
     var len: i64 = -1
     while true {
@@ -69,42 +124,35 @@ fun readMessage(): str {
     ret sb.toString()
 }
 
+@no_raii
 fun send(msg: str): void {
     write("Content-Length: " + fromInt(msg.length()) + "\r\n\r\n")
     write(msg)
 }
 
+@no_raii
 fun idText(req: Json, idn: i64): str {
     if idn < 0 { ret "null" }
     if req.isString(idn) { ret jquote(req.asString(idn)) }
     ret req.asString(idn)
 }
 
+@no_raii
 fun responseResult(req: Json, idn: i64, result: str): str {
     ret "{\"jsonrpc\":\"2.0\",\"id\":" + idText(req, idn) + ",\"result\":" + result + "}"
 }
 
-fun signature(ast: Ast, node: i64): str {
-    val k = ast.kind(node)
-    if k == NodeKind.Class { ret "class " + ast.text(node) }
-    if k == NodeKind.Enum { ret "enum " + ast.text(node) }
-    var out = "fun " + ast.text(node) + "("
-    var first = true
-    var i: i64 = 0
-    while i < ast.size(node) {
-        val p = ast.child(node, i)
-        if ast.kind(p) == NodeKind.Param {
-            if !first { out = out + ", " }
-            out = out + ast.text(p) + ": " + ast.auxText(p)
-            first = false
-        }
-        i = i + 1
-    }
-    out = out + "): " + ast.auxText(node)
-    ret out
+@no_raii
+fun sendResult(req: Json, idn: i64, result: str): void {
+    send(responseResult(req, idn, result))
 }
 
-fun rangeJson(j: Json, line: i64, col: i64, length: i64): i64 {
+// ---------------------------------------------------------------------------
+// Ranges and locations
+// ---------------------------------------------------------------------------
+
+@no_raii
+fun jrange(j: Json, line: i64, col: i64, endLine: i64, endCol: i64): i64 {
     val r = j.objectValue()
     val s = j.objectValue()
     val e = j.objectValue()
@@ -112,12 +160,74 @@ fun rangeJson(j: Json, line: i64, col: i64, length: i64): i64 {
     j.put(r, "end", e)
     j.putInt(s, "line", line)
     j.putInt(s, "character", col)
-    j.putInt(e, "line", line)
-    j.putInt(e, "character", col + length)
+    j.putInt(e, "line", endLine)
+    j.putInt(e, "character", endCol)
     ret r
 }
 
-fun diagnosticsMessage(uri: str, diags: Diagnostics): str {
+@no_raii
+fun jbytesRange(j: Json, w: Workspace, d: Doc, line0: i64, byteCol: i64, length: i64): i64 {
+    val lt = w.lineText(d, line0)
+    val sc = w.byteToUtf16(lt, byteCol)
+    val ec = w.byteToUtf16(lt, byteCol + length)
+    ret jrange(j, line0, sc, line0, ec)
+}
+
+@no_raii
+fun jtargetRange(j: Json, w: Workspace, t: Target): i64 {
+    val d = w.docAt(t.uri)
+    val lt = w.lineText(d, t.line)
+    val sc = w.byteToUtf16(lt, t.col)
+    val ec = w.byteToUtf16(lt, t.col + t.len)
+    ret jrange(j, t.line, sc, t.line, ec)
+}
+
+@no_raii
+fun jfullRange(j: Json, w: Workspace, t: Target): i64 {
+    val d = w.docAt(t.uri)
+    val endLine = t.endLine > t.line ? t.endLine : t.line
+    val lt = w.lineText(d, endLine)
+    val sc = w.byteToUtf16(w.lineText(d, t.line), t.col)
+    val ec = w.byteToUtf16(lt, lt.length())
+    ret jrange(j, t.line, sc, endLine, ec)
+}
+
+@no_raii
+fun jlocation(j: Json, w: Workspace, t: Target): i64 {
+    val o = j.objectValue()
+    j.putString(o, "uri", t.uri)
+    j.put(o, "range", jtargetRange(j, w, t))
+    ret o
+}
+
+@no_raii
+fun jdiagnostics(j: Json, w: Workspace, d: Doc, il: IssueList): i64 {
+    val arr = j.arrayValue()
+    var i: i64 = 0
+    while i < il.size() {
+        val it = il.at(i)
+        val o = j.objectValue()
+        j.add(arr, o)
+        val lt = w.lineText(d, it.line)
+        val sc = w.byteToUtf16(lt, it.col)
+        var endCol = it.endCol
+        if endCol <= it.col { endCol = it.col + 1 }
+        val ec = w.byteToUtf16(lt, endCol)
+        j.put(o, "range", jrange(j, it.line, sc, it.line, ec))
+        j.putInt(o, "severity", it.severity)
+        if it.code.length() > 0 { j.putString(o, "code", it.code) }
+        j.putString(o, "source", "sinter")
+        j.putString(o, "message", it.message)
+        i = i + 1
+    }
+    ret arr
+}
+
+@no_raii
+fun publishDiagnostics(w: Workspace, uri: str): void {
+    val d = w.docAt(uri)
+    if d.uri.length() == 0 { ret }
+    val il = analysis.analyze(w, d)
     val j = Json()
     val o = j.objectValue()
     j.putString(o, "jsonrpc", "2.0")
@@ -125,107 +235,1406 @@ fun diagnosticsMessage(uri: str, diags: Diagnostics): str {
     val p = j.objectValue()
     j.put(o, "params", p)
     j.putString(p, "uri", uri)
-    val arr = j.arrayValue()
-    j.put(p, "diagnostics", arr)
-    var i: i64 = 0
-    while i < diags.size() {
-        val d = j.objectValue()
-        j.add(arr, d)
-        var ln = diags.line(i) - 1
-        if ln < 0 { ln = 0 }
-        var cl = diags.col(i) - 1
-        if cl < 0 { cl = 0 }
-        j.put(d, "range", rangeJson(j, ln, cl, 1))
-        j.putInt(d, "severity", 1)
-        j.putString(d, "source", "sinter-selfhost")
-        j.putString(d, "message", diags.message(i))
-        i = i + 1
-    }
-    ret j.compact()
+    j.putInt(p, "version", d.version)
+    j.put(p, "diagnostics", jdiagnostics(j, w, d, il))
+    send(j.compact())
 }
 
-fun symbolResult(text: str): str {
-    val toks = Tokens()
-    val diags = Diagnostics()
-    Lexer(text).tokenize(toks, diags)
-    val ast = Ast()
-    Parser(toks, ast, diags).parseProgram()
-    val j = Json()
-    val arr = j.arrayValue()
-    var i: i64 = 0
-    while i < ast.size(0) {
-        val n = ast.child(0, i)
-        val k = ast.kind(n)
-        if k == NodeKind.Fun || k == NodeKind.Class || k == NodeKind.Enum {
-            val o = j.objectValue()
-            j.add(arr, o)
-            j.putString(o, "name", ast.text(n))
-            var sk: i64 = 12
-            if k == NodeKind.Class { sk = 5 }
-            if k == NodeKind.Enum { sk = 10 }
-            j.putInt(o, "kind", sk)
-            var ln = ast.line(n) - 1
-            if ln < 0 { ln = 0 }
-            var cl = ast.col(n) - 1
-            if cl < 0 { cl = 0 }
-            j.put(o, "range", rangeJson(j, ln, cl, ast.text(n).length()))
-            j.put(o, "selectionRange", rangeJson(j, ln, cl, ast.text(n).length()))
-        }
-        i = i + 1
-    }
-    ret j.compact()
+// ---------------------------------------------------------------------------
+// Symbol helpers
+// ---------------------------------------------------------------------------
+
+@no_raii
+fun symbolDetail(w: Workspace, t: Target): str {
+    if t.sig.length() > 0 { ret cloneText(t.sig) }
+    if t.typeText.length() > 0 { ret t.name + ": " + t.typeText }
+    ret cloneText(t.name)
 }
 
-fun hoverResult(text: str, line: i64, character: i64): str {
-    val toks = Tokens()
-    val diags = Diagnostics()
-    Lexer(text).tokenize(toks, diags)
-    val ast = Ast()
-    Parser(toks, ast, diags).parseProgram()
-    var i: i64 = 0
-    while i < ast.size(0) {
-        val n = ast.child(0, i)
-        val k = ast.kind(n)
-        if ((k == NodeKind.Fun || k == NodeKind.Class || k == NodeKind.Enum) && ast.line(n) - 1 == line) {
-            val j = Json()
-            val o = j.objectValue()
-            val c = j.objectValue()
-            j.putString(c, "kind", "markdown")
-            j.putString(c, "value", "```sinter\n" + signature(ast, n) + "\n```")
-            j.put(o, "contents", c)
-            var cl = ast.col(n) - 1
-            if cl < 0 { cl = 0 }
-            j.put(o, "range", rangeJson(j, line, cl, ast.text(n).length()))
-            ret j.compact()
+@no_raii
+fun containerName(t: Target): str {
+    if t.owner.length() > 0 { ret cloneText(t.owner) }
+    ret cloneText(t.module)
+}
+
+@no_raii
+fun hierarchyItem(j: Json, w: Workspace, t: Target): i64 {
+    val o = j.objectValue()
+    j.putString(o, "name", t.name)
+    j.putInt(o, "kind", t.kind)
+    j.putString(o, "detail", symbolDetail(w, t))
+    j.putString(o, "uri", t.uri)
+    j.put(o, "range", jfullRange(j, w, t))
+    j.put(o, "selectionRange", jtargetRange(j, w, t))
+    val data = j.objectValue()
+    j.putString(data, "uri", t.uri)
+    j.putString(data, "name", t.name)
+    j.putInt(data, "line", t.line)
+    j.putInt(data, "col", t.col)
+    j.putInt(data, "kind", t.kind)
+    j.put(o, "data", data)
+    ret o
+}
+
+@no_raii
+fun findSymByLocation(w: Workspace, uri: str, line0: i64, name: str): i64 {
+    if w.headName.containsKey(name) {
+        var i = w.headName.get(name)
+        while i >= 0 {
+            val s = w.sym(i)
+            if s.alive && s.uri == uri && s.line == line0 { ret i }
+            i = s.nextName
         }
+    }
+    ret -1
+}
+
+@no_raii
+fun enclosingFunctionTarget(w: Workspace, d: Doc, line0: i64): Target {
+    val fi = analysis.enclosingFunction(w, d, line0)
+    if fi < 0 { ret Target() }
+    ret analysis.targetFromSym(w, fi)
+}
+
+// ---------------------------------------------------------------------------
+// Occurrences (references / rename / highlights)
+// ---------------------------------------------------------------------------
+
+@no_raii
+fun sameTarget(a: Target, b: Target): bool {
+    if a.local || b.local {
+        ret a.local && b.local && a.uri == b.uri && a.line == b.line && a.endLine == b.endLine
+    }
+    ret a.sym >= 0 && b.sym >= 0 && a.sym == b.sym
+}
+
+/// A token is an occurrence only if normal name resolution reaches `t`.
+@no_raii
+fun isOccurrence(w: Workspace, t: Target, d: Doc, line: i64, byteCol: i64): bool {
+    if t.local && d.uri != t.uri { ret false }
+    val ch = w.byteToUtf16(w.lineText(d, line), byteCol)
+    ret sameTarget(t, analysis.resolveTarget(w, d, line, ch))
+}
+
+@no_raii
+fun collectOccurrences(j: Json, w: Workspace, t: Target, includeDecl: bool, highlight: bool): i64 {
+    val arr = j.arrayValue()
+    if t.name.length() == 0 { ret arr }
+    var di: i64 = 0
+    while di < w.docs.size() {
+        val d = w.docs.get(di)
+        if !d.deleted {
+            if !t.local || d.uri == t.uri {
+                var ti: i64 = 0
+                while ti < d.toks.size() {
+                    if d.toks.kind(ti) == TokenKind.Ident && d.toks.text(ti) == t.name {
+                        val line = d.toks.line(ti) - 1
+                        val col = d.toks.col(ti) - 1
+                        val isDecl = d.uri == t.uri && line == t.line && col == t.col
+                        if ((includeDecl || !isDecl) && isOccurrence(w, t, d, line, col)) {
+                            val loc = j.objectValue()
+                            j.add(arr, loc)
+                            if !highlight { j.putString(loc, "uri", d.uri) }
+                            j.put(loc, "range", jbytesRange(j, w, d, line, col, t.name.length()))
+                            if highlight { j.putInt(loc, "kind", 1) }
+                        }
+                    }
+                    ti = ti + 1
+                }
+            }
+        }
+        di = di + 1
+    }
+    ret arr
+}
+
+// ---------------------------------------------------------------------------
+// Completion helpers
+// ---------------------------------------------------------------------------
+
+@no_raii
+fun addCompletion(j: Json, arr: i64, label: str, kind: i64, detail: str, insertText: str, format: i64, sortText: str): void {
+    val o = j.objectValue()
+    j.add(arr, o)
+    j.putString(o, "label", label)
+    j.putInt(o, "kind", kind)
+    if detail.length() > 0 { j.putString(o, "detail", detail) }
+    if insertText.length() > 0 {
+        j.putString(o, "insertText", insertText)
+        j.putInt(o, "insertTextFormat", format)
+    }
+    if sortText.length() > 0 { j.putString(o, "sortText", sortText) }
+    if format == 2 {
+        val doc = j.objectValue()
+        j.putString(doc, "kind", "markdown")
+        j.putString(doc, "value", "```sinter\n" + insertText + "\n```")
+        j.put(o, "documentation", doc)
+    }
+}
+
+@no_raii
+fun addSnippet(j: Json, arr: i64, label: str, detail: str, body: str): void {
+    addCompletion(j, arr, label, 15, detail, body, 2, "0_" + label)
+}
+
+@no_raii
+fun dlr(): str => "$"
+
+@no_raii
+fun appendSnippets(j: Json, arr: i64): void {
+    val d = dlr()
+    addSnippet(j, arr, "module", "模块头", "module " + d + "{1:name}\n\n")
+    addSnippet(j, arr, "import", "导入模块", "import std." + d + "{1:string}")
+    addSnippet(j, arr, "fun", "函数", "fun " + d + "{1:name}(" + d + "{2}): " + d + "{3:void} {\n    " + d + "0\n}")
+    addSnippet(j, arr, "pub fun", "公开函数", "pub fun " + d + "{1:name}(" + d + "{2}): " + d + "{3:void} {\n    " + d + "0\n}")
+    addSnippet(j, arr, "fun =>", "表达式函数", "fun " + d + "{1:name}(" + d + "{2}): " + d + "{3:i64} => " + d + "{4:expr}")
+    addSnippet(j, arr, "class", "类", "class " + d + "{1:Name} : " + d + "{2:Any} {\n    var " + d + "{3:field}: " + d + "{4:i64}\n\n    " + d + "{1:Name}(" + d + "{5}) {\n        " + d + "0\n    }\n}")
+    addSnippet(j, arr, "struct", "结构体", "struct " + d + "{1:Name} {\n    var " + d + "{2:field}: " + d + "{3:i64}\n    " + d + "0\n}")
+    addSnippet(j, arr, "interface", "接口", "interface " + d + "{1:Name} {\n    fun " + d + "{2:method}(): " + d + "{3:void}\n    " + d + "0\n}")
+    addSnippet(j, arr, "enum", "枚举", "enum " + d + "{1:Name} {\n    " + d + "{2:A},\n    " + d + "{3:B}" + d + "0\n}")
+    addSnippet(j, arr, "ext", "扩展函数", "pub ext fun " + d + "{1:str}." + d + "{2:name}(): " + d + "{3:i64} => " + d + "0")
+    addSnippet(j, arr, "if", "if", "if (" + d + "{1:cond}) {\n    " + d + "0\n}")
+    addSnippet(j, arr, "ifelse", "if / else", "if (" + d + "{1:cond}) {\n    " + d + "{2}\n} else {\n    " + d + "0\n}")
+    addSnippet(j, arr, "while", "while", "while (" + d + "{1:cond}) {\n    " + d + "0\n}")
+    addSnippet(j, arr, "for", "for-in 区间", "for (" + d + "{1:i} in " + d + "{2:0}.." + d + "{3:n}) {\n    " + d + "0\n}")
+    addSnippet(j, arr, "forin", "for-in 数组", "for (" + d + "{1:x} in " + d + "{2:items}) {\n    " + d + "0\n}")
+    addSnippet(j, arr, "when", "when", "when (" + d + "{1:value}) {\n    " + d + "{2:case} => {\n        " + d + "0\n    }\n}")
+    addSnippet(j, arr, "main", "入口函数", "fun main(): void {\n    " + d + "0\n}")
+    addSnippet(j, arr, "println", "打印", "println(" + d + "{1:value})")
+    addSnippet(j, arr, "embed C", "内联 C", "embed C {\n    " + d + "0\n}")
+    addSnippet(j, arr, "embed C header", "内联 C 声明", "embed C header {\n    " + d + "0\n}")
+    addSnippet(j, arr, "bind C", "绑定 C 函数", "bind C fun " + d + "{1:name}(" + d + "{2}): " + d + "{3:void}")
+    addSnippet(j, arr, "bind C impl", "用 Sinter 实现 C 函数", "bind C fun " + d + "{1:name}(" + d + "{2}): " + d + "{3:void} {\n    " + d + "0\n}")
+    addSnippet(j, arr, "val", "不可变变量", "val " + d + "{1:name}: " + d + "{2:i64} = " + d + "0")
+    addSnippet(j, arr, "var", "可变变量", "var " + d + "{1:name}: " + d + "{2:i64} = " + d + "0")
+    addSnippet(j, arr, "comptime", "编译期常量", "comptime {\n    val " + d + "{1:NAME}: " + d + "{2:i64} = " + d + "0\n}")
+    addSnippet(j, arr, "todo", "TODO 注释", "// TODO: " + d + "0")
+    addSnippet(j, arr, "doc", "文档注释", "/// " + d + "0")
+}
+
+@no_raii
+fun isKeyword(w: str): bool {
+    if w == "module" || w == "import" || w == "pub" || w == "priv" { ret true }
+    if w == "fun" || w == "class" || w == "struct" || w == "interface" || w == "enum" { ret true }
+    if w == "const" || w == "val" || w == "var" || w == "alias" || w == "type" { ret true }
+    if w == "comptime" || w == "embed" || w == "bind" || w == "ext" || w == "data" { ret true }
+    if w == "if" || w == "else" || w == "while" || w == "for" || w == "in" || w == "do" { ret true }
+    if w == "break" || w == "continue" || w == "return" || w == "ret" || w == "when" { ret true }
+    if w == "is" || w == "null" || w == "true" || w == "false" { ret true }
+    if w == "self" || w == "this" || w == "super" || w == "override" { ret true }
+    if w == "must" || w == "inline" || w == "static" || w == "abstract" || w == "final" { ret true }
+    if w == "extends" || w == "implements" || w == "del" || w == "default" || w == "from" { ret true }
+    if w == "try" || w == "catch" || w == "finally" || w == "throw" { ret true }
+    if w == "new" || w == "sizeof" || w == "typeof" { ret true }
+    ret false
+}
+
+@no_raii
+fun addKeyword(j: Json, arr: i64, seen: HashMap<str, i64>, w: str): void {
+    if seen.containsKey(w) { ret }
+    seen.put(w, 1)
+    addCompletion(j, arr, w, 14, "", "", 1, "7_" + w)
+}
+
+@no_raii
+fun addType(j: Json, arr: i64, seen: HashMap<str, i64>, w: str): void {
+    if seen.containsKey(w) { ret }
+    seen.put(w, 1)
+    addCompletion(j, arr, w, 25, "builtin type", "", 1, "6_" + w)
+}
+
+@no_raii
+fun addSymbolCompletion(j: Json, arr: i64, seen: HashMap<str, i64>, s: Sym): void {
+    if s.name.length() == 0 || seen.containsKey(s.name) { ret }
+    seen.put(s.name, 1)
+    addCompletion(j, arr, s.name, s.kind, s.sig, "", 1, "1_" + s.name)
+}
+
+@no_raii
+fun lastTokenBefore(w: Workspace, d: Doc, line0: i64, byteCol: i64): i64 {
+    var best: i64 = -1
+    var i: i64 = 0
+    while i < d.toks.size() {
+        val tl = d.toks.line(i) - 1
+        val tc = d.toks.col(i) - 1
+        if tl < line0 || (tl == line0 && tc <= byteCol) { best = i }
+        if tl > line0 { break }
         i = i + 1
     }
-    ret "null"
+    ret best
 }
+
+@no_raii
+fun matchingOpen(d: Doc, close: i64, openText: str, closeText: str): i64 {
+    var depth: i64 = 0
+    var i = close
+    while i >= 0 {
+        val t = d.toks.text(i)
+        if t == closeText { depth = depth + 1 }
+        else if t == openText {
+            depth = depth - 1
+            if depth == 0 { ret i }
+        }
+        i = i - 1
+    }
+    ret -1
+}
+
+@no_raii
+fun typeOfToken(w: Workspace, d: Doc, ti: i64, fn: i64, env: HashMap<str, str>): str {
+    if ti < 0 { ret "" }
+    val line = d.toks.line(ti) - 1
+    val col = d.toks.col(ti) - 1
+    val node = analysis.findNodeAt(d, 0, line, col)
+    if node >= 0 { ret analysis.typeOfNode(w, d, node, env, fn, 0) }
+    ret ""
+}
+
+@no_raii
+fun receiverTypeBeforeDot(w: Workspace, d: Doc, line0: i64, charUtf16: i64): str {
+    val lt = w.lineText(d, line0)
+    val bc = w.utf16ToByte(lt, charUtf16)
+    val last = lastTokenBefore(w, d, line0, bc)
+    if last < 0 { ret "" }
+    var dot = -1
+    var i = last
+    while i >= 0 {
+        val tl = d.toks.line(i) - 1
+        if tl < line0 { break }
+        if d.toks.text(i) == "." || d.toks.text(i) == "?." { dot = i; break }
+        i = i - 1
+    }
+    if dot <= 0 { ret "" }
+    val fn = analysis.enclosingFunction(w, d, line0)
+    val env = analysis.buildEnv(w, d, fn, line0)
+    var recv = dot - 1
+    if recv < 0 { ret "" }
+    if d.toks.text(recv) == ")" {
+        val op = matchingOpen(d, recv, "(", ")")
+        if op > 0 { recv = op - 1 }
+    } else if d.toks.text(recv) == "]" {
+        val op = matchingOpen(d, recv, "[", "]")
+        if op > 0 { recv = op - 1 }
+    }
+    if recv < 0 { ret "" }
+    val t = typeOfToken(w, d, recv, fn, env)
+    ret baseType(t)
+}
+
+// ---------------------------------------------------------------------------
+// Server
+// ---------------------------------------------------------------------------
 
 pub class Server {
-    var docs: HashMap<str, str>
+    var w: Workspace
     var running: bool
+    var initialized: bool
+    var semCache: HashMap<str, i64>
+    var cstate: CState
 
     Server() {
-        self.docs = HashMap<str, str>()
+        self.w = Workspace()
         self.running = true
+        self.initialized = false
+        self.semCache = HashMap<str, i64>()
+        self.cstate = CState()
     }
 
+    @no_raii
     fun field(node: i64, key: str, doc: Json): i64 {
         if node < 0 { ret -1 }
         ret doc.get(node, key)
     }
 
-    fun analyzeAndPublish(uri: str, text: str): void {
-        val toks = Tokens()
-        val diags = Diagnostics()
-        Lexer(text).tokenize(toks, diags)
-        val ast = Ast()
-        Parser(toks, ast, diags).parseProgram()
-        send(diagnosticsMessage(uri, diags))
+    @no_raii
+    fun clearSemCache(): void {
+        self.semCache = HashMap<str, i64>()
     }
 
+    @no_raii
+    fun semTokenKind(d: Doc, line: i64, ch: i64): i64 {
+        val key = d.uri + "|" + fromInt(d.version) + "|" + fromInt(line) + ":" + fromInt(ch)
+        if self.semCache.containsKey(key) { ret self.semCache.get(key) }
+        val t = analysis.resolveTarget(self.w, d, line, ch)
+        var kind = 8
+        if t.kind == SK_CLASS { kind = 2 }
+        else if t.kind == SK_STRUCT { kind = 5 }
+        else if t.kind == SK_INTERFACE { kind = 4 }
+        else if t.kind == SK_ENUM { kind = 3 }
+        else if t.kind == SK_ENUM_MEMBER { kind = 10 }
+        else if t.kind == SK_FUNCTION { kind = 11 }
+        else if t.kind == SK_METHOD || t.kind == SK_CONSTRUCTOR { kind = 12 }
+        else if t.kind == SK_FIELD || t.kind == SK_PROPERTY { kind = 9 }
+        else if t.kind == SK_VARIABLE || t.kind == SK_CONSTANT { kind = 8 }
+        else if t.kind == SK_MODULE { kind = 0 }
+        self.semCache.put(key, kind)
+        ret kind
+    }
+
+    @no_raii
+    fun addRoots(params: i64, req: Json): void {
+        val rootUri = req.getString(params, "rootUri", "")
+        if rootUri.length() > 0 { self.w.addRoot(ws.uriToPath(rootUri)) }
+        val rootPath = req.getString(params, "rootPath", "")
+        if rootPath.length() > 0 { self.w.addRoot(rootPath) }
+        val folders = self.field(params, "workspaceFolders", req)
+        if folders >= 0 {
+            var i: i64 = 0
+            while i < req.size(folders) {
+                val f = req.indexAt(folders, i)
+                val u = req.getString(f, "uri", "")
+                if u.length() > 0 { self.w.addRoot(ws.uriToPath(u)) }
+                i = i + 1
+            }
+        }
+        val initOpts = self.field(params, "initializationOptions", req)
+        if initOpts >= 0 {
+            val inc = self.field(initOpts, "includePaths", req)
+            if inc >= 0 {
+                var i: i64 = 0
+                while i < req.size(inc) {
+                    val v = req.indexAt(inc, i)
+                    if req.isString(v) {
+                        val p = req.asString(v)
+                        if p.startsWith("file://") { self.w.addRoot(ws.uriToPath(p)) }
+                        else { self.w.addRoot(p) }
+                    }
+                    i = i + 1
+                }
+            }
+        }
+    }
+
+    @no_raii
+    fun scanAsync(): void {
+        taskMu = Mutex()
+        taskRoots = HashMap<i64, str>()
+        taskResults = HashMap<i64, List<str>>()
+        taskChunks = HashMap<i64, List<str>>()
+        taskWorkspaces = HashMap<i64, Workspace>()
+        val cpus = std.platform.cpuCount()
+        var workers = cpus
+        if workers > self.w.roots.size() { workers = self.w.roots.size() }
+        if workers < 1 { workers = 1 }
+
+        // Publish all task inputs before starting workers: HashMap.put may
+        // rehash, so concurrent puts/reads of the same map are not safe.
+        var i: i64 = 0
+        var taskId: i64 = 0
+        while i < self.w.roots.size() {
+            val root = self.w.roots.get(i)
+            taskId = taskId + 1
+            taskRoots.put(taskId, root)
+            i = i + 1
+        }
+        var pool = Executor(workers)
+        i = 0
+        taskId = 0
+        while i < self.w.roots.size() {
+            taskId = taskId + 1
+            pool.submit(collectTask, ptrFromInt(taskId))
+            i = i + 1
+        }
+        pool.shutdown()
+
+        val allFiles = List<str>()
+        i = 0
+        taskId = 0
+        while i < self.w.roots.size() {
+            taskId = taskId + 1
+            val files = taskResults.get(taskId)
+            var j: i64 = 0
+            while j < files.size() {
+                allFiles.add(files.get(j))
+                j = j + 1
+            }
+            i = i + 1
+        }
+
+        var chunkSize: i64 = (allFiles.size() + cpus - 1) / cpus
+        if chunkSize < 1 { chunkSize = 1 }
+        var chunks: i64 = 0
+        i = 0
+        while i < allFiles.size() {
+            val chunk = List<str>()
+            var j: i64 = i
+            val end: i64 = i + chunkSize
+            while j < end && j < allFiles.size() {
+                chunk.add(allFiles.get(j))
+                j = j + 1
+            }
+            chunks = chunks + 1
+            taskChunks.put(chunks, chunk)
+            i = end
+        }
+        pool = Executor(cpus)
+        i = 0
+        while i < chunks {
+            pool.submit(indexTask, ptrFromInt(i + 1))
+            i = i + 1
+        }
+        pool.shutdown()
+
+        i = 0
+        while i < chunks {
+            i = i + 1
+            self.w.adopt(taskWorkspaces.get(i))
+        }
+        self.w.rebuildMaps()
+    }
+
+    @no_raii
+    fun initialize(req: Json, idn: i64, params: i64): void {
+        self.addRoots(params, req)
+        if self.w.roots.size() == 0 { self.w.addRoot(ws.cwd()) }
+        self.scanAsync()
+        self.initialized = true
+        val csb = StringBuilder()
+        csb.append("{\"capabilities\":{")
+        csb.append("\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":{\"includeText\":true}},")
+        csb.append("\"documentSymbolProvider\":true,")
+        csb.append("\"workspaceSymbolProvider\":true,")
+        csb.append("\"hoverProvider\":true,")
+        csb.append("\"definitionProvider\":true,")
+        csb.append("\"typeDefinitionProvider\":true,")
+        csb.append("\"implementationProvider\":true,")
+        csb.append("\"referencesProvider\":true,")
+        csb.append("\"documentHighlightProvider\":true,")
+        csb.append("\"renameProvider\":{\"prepareProvider\":true},")
+        csb.append("\"documentFormattingProvider\":true,")
+        csb.append("\"documentRangeFormattingProvider\":true,")
+        csb.append("\"documentLinkProvider\":{\"resolveProvider\":false},")
+        csb.append("\"foldingRangeProvider\":true,")
+        csb.append("\"callHierarchyProvider\":true,")
+        csb.append("\"typeHierarchyProvider\":true,")
+        csb.append("\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"namespace\",\"type\",\"class\",\"enum\",\"interface\",\"struct\",\"typeParameter\",\"parameter\",\"variable\",\"property\",\"enumMember\",\"function\",\"method\",\"keyword\",\"comment\",\"string\",\"number\",\"operator\"],\"tokenModifiers\":[]},\"full\":true},")
+        csb.append("\"completionProvider\":{\"triggerCharacters\":[\".\",\">\",\":\",\"@\"],\"completionItem\":{\"snippetSupport\":true,\"documentationFormat\":[\"markdown\",\"plaintext\"]}},")
+        csb.append("\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},")
+        csb.append("\"workspace\":{\"workspaceFolders\":{\"supported\":true,\"changeNotifications\":true},\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":true}},")
+        csb.append("\"executeCommandProvider\":{\"commands\":[\"sinter.reindex\",\"sinter.stats\"]}")
+        csb.append("},\"serverInfo\":{\"name\":\"sinter-lsp\",\"version\":\"1.1.0\"}}")
+        val caps = csb.toString()
+        if idn >= 0 { sendResult(req, idn, caps) }
+    }
+
+    @no_raii
+    fun hover(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = self.field(params, "position", req)
+        val line = req.getInt(pos, "line", 0)
+        val ch = req.getInt(pos, "character", 0)
+        val d = self.w.docAt(uri)
+        val t = analysis.resolveTarget(self.w, d, line, ch)
+        if t.name.length() == 0 {
+            val word = self.w.wordAt(d, line, ch)
+            if word.length() == 0 || !isKeyword(word) { sendResult(req, idn, "null"); ret }
+            val j = Json()
+            val o = j.objectValue()
+            val c = j.objectValue()
+            j.putString(c, "kind", "markdown")
+            j.putString(c, "value", "`" + word + "` — Sinter keyword")
+            j.put(o, "contents", c)
+            sendResult(req, idn, j.compact())
+            ret
+        }
+        val j = Json()
+        val o = j.objectValue()
+        val c = j.objectValue()
+        val sb = StringBuilder()
+        sb.append("```sinter\n" + symbolDetail(self.w, t) + "\n```")
+        if t.owner.length() > 0 { sb.append("\n\nmember of `" + t.owner + "`") }
+        if t.module.length() > 0 { sb.append("\n\nmodule `" + t.module + "`") }
+        if t.docText.length() > 0 { sb.append("\n\n" + t.docText) }
+        j.putString(c, "kind", "markdown")
+        j.putString(c, "value", sb.toString())
+        j.put(o, "contents", c)
+        j.put(o, "range", jtargetRange(j, self.w, t))
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun definition(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = self.field(params, "position", req)
+        val line = req.getInt(pos, "line", 0)
+        val ch = req.getInt(pos, "character", 0)
+        val d = self.w.docAt(uri)
+
+        // Cursor on an import path: jump to the imported module file.
+        val lt = self.w.lineText(d, line)
+        val trimmed = ws.trimText(lt)
+        if trimmed.startsWith("import ") {
+            val mod = ws.trimText(trimmed.substring(7, trimmed.length()))
+            val mi = self.w.moduleIndexOf(mod)
+            if mi >= 0 {
+                val md = self.w.docs.get(mi)
+                val j = Json()
+                val o = j.objectValue()
+                j.putString(o, "uri", md.uri)
+                j.put(o, "range", jrange(j, 0, 0, 0, 0))
+                sendResult(req, idn, j.compact())
+                ret
+            }
+        }
+
+        val t = analysis.resolveTarget(self.w, d, line, ch)
+        if t.name.length() == 0 { sendResult(req, idn, "null"); ret }
+        val j = Json()
+        jlocation(j, self.w, t)
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun typeDefinition(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = self.field(params, "position", req)
+        val d = self.w.docAt(uri)
+        val t = analysis.resolveTarget(self.w, d, req.getInt(pos, "line", 0), req.getInt(pos, "character", 0))
+        if t.name.length() == 0 { sendResult(req, idn, "null"); ret }
+        val bt = baseType(t.typeText)
+        var ti: i64 = t.sym
+        if (t.kind != SK_CLASS && t.kind != SK_STRUCT && t.kind != SK_INTERFACE && t.kind != SK_ENUM) {
+            ti = analysis.findTypeInProject(self.w, bt, d.project)
+        }
+        if ti < 0 && t.retType.length() > 0 { ti = analysis.findTypeInProject(self.w, baseType(t.retType), d.project) }
+        if ti < 0 { sendResult(req, idn, "null"); ret }
+        val j = Json()
+        jlocation(j, self.w, analysis.targetFromSym(self.w, ti))
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun references(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = self.field(params, "position", req)
+        val ctx = self.field(params, "context", req)
+        var includeDecl = true
+        if ctx >= 0 { includeDecl = req.getBool(ctx, "includeDeclaration", true) }
+        val d = self.w.docAt(uri)
+        val t = analysis.resolveTarget(self.w, d, req.getInt(pos, "line", 0), req.getInt(pos, "character", 0))
+        if t.name.length() == 0 { sendResult(req, idn, "[]"); ret }
+        val j = Json()
+        collectOccurrences(j, self.w, t, includeDecl, false)
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun highlight(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = self.field(params, "position", req)
+        val d = self.w.docAt(uri)
+        val t = analysis.resolveTarget(self.w, d, req.getInt(pos, "line", 0), req.getInt(pos, "character", 0))
+        if t.name.length() == 0 { sendResult(req, idn, "[]"); ret }
+        val j = Json()
+        collectOccurrences(j, self.w, t, true, true)
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun prepareRename(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = self.field(params, "position", req)
+        val d = self.w.docAt(uri)
+        val t = analysis.resolveTarget(self.w, d, req.getInt(pos, "line", 0), req.getInt(pos, "character", 0))
+        if t.name.length() == 0 || isKeyword(t.name) { sendResult(req, idn, "null"); ret }
+        val j = Json()
+        val o = j.objectValue()
+        j.put(o, "range", jtargetRange(j, self.w, t))
+        j.putString(o, "placeholder", t.name)
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun rename(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = self.field(params, "position", req)
+        val newName = req.getString(params, "newName", "")
+        val d = self.w.docAt(uri)
+        val t = analysis.resolveTarget(self.w, d, req.getInt(pos, "line", 0), req.getInt(pos, "character", 0))
+        if t.name.length() == 0 || newName.length() == 0 || isKeyword(t.name) { sendResult(req, idn, "null"); ret }
+        val j = Json()
+        val o = j.objectValue()
+        val changes = j.objectValue()
+        j.put(o, "changes", changes)
+        var di: i64 = 0
+        var total: i64 = 0
+        while di < self.w.docs.size() {
+            val doc = self.w.docs.get(di)
+            if !doc.deleted {
+                if !t.local || doc.uri == t.uri {
+                    val arr = j.arrayValue()
+                    var ti: i64 = 0
+                    while ti < doc.toks.size() {
+                        if doc.toks.kind(ti) == TokenKind.Ident && doc.toks.text(ti) == t.name {
+                            val line = doc.toks.line(ti) - 1
+                            val col = doc.toks.col(ti) - 1
+                            if isOccurrence(self.w, t, doc, line, col) {
+                                val e = j.objectValue()
+                                j.put(e, "range", jbytesRange(j, self.w, doc, line, col, t.name.length()))
+                                j.putString(e, "newText", newName)
+                                j.add(arr, e)
+                                total = total + 1
+                            }
+                        }
+                        ti = ti + 1
+                    }
+                    if j.size(arr) > 0 { j.put(changes, doc.uri, arr) }
+                }
+            }
+            di = di + 1
+        }
+        if total == 0 { sendResult(req, idn, "null"); ret }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun documentSymbol(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val d = self.w.docAt(uri)
+        val j = Json()
+        val arr = j.arrayValue()
+        var i: i64 = 0
+        while i < d.syms.size() {
+            val si = d.syms.get(i)
+            val s = self.w.sym(si)
+            if s.owner.length() == 0 && s.alive {
+                self.addDocumentSymbol(j, arr, d, si)
+            }
+            i = i + 1
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun addDocumentSymbol(j: Json, arr: i64, d: Doc, si: i64): void {
+        val s = self.w.sym(si)
+        if !s.alive { ret }
+        val o = j.objectValue()
+        j.add(arr, o)
+        j.putString(o, "name", s.name)
+        j.putString(o, "detail", s.sig)
+        j.putInt(o, "kind", s.kind)
+        val t = analysis.targetFromSym(self.w, si)
+        j.put(o, "range", jfullRange(j, self.w, t))
+        j.put(o, "selectionRange", jtargetRange(j, self.w, t))
+        val kids = j.arrayValue()
+        if s.kind == SK_CLASS || s.kind == SK_STRUCT || s.kind == SK_INTERFACE || s.kind == SK_ENUM {
+            var i: i64 = 0
+            while i < d.syms.size() {
+                val ci = d.syms.get(i)
+                val cs = self.w.sym(ci)
+                if cs.alive && cs.owner == s.name && cs.line >= s.line && cs.line <= s.endLine {
+                    self.addDocumentSymbol(j, kids, d, ci)
+                }
+                i = i + 1
+            }
+        }
+        j.put(o, "children", kids)
+    }
+
+    @no_raii
+    fun workspaceSymbol(req: Json, idn: i64, params: i64): void {
+        val query = ws.lowerText(req.getString(params, "query", ""))
+        val j = Json()
+        val arr = j.arrayValue()
+        var count: i64 = 0
+        var i: i64 = 0
+        while i < self.w.syms.size() && count < 300 {
+            val s = self.w.syms.get(i)
+            if s.alive {
+                if query.length() == 0 || ws.containsText(ws.lowerText(s.name), query) {
+                    val o = j.objectValue()
+                    j.add(arr, o)
+                    j.putString(o, "name", s.name)
+                    j.putInt(o, "kind", s.kind)
+                    j.putString(o, "containerName", containerName(analysis.targetFromSym(self.w, i)))
+                    val loc = j.objectValue()
+                    j.putString(loc, "uri", s.uri)
+                    j.put(loc, "range", jtargetRange(j, self.w, analysis.targetFromSym(self.w, i)))
+                    j.put(o, "location", loc)
+                    count = count + 1
+                }
+            }
+            i = i + 1
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun completion(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = self.field(params, "position", req)
+        val line = req.getInt(pos, "line", 0)
+        val ch = req.getInt(pos, "character", 0)
+        val d = self.w.docAt(uri)
+        val j = Json()
+        val arr = j.arrayValue()
+        val seen = HashMap<str, i64>()
+
+        val lt = self.w.lineText(d, line)
+        val bc = self.w.utf16ToByte(lt, ch)
+        var prefix = ""
+        if bc <= lt.length() { prefix = lt.substring(0, bc) }
+        val trimmed = ws.trimText(prefix)
+        if trimmed.startsWith("import") {
+            val mods = self.w.moduleNames()
+            var mi: i64 = 0
+            while mi < mods.size() {
+                addCompletion(j, arr, mods.get(mi), SK_MODULE, "module", "", 1, "0_" + mods.get(mi))
+                mi = mi + 1
+            }
+            sendResult(req, idn, j.compact())
+            ret
+        }
+
+        var lastChar = 0
+        var k = prefix.length()
+        while k > 0 && (prefix.at(k - 1) == 32 || prefix.at(k - 1) == 9) { k = k - 1 }
+        if k > 0 { lastChar = prefix.at(k - 1) }
+        if lastChar == 46 {
+            val owner = receiverTypeBeforeDot(self.w, d, line, ch)
+            if owner.length() > 0 {
+                val members = analysis.membersOf(self.w, owner)
+                var mi: i64 = 0
+                while mi < members.size() {
+                    addSymbolCompletion(j, arr, seen, self.w.sym(members.get(mi)))
+                    mi = mi + 1
+                }
+                sendResult(req, idn, j.compact())
+                ret
+            }
+        }
+
+        val fn = analysis.enclosingFunction(self.w, d, line)
+        val locals = analysis.localsOf(self.w, d, fn, line)
+        var li: i64 = 0
+        while li < locals.size() {
+            val t = locals.get(li)
+            if !seen.containsKey(t.name) {
+                seen.put(t.name, 1)
+                addCompletion(j, arr, t.name, SK_VARIABLE, t.sig, "", 1, "0_" + t.name)
+            }
+            li = li + 1
+        }
+
+        var i: i64 = 0
+        while i < d.syms.size() {
+            val s = self.w.sym(d.syms.get(i))
+            if s.alive && s.owner.length() == 0 { addSymbolCompletion(j, arr, seen, s) }
+            i = i + 1
+        }
+        i = 0
+        while i < d.imports.size() {
+            val imp = d.imports.get(i)
+            var si = self.w.firstByModule(imp)
+            while si >= 0 {
+                val s = self.w.sym(si)
+                if s.alive && s.owner.length() == 0 { addSymbolCompletion(j, arr, seen, s) }
+                si = s.nextModule
+            }
+            i = i + 1
+        }
+
+        val words = List<str>()
+        words.add("module"); words.add("import"); words.add("pub"); words.add("priv")
+        words.add("fun"); words.add("class"); words.add("struct"); words.add("interface")
+        words.add("enum"); words.add("const"); words.add("val"); words.add("var")
+        words.add("alias"); words.add("type"); words.add("comptime"); words.add("embed")
+        words.add("bind"); words.add("ext"); words.add("data"); words.add("if")
+        words.add("else"); words.add("while"); words.add("for"); words.add("in")
+        words.add("do"); words.add("break"); words.add("continue"); words.add("return")
+        words.add("ret"); words.add("when"); words.add("is"); words.add("null")
+        words.add("true"); words.add("false"); words.add("self"); words.add("this")
+        words.add("super"); words.add("override"); words.add("must"); words.add("inline")
+        words.add("static"); words.add("abstract"); words.add("final"); words.add("extends")
+        words.add("implements"); words.add("del"); words.add("default"); words.add("from")
+        words.add("try"); words.add("catch"); words.add("finally"); words.add("throw")
+        i = 0
+        while i < words.size() { addKeyword(j, arr, seen, words.get(i)); i = i + 1 }
+
+        val types = List<str>()
+        types.add("i8"); types.add("i16"); types.add("i32"); types.add("i64")
+        types.add("u8"); types.add("u16"); types.add("u32"); types.add("u64")
+        types.add("f32"); types.add("f64"); types.add("bool"); types.add("void")
+        types.add("char"); types.add("str"); types.add("ptr"); types.add("cstr")
+        i = 0
+        while i < types.size() { addType(j, arr, seen, types.get(i)); i = i + 1 }
+
+        appendSnippets(j, arr)
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun signatureHelp(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = self.field(params, "position", req)
+        val line = req.getInt(pos, "line", 0)
+        val ch = req.getInt(pos, "character", 0)
+        val d = self.w.docAt(uri)
+        val lt = self.w.lineText(d, line)
+        val bc = self.w.utf16ToByte(lt, ch)
+        val last = lastTokenBefore(self.w, d, line, bc)
+        if last < 0 { sendResult(req, idn, "null"); ret }
+        var open = -1
+        var depth: i64 = 0
+        var i = last
+        while i >= 0 {
+            val t = d.toks.text(i)
+            if t == ")" { depth = depth + 1 }
+            else if t == "(" {
+                if depth == 0 { open = i; break }
+                depth = depth - 1
+            }
+            i = i - 1
+        }
+        if open <= 0 { sendResult(req, idn, "null"); ret }
+        var commas: i64 = 0
+        depth = 0
+        i = open + 1
+        while i <= last {
+            val t = d.toks.text(i)
+            if t == "(" || t == "[" || t == "{" { depth = depth + 1 }
+            else if t == ")" || t == "]" || t == "}" { if depth > 0 { depth = depth - 1 } }
+            else if t == "," && depth == 0 { commas = commas + 1 }
+            i = i + 1
+        }
+        val callee = open - 1
+        if callee < 0 { sendResult(req, idn, "null"); ret }
+        val name = d.toks.text(callee)
+        var si: i64 = -1
+        if callee >= 2 && (d.toks.text(callee - 1) == "." || d.toks.text(callee - 1) == "?.") {
+            val prefix = d.toks.text(callee - 2)
+            si = analysis.findQualified(self.w, d, prefix, name)
+            if si < 0 {
+                val fn = analysis.enclosingFunction(self.w, d, line)
+                val env = analysis.buildEnv(self.w, d, fn, line)
+                val owner = baseType(typeOfToken(self.w, d, callee - 2, fn, env))
+                si = analysis.findMember(self.w, owner, name)
+            }
+        } else {
+            si = analysis.findInDoc(self.w, d, name)
+        }
+        if si < 0 { sendResult(req, idn, "null"); ret }
+        var t = analysis.targetFromSym(self.w, si)
+        var ci: i64 = -1
+        if t.params.size() == 0 && (t.kind == SK_CLASS || t.kind == SK_STRUCT || t.kind == SK_INTERFACE || t.kind == SK_ENUM) {
+            ci = analysis.findMember(self.w, t.name, t.name)
+            if ci >= 0 {
+                val cs = self.w.sym(ci)
+                if cs.kind == SK_CONSTRUCTOR {
+                    si = ci
+                    t = analysis.targetFromSym(self.w, si)
+                }
+            }
+        }
+        if t.params.size() == 0 { sendResult(req, idn, "null"); ret }
+        val j = Json()
+        val o = j.objectValue()
+        val sigs = j.arrayValue()
+        j.put(o, "signatures", sigs)
+        val sig = j.objectValue()
+        j.add(sigs, sig)
+        j.putString(sig, "label", symbolDetail(self.w, t))
+        val ps = j.arrayValue()
+        j.put(sig, "parameters", ps)
+        var pi: i64 = 0
+        while pi < t.params.size() {
+            val p = j.objectValue()
+            j.putString(p, "label", t.params.get(pi))
+            j.add(ps, p)
+            pi = pi + 1
+        }
+        var active = commas
+        if active >= t.params.size() { active = t.params.size() - 1 }
+        if active < 0 { active = 0 }
+        j.putInt(o, "activeSignature", 0)
+        j.putInt(o, "activeParameter", active)
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun formatting(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val d = self.w.docAt(uri)
+        val formatted = formatSinterWith(d.text, 4)
+        val j = Json()
+        val arr = j.arrayValue()
+        if formatted != d.text {
+            val edit = j.objectValue()
+            j.add(arr, edit)
+            val lines = self.w.computeLineStarts(d.text)
+            val lastLine = lines.size() - 1
+            val lt = self.w.lineText(d, lastLine)
+            j.put(edit, "range", jrange(j, 0, 0, lastLine, self.w.byteToUtf16(lt, lt.length())))
+            j.putString(edit, "newText", formatted)
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun rangeFormatting(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val range = self.field(params, "range", req)
+        val start = self.field(range, "start", req)
+        val end = self.field(range, "end", req)
+        val sl = req.getInt(start, "line", 0)
+        val el = req.getInt(end, "line", 0)
+        val d = self.w.docAt(uri)
+        val j = Json()
+        val arr = j.arrayValue()
+        var ln = sl
+        while ln <= el && ln < d.lineStarts.size() {
+            val raw = self.w.lineText(d, ln)
+            val clean = ws.trimRight(raw)
+            if clean != raw {
+                val e = j.objectValue()
+                j.add(arr, e)
+                j.put(e, "range", jbytesRange(j, self.w, d, ln, 0, raw.length()))
+                j.putString(e, "newText", clean)
+            }
+            ln = ln + 1
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun foldingRanges(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val d = self.w.docAt(uri)
+        val j = Json()
+        val arr = j.arrayValue()
+        val stack = List<i64>()
+        var i: i64 = 0
+        while i < d.toks.size() {
+            val t = d.toks.text(i)
+            if t == "{" { stack.add(d.toks.line(i) - 1) }
+            else if t == "}" && stack.size() > 0 {
+                val startLine = stack.removeLast()
+                val endLine = d.toks.line(i) - 1
+                if endLine > startLine {
+                    val o = j.objectValue()
+                    j.add(arr, o)
+                    j.putInt(o, "startLine", startLine)
+                    j.putInt(o, "endLine", endLine)
+                    j.putString(o, "kind", "region")
+                }
+            }
+            i = i + 1
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun documentLinks(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val d = self.w.docAt(uri)
+        val j = Json()
+        val arr = j.arrayValue()
+        var i: i64 = 0
+        while i < d.ast.size(0) {
+            val n = d.ast.child(0, i)
+            if d.ast.kind(n) == NodeKind.Import {
+                val mod = d.ast.text(n)
+                val mi = self.w.moduleIndexOf(mod)
+                if mi >= 0 {
+                    val md = self.w.docs.get(mi)
+                    val o = j.objectValue()
+                    j.add(arr, o)
+                    j.put(o, "range", jbytesRange(j, self.w, d, d.ast.line(n) - 1, d.ast.col(n) - 1, mod.length()))
+                    j.putString(o, "target", md.uri)
+                    j.putString(o, "tooltip", "import " + mod)
+                }
+            }
+            i = i + 1
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun callHierarchyPrepare(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = self.field(params, "position", req)
+        val d = self.w.docAt(uri)
+        val t = analysis.resolveTarget(self.w, d, req.getInt(pos, "line", 0), req.getInt(pos, "character", 0))
+        if t.name.length() == 0 || (t.kind != SK_FUNCTION && t.kind != SK_METHOD && t.kind != SK_CONSTRUCTOR) {
+            sendResult(req, idn, "null"); ret
+        }
+        val j = Json()
+        val arr = j.arrayValue()
+        j.add(arr, hierarchyItem(j, self.w, t))
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun callHierarchyIncoming(req: Json, idn: i64, params: i64): void {
+        val item = self.field(params, "item", req)
+        val name = req.getString(item, "name", "")
+        val uri = req.getString(item, "uri", "")
+        val sel = self.field(item, "selectionRange", req)
+        val start = self.field(sel, "start", req)
+        val line = req.getInt(start, "line", 0)
+        val si = findSymByLocation(self.w, uri, line, name)
+        val j = Json()
+        val arr = j.arrayValue()
+        if si < 0 { sendResult(req, idn, j.compact()); ret }
+        val groups = HashMap<str, i64>()
+        var di: i64 = 0
+        while di < self.w.docs.size() {
+            val d = self.w.docs.get(di)
+            if !d.deleted {
+                var ti: i64 = 0
+                while ti < d.toks.size() {
+                    if d.toks.kind(ti) == TokenKind.Ident && d.toks.text(ti) == name {
+                        val isDecl = d.uri == uri && d.toks.line(ti) - 1 == line
+                        val next = ti + 1 < d.toks.size() ? d.toks.text(ti + 1) : ""
+                        if !isDecl && next == "(" {
+                            val tl = d.toks.line(ti) - 1
+                            val from = enclosingFunctionTarget(self.w, d, tl)
+                            if from.name.length() > 0 {
+                                val key = from.uri + ":" + from.name + ":" + fromInt(from.line)
+                                var oi: i64 = -1
+                                if groups.containsKey(key) { oi = groups.get(key) }
+                                else {
+                                    oi = j.objectValue()
+                                    j.add(arr, oi)
+                                    j.put(oi, "from", hierarchyItem(j, self.w, from))
+                                    j.put(oi, "fromRanges", j.arrayValue())
+                                    groups.put(key, oi)
+                                }
+                                val ranges = j.get(oi, "fromRanges")
+                                j.add(ranges, jbytesRange(j, self.w, d, tl, d.toks.col(ti) - 1, name.length()))
+                            }
+                        }
+                    }
+                    ti = ti + 1
+                }
+            }
+            di = di + 1
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun callHierarchyOutgoing(req: Json, idn: i64, params: i64): void {
+        val item = self.field(params, "item", req)
+        val name = req.getString(item, "name", "")
+        val uri = req.getString(item, "uri", "")
+        val sel = self.field(item, "selectionRange", req)
+        val start = self.field(sel, "start", req)
+        val line = req.getInt(start, "line", 0)
+        val si = findSymByLocation(self.w, uri, line, name)
+        val j = Json()
+        val arr = j.arrayValue()
+        if si < 0 { sendResult(req, idn, j.compact()); ret }
+        val f = self.w.sym(si)
+        val d = self.w.docAt(f.uri)
+        val groups = HashMap<str, i64>()
+        var ti: i64 = 0
+        while ti < d.toks.size() {
+            val tl = d.toks.line(ti) - 1
+            if tl >= f.line && tl <= f.endLine && d.toks.kind(ti) == TokenKind.Ident {
+                val callee = d.toks.text(ti)
+                val next = ti + 1 < d.toks.size() ? d.toks.text(ti + 1) : ""
+                var prev = ""
+                if ti > 0 { prev = d.toks.text(ti - 1) }
+                if next == "(" && !isKeyword(callee) && prev != "fun" && prev != "class" && prev != "struct" {
+                    val ch = self.w.byteToUtf16(self.w.lineText(d, tl), d.toks.col(ti) - 1)
+                    val t = analysis.resolveTarget(self.w, d, tl, ch)
+                    if t.name.length() > 0 && (t.kind == SK_FUNCTION || t.kind == SK_METHOD || t.kind == SK_CONSTRUCTOR) {
+                        val key = t.uri + ":" + t.name + ":" + fromInt(t.line)
+                        var oi: i64 = -1
+                        if groups.containsKey(key) { oi = groups.get(key) }
+                        else {
+                            oi = j.objectValue()
+                            j.add(arr, oi)
+                            j.put(oi, "to", hierarchyItem(j, self.w, t))
+                            j.put(oi, "fromRanges", j.arrayValue())
+                            groups.put(key, oi)
+                        }
+                        val ranges = j.get(oi, "fromRanges")
+                        j.add(ranges, jbytesRange(j, self.w, d, tl, d.toks.col(ti) - 1, callee.length()))
+                    }
+                }
+            }
+            ti = ti + 1
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun typeHierarchyPrepare(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = self.field(params, "position", req)
+        val d = self.w.docAt(uri)
+        val t = analysis.resolveTarget(self.w, d, req.getInt(pos, "line", 0), req.getInt(pos, "character", 0))
+        if t.name.length() == 0 || (t.kind != SK_CLASS && t.kind != SK_STRUCT && t.kind != SK_INTERFACE && t.kind != SK_ENUM) {
+            sendResult(req, idn, "null"); ret
+        }
+        val j = Json()
+        val arr = j.arrayValue()
+        j.add(arr, hierarchyItem(j, self.w, t))
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun typeHierarchySupertypes(req: Json, idn: i64, params: i64): void {
+        val item = self.field(params, "item", req)
+        val name = req.getString(item, "name", "")
+        val uri = req.getString(item, "uri", "")
+        val sel = self.field(item, "selectionRange", req)
+        val start = self.field(sel, "start", req)
+        val line = req.getInt(start, "line", 0)
+        val si = findSymByLocation(self.w, uri, line, name)
+        val j = Json()
+        val arr = j.arrayValue()
+        if si >= 0 {
+            val s = self.w.sym(si)
+            var i: i64 = 0
+            while i < s.bases.size() {
+                val bt = baseType(s.bases.get(i))
+                val ti = analysis.findTypeInProject(self.w, bt, s.project)
+                if ti >= 0 { j.add(arr, hierarchyItem(j, self.w, analysis.targetFromSym(self.w, ti))) }
+                i = i + 1
+            }
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun typeHierarchySubtypes(req: Json, idn: i64, params: i64): void {
+        val item = self.field(params, "item", req)
+        val name = req.getString(item, "name", "")
+        val j = Json()
+        val arr = j.arrayValue()
+        var i: i64 = 0
+        while i < self.w.syms.size() {
+            val s = self.w.syms.get(i)
+            if s.alive && (s.kind == SK_CLASS || s.kind == SK_STRUCT || s.kind == SK_INTERFACE) {
+                var b: i64 = 0
+                var hit = false
+                while b < s.bases.size() {
+                    if baseType(s.bases.get(b)) == name { hit = true }
+                    b = b + 1
+                }
+                if hit { j.add(arr, hierarchyItem(j, self.w, analysis.targetFromSym(self.w, i))) }
+            }
+            i = i + 1
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun implementation(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val pos = self.field(params, "position", req)
+        val d = self.w.docAt(uri)
+        val t = analysis.resolveTarget(self.w, d, req.getInt(pos, "line", 0), req.getInt(pos, "character", 0))
+        val j = Json()
+        val arr = j.arrayValue()
+        if t.name.length() > 0 {
+            var i: i64 = 0
+            while i < self.w.syms.size() {
+                val s = self.w.syms.get(i)
+                if s.alive && (s.kind == SK_CLASS || s.kind == SK_STRUCT) {
+                    var b: i64 = 0
+                    while b < s.bases.size() {
+                        if baseType(s.bases.get(b)) == t.name {
+                            j.add(arr, jlocation(j, self.w, analysis.targetFromSym(self.w, i)))
+                            break
+                        }
+                        b = b + 1
+                    }
+                }
+                i = i + 1
+            }
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun semanticTokens(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val d = self.w.docAt(uri)
+        val j = Json()
+        val data = j.arrayValue()
+        val o = j.objectValue()
+        j.put(o, "data", data)
+        if d.uri.length() == 0 { sendResult(req, idn, j.compact()); ret }
+        var prevLine: i64 = 0
+        var prevCol: i64 = 0
+        var ti: i64 = 0
+        while ti < d.toks.size() {
+            val k = d.toks.kind(ti)
+            var tokenType: i64 = -1
+            if k == TokenKind.Ident {
+                val word = d.toks.text(ti)
+                if isKeyword(word) { tokenType = 13 }
+                else {
+                    val line = d.toks.line(ti) - 1
+                    val ch = self.w.byteToUtf16(self.w.lineText(d, line), d.toks.col(ti) - 1)
+                    tokenType = self.semTokenKind(d, line, ch)
+                }
+            } else if k == TokenKind.Integer || k == TokenKind.Float { tokenType = 16 }
+            else if k == TokenKind.String || k == TokenKind.Char { tokenType = 15 }
+            if tokenType >= 0 {
+                val text = d.toks.text(ti)
+                if text.indexOf("\n") < 0 && text.indexOf("\r") < 0 {
+                    val line = d.toks.line(ti) - 1
+                    val lt = self.w.lineText(d, line)
+                    val start = self.w.byteToUtf16(lt, d.toks.col(ti) - 1)
+                    val len = self.w.byteToUtf16(lt, d.toks.col(ti) - 1 + text.length()) - start
+                    if len > 0 {
+                        var dl = line - prevLine
+                        var ds = start
+                        if dl == 0 { ds = start - prevCol }
+                        j.addInt(data, dl)
+                        j.addInt(data, ds)
+                        j.addInt(data, len)
+                        j.addInt(data, tokenType)
+                        j.addInt(data, 0)
+                        prevLine = line
+                        prevCol = start
+                    }
+                }
+            }
+            ti = ti + 1
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun docDiagnostic(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val d = self.w.docAt(uri)
+        val il = analysis.analyze(self.w, d)
+        val j = Json()
+        val o = j.objectValue()
+        j.putString(o, "kind", "full")
+        j.put(o, "items", jdiagnostics(j, self.w, d, il))
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun workspaceDiagnostic(req: Json, idn: i64, params: i64): void {
+        val j = Json()
+        val o = j.objectValue()
+        val items = j.arrayValue()
+        j.put(o, "items", items)
+        var i: i64 = 0
+        while i < self.w.docs.size() {
+            val d = self.w.docs.get(i)
+            if !d.deleted {
+                val il = analysis.analyze(self.w, d)
+                if il.size() > 0 {
+                    val it = j.objectValue()
+                    j.add(items, it)
+                    j.putString(it, "uri", d.uri)
+                    j.putInt(it, "version", d.version)
+                    j.put(it, "diagnostics", jdiagnostics(j, self.w, d, il))
+                }
+            }
+            i = i + 1
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun executeCommand(req: Json, idn: i64, params: i64): void {
+        val cmd = req.getString(params, "command", "")
+        if cmd == "sinter.reindex" {
+            self.clearSemCache()
+            self.w.reset()
+            self.scanAsync()
+            sendResult(req, idn, "\"" + fromInt(self.w.fileCount) + " files indexed\"")
+            ret
+        }
+        if cmd == "sinter.stats" {
+            var alive: i64 = 0
+            var i: i64 = 0
+            while i < self.w.syms.size() {
+                if self.w.syms.get(i).alive { alive = alive + 1 }
+                i = i + 1
+            }
+            sendResult(req, idn, "\"" + fromInt(self.w.fileCount) + " files, " + fromInt(alive) + " symbols, " + fromInt(self.w.roots.size()) + " roots\"")
+            ret
+        }
+        sendResult(req, idn, "null")
+    }
+
+    @no_raii
+    fun didChange(req: Json, params: i64, uri: str): void {
+        self.clearSemCache()
+        val d = self.w.docAt(uri)
+        if d.uri.length() == 0 { ret }
+        val changes = self.field(params, "contentChanges", req)
+        val version = req.getInt(params, "version", d.version)
+        var text = d.text
+        var i: i64 = 0
+        while i < req.size(changes) {
+            val ch = req.indexAt(changes, i)
+            val full = req.getString(ch, "text", "")
+            val rng = self.field(ch, "range", req)
+            if rng < 0 {
+                text = full
+                d.text = text
+                d.lineStarts = self.w.computeLineStarts(text)
+            } else {
+                val s = self.field(rng, "start", req)
+                val e = self.field(rng, "end", req)
+                val so = self.w.byteOffset(d, req.getInt(s, "line", 0), req.getInt(s, "character", 0))
+                val eo = self.w.byteOffset(d, req.getInt(e, "line", 0), req.getInt(e, "character", 0))
+                if so <= eo && eo <= text.length() {
+                    text = text.substring(0, so) + full + text.substring(eo, text.length())
+                    d.text = text
+                    d.lineStarts = self.w.computeLineStarts(text)
+                }
+            }
+            i = i + 1
+        }
+        self.w.changeDoc(uri, text, version)
+        publishDiagnostics(self.w, uri)
+    }
+
+    @no_raii
+    fun watchedFiles(req: Json, params: i64): void {
+        self.clearSemCache()
+        val changes = self.field(params, "changes", req)
+        var i: i64 = 0
+        while i < req.size(changes) {
+            val c = req.indexAt(changes, i)
+            val uri = req.getString(c, "uri", "")
+            val typ = req.getInt(c, "type", 1)
+            if typ == 3 {
+                self.w.deleteDoc(uri)
+            } else if uri.endsWith(".sinter") || uri.endsWith(".sinterlib") {
+                val p = ws.uriToPath(uri)
+                self.w.addFile(p, self.w.projectOf(p))
+            }
+            i = i + 1
+        }
+        self.w.rebuildMaps()
+    }
+
+    @no_raii
     fun handle(msg: str): void {
         val req = Json()
         if !req.parse(msg) { ret }
@@ -235,60 +1644,110 @@ pub class Server {
         if method.length() == 0 { ret }
         val idn = self.field(root, "id", req)
         val isReq = idn >= 0
-        if method == "initialize" {
-            val caps = "{\"capabilities\":{\"textDocumentSync\":1,\"documentSymbolProvider\":true,\"hoverProvider\":true}}"
-            if isReq { send(responseResult(req, idn, caps)) }
-            ret
-        }
+        val params = self.field(root, "params", req)
+
+        if method == "initialize" { self.initialize(req, idn, params); ret }
         if method == "initialized" { ret }
         if method == "shutdown" {
-            if isReq { send(responseResult(req, idn, "null")) }
+            if isReq { sendResult(req, idn, "null") }
             ret
         }
         if method == "exit" { self.running = false; ret }
+        if method == "$/cancelRequest" { ret }
+        if method == "workspace/didChangeConfiguration" { ret }
+        if method == "workspace/didChangeWatchedFiles" { self.watchedFiles(req, params); ret }
+        if method == "workspace/symbol" {
+            if isReq { self.workspaceSymbol(req, idn, params) }
+            ret
+        }
+        if method == "workspace/diagnostic" {
+            if isReq { self.workspaceDiagnostic(req, idn, params) }
+            ret
+        }
+        if method == "workspace/executeCommand" {
+            if isReq { self.executeCommand(req, idn, params) }
+            ret
+        }
 
-        val params = self.field(root, "params", req)
         val td = self.field(params, "textDocument", req)
         val uri = req.getString(td, "uri", "")
-
+        val isC = self.cstate.has(uri) || self.cstate.isCName(uri)
+        if isC {
+            if method == "textDocument/didOpen" {
+                val text = req.getString(td, "text", "")
+                val version = req.getInt(td, "version", 1)
+                self.cstate.update(uri, text, version)
+                self.cstate.publish(uri)
+                ret
+            }
+            if method == "textDocument/didChange" {
+                val d = self.cstate.at(uri)
+                val changes = self.field(params, "contentChanges", req)
+                val text = csrv.applyChanges(d.text, changes, req)
+                val version = req.getInt(params, "version", d.version + 1)
+                self.cstate.update(uri, text, version)
+                self.cstate.publish(uri)
+                ret
+            }
+            if method == "textDocument/didSave" {
+                val text = req.getString(params, "text", "")
+                val d = self.cstate.at(uri)
+                if text.length() > 0 { self.cstate.update(uri, text, d.version) }
+                self.cstate.publish(uri)
+                ret
+            }
+            if method == "textDocument/didClose" { self.cstate.close(uri); ret }
+            if method == "textDocument/documentSymbol" { if isReq { self.cstate.documentSymbol(req, idn, params) }; ret }
+            if method == "textDocument/hover" { if isReq { self.cstate.hover(req, idn, params) }; ret }
+            if method == "textDocument/definition" { if isReq { self.cstate.definition(req, idn, params) }; ret }
+            if method == "textDocument/references" { if isReq { self.cstate.references(req, idn, params) }; ret }
+            if method == "textDocument/completion" { if isReq { self.cstate.completion(req, idn, params) }; ret }
+            if method == "textDocument/diagnostic" { if isReq { self.cstate.diagnostic(req, idn, params) }; ret }
+        }
         if method == "textDocument/didOpen" {
             val text = req.getString(td, "text", "")
-            self.docs.put(uri, text)
-            self.analyzeAndPublish(uri, text)
+            val version = req.getInt(td, "version", 1)
+            self.w.openDoc(uri, text, version)
+            publishDiagnostics(self.w, uri)
             ret
         }
-        if method == "textDocument/didChange" {
-            val changes = self.field(params, "contentChanges", req)
-            var text = ""
-            if changes >= 0 && req.size(changes) > 0 {
-                val c0 = req.indexAt(changes, 0)
-                text = req.getString(c0, "text", "")
-            }
-            self.docs.put(uri, text)
-            self.analyzeAndPublish(uri, text)
-            ret
-        }
+        if method == "textDocument/didChange" { self.didChange(req, params, uri); ret }
         if method == "textDocument/didSave" {
-            val text = self.docs.get(uri)
-            self.analyzeAndPublish(uri, text)
+            val text = req.getString(params, "text", "")
+            if text.length() > 0 { self.w.changeDoc(uri, text, self.w.docAt(uri).version) }
+            publishDiagnostics(self.w, uri)
             ret
         }
-        if method == "textDocument/documentSymbol" {
-            val text = self.docs.get(uri)
-            if isReq { send(responseResult(req, idn, symbolResult(text))) }
-            ret
-        }
-        if method == "textDocument/hover" {
-            val text = self.docs.get(uri)
-            val pos = self.field(params, "position", req)
-            var line = req.getInt(pos, "line", 0)
-            var ch = req.getInt(pos, "character", 0)
-            if isReq { send(responseResult(req, idn, hoverResult(text, line, ch))) }
-            ret
-        }
-        if isReq { send(responseResult(req, idn, "null")) }
+        if method == "textDocument/didClose" { self.w.closeDoc(uri); ret }
+
+        if method == "textDocument/documentSymbol" { if isReq { self.documentSymbol(req, idn, params) }; ret }
+        if method == "textDocument/hover" { if isReq { self.hover(req, idn, params) }; ret }
+        if method == "textDocument/definition" { if isReq { self.definition(req, idn, params) }; ret }
+        if method == "textDocument/typeDefinition" { if isReq { self.typeDefinition(req, idn, params) }; ret }
+        if method == "textDocument/implementation" { if isReq { self.implementation(req, idn, params) }; ret }
+        if method == "textDocument/references" { if isReq { self.references(req, idn, params) }; ret }
+        if method == "textDocument/documentHighlight" { if isReq { self.highlight(req, idn, params) }; ret }
+        if method == "textDocument/prepareRename" { if isReq { self.prepareRename(req, idn, params) }; ret }
+        if method == "textDocument/rename" { if isReq { self.rename(req, idn, params) }; ret }
+        if method == "textDocument/completion" { if isReq { self.completion(req, idn, params) }; ret }
+        if method == "textDocument/signatureHelp" { if isReq { self.signatureHelp(req, idn, params) }; ret }
+        if method == "textDocument/formatting" { if isReq { self.formatting(req, idn, params) }; ret }
+        if method == "textDocument/rangeFormatting" { if isReq { self.rangeFormatting(req, idn, params) }; ret }
+        if method == "textDocument/foldingRange" { if isReq { self.foldingRanges(req, idn, params) }; ret }
+        if method == "textDocument/documentLink" { if isReq { self.documentLinks(req, idn, params) }; ret }
+        if method == "textDocument/semanticTokens/full" { if isReq { self.semanticTokens(req, idn, params) }; ret }
+        if method == "textDocument/diagnostic" { if isReq { self.docDiagnostic(req, idn, params) }; ret }
+        if method == "textDocument/prepareCallHierarchy" { if isReq { self.callHierarchyPrepare(req, idn, params) }; ret }
+        if method == "callHierarchy/incomingCalls" { if isReq { self.callHierarchyIncoming(req, idn, params) }; ret }
+        if method == "callHierarchy/outgoingCalls" { if isReq { self.callHierarchyOutgoing(req, idn, params) }; ret }
+        if method == "textDocument/prepareTypeHierarchy" { if isReq { self.typeHierarchyPrepare(req, idn, params) }; ret }
+        if method == "typeHierarchy/supertypes" { if isReq { self.typeHierarchySupertypes(req, idn, params) }; ret }
+        if method == "typeHierarchy/subtypes" { if isReq { self.typeHierarchySubtypes(req, idn, params) }; ret }
+
+        if isReq { sendResult(req, idn, "null") }
     }
 
+    @no_raii
     pub fun run(): void {
         while self.running {
             resetCleanup()

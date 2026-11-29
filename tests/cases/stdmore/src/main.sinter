@@ -1,0 +1,35 @@
+module more
+import std
+import std.complex
+import std.geometry
+import std.bitset
+import std.hash
+import std.csv
+import std.url
+import std.uuid
+import std.queue
+import std.algorithm
+import std.vector
+
+fun main(): void {
+    val z = Complex(3.0, 4.0) + Complex(1.0, 2.0)
+    println(z.abs())
+    val a = Vec2(1.0, 2.0) + Vec2(3.0, 4.0)
+    println(a.dot(Vec2(1.0, 1.0)))
+    val v: u64 = bitSet(0u64, 3)
+    println(bitTest(v, 3))
+    println(popcount(v))
+    println(fnv1a("hello"))
+    val csv = parseCsv("name,age\nada,36\n")
+    println(csv.rowCount())
+    println(csv.cell(1, 1))
+    val u = parseUrl("https://example.com:8080/a/b?x=1#top")
+    println(u.host)
+    println(u.port)
+    println(uuidV4(42))
+    val q = IntQueue()
+    q.push(1); q.push(2)
+    println(q.pop())
+    println(iotaI64(4).toString())
+    println(prefixSumsI64(iotaI64(4)).toString())
+}

@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.queue` — FIFO queues and LIFO stacks over typed dynamic arrays.
+//
+//     import std.queue
+//
+//     val q = IntQueue()
+//     q.push(1); q.push(2)
+//     println(q.pop())   // 1
+module std.queue
+
+import std
+import std.list
+
+pub class IntQueue {
+    var data: List<i64>
+    var head: i64
+
+    IntQueue() {
+        self.data = List<i64>()
+        self.head = 0
+    }
+
+    pub fun push(v: i64): void => self.data.add(v)
+    pub fun pop(): i64 {
+        if self.isEmpty() { ret 0 }
+        val v = self.data.get(self.head)
+        self.head = self.head + 1
+        if self.head >= 64 && self.head * 2 >= self.data.size() {
+            val rest = List<i64>()
+            var i: i64 = self.head
+            while i < self.data.size() { rest.add(self.data.get(i)); i = i + 1 }
+            self.data = rest
+            self.head = 0
+        }
+        ret v
+    }
+    pub fun front(): i64 => self.isEmpty() ? 0 : self.data.get(self.head)
+    pub fun size(): i64 => self.data.size() - self.head
+    pub fun isEmpty(): bool => self.size() <= 0
+
+    pub fun clear(): void {
+        self.data.clear()
+        self.head = 0
+    }
+}
+
+pub class StrQueue {
+    var data: List<str>
+    var head: i64
+
+    StrQueue() {
+        self.data = List<str>()
+        self.head = 0
+    }
+
+    pub fun push(v: str): void => self.data.add(v)
+    pub fun pop(): str {
+        if self.isEmpty() { ret "" }
+        val v = self.data.get(self.head)
+        self.head = self.head + 1
+        ret v
+    }
+    pub fun front(): str => self.isEmpty() ? "" : self.data.get(self.head)
+    pub fun size(): i64 => self.data.size() - self.head
+    pub fun isEmpty(): bool => self.size() <= 0
+    pub fun clear(): void {
+        self.data.clear()
+        self.head = 0
+    }
+}
+
+pub class IntStack {
+    var data: List<i64>
+    IntStack() { self.data = List<i64>() }
+    pub fun push(v: i64): void => self.data.add(v)
+    pub fun pop(): i64 => self.data.removeLast()
+    pub fun peek(): i64 => self.data.last()
+    pub fun size(): i64 => self.data.size()
+    pub fun isEmpty(): bool => self.data.isEmpty()
+}
+
+pub class StrStack {
+    var data: List<str>
+    StrStack() { self.data = List<str>() }
+    pub fun push(v: str): void => self.data.add(v)
+    pub fun pop(): str => self.data.removeLast()
+    pub fun peek(): str => self.data.last()
+    pub fun size(): i64 => self.data.size()
+    pub fun isEmpty(): bool => self.data.isEmpty()
+}

@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+//
+// Small self-hosted CMakeLists.txt reader.  It extracts the information a
+// Sinter package needs to integrate with an existing CMake project: targets,
+// include directories, link libraries, definitions and subdirectories.  It is
+// intentionally a reader, not a CMake implementation; conditional blocks are
+// skipped so host-specific branches never leak into a Sinter manifest.
+module cmak
+
+import std
+import std.file
+import std.list
+import std.string
+
+pub class CTarget {
+    var name: str
+    var kind: str
+    var sources: List<str>
+    var includes: List<str>
+    var libs: List<str>
+
+    CTarget(n: str, k: str) {
+        self.name = cloneText(n)
+        self.kind = cloneText(k)
+        self.sources = List<str>()
+        self.includes = List<str>()
+        self.libs = List<str>()
+    }
+}
+
+pub class CProject {
+    var name: str
+    var base: str
+    var targets: List<CTarget>
+    var includes: List<str>
+    var libs: List<str>
+    var subdirs: List<str>
+    var defs: List<str>
+    var varNames: List<str>
+    var varValues: List<str>
+
+    CProject(b: str) {
+        self.name = ""
+        self.base = cloneText(b)
+        self.targets = List<CTarget>()
+        self.includes = List<str>()
+        self.libs = List<str>()
+        self.subdirs = List<str>()
+        self.defs = List<str>()
+        self.varNames = List<str>()
+        self.varValues = List<str>()
+    }
+
+    @no_raii
+    fun varGet(k: str): str {
+        var i: i64 = 0
+        while i < self.varNames.size() {
+            if self.varNames.get(i) == k { ret self.varValues.get(i) }
+            i = i + 1
+        }
+        ret ""
+    }
+
+    @no_raii
+    fun varPut(k: str, v: str): void {
+        var i: i64 = 0
+        while i < self.varNames.size() {
+            if self.varNames.get(i) == k {
+                self.varValues.set(i, cloneText(v))
+                ret
+            }
+            i = i + 1
+        }
+        self.varNames.add(cloneText(k))
+        self.varValues.add(cloneText(v))
+    }
+
+    @no_raii
+    fun target(name: str): CTarget {
+        var i: i64 = 0
+        while i < self.targets.size() {
+            if self.targets.get(i).name == name { ret self.targets.get(i) }
+            i = i + 1
+        }
+        val t = CTarget(name, "unknown")
+        self.targets.add(t)
+        ret t
+    }
+}
+
+@no_raii
+fun lowerText(s: str): str {
+    val upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    val lower = "abcdefghijklmnopqrstuvwxyz"
+    var out = ""
+    var i: i64 = 0
+    while i < s.length() {
+        val ch = s.substring(i, i + 1)
+        val k = upper.indexOf(ch)
+        if k >= 0 { out = out + lower.substring(k, k + 1) }
+        else { out = out + ch }
+        i = i + 1
+    }
+    ret out
+}
+
+@no_raii
+fun trim(s: str): str {
+    var a: i64 = 0
+    var b: i64 = s.length()
+    while a < b && (s.at(a) == 32 || s.at(a) == 9 || s.at(a) == 13) { a = a + 1 }
+    while b > a && (s.at(b - 1) == 32 || s.at(b - 1) == 9 || s.at(b - 1) == 13) { b = b - 1 }
+    ret cloneText(s.substring(a, b))
+}
+
+@no_raii
+fun addUnique(xs: List<str>, s: str): void {
+    val v = trim(s)
+    if v.length() == 0 || v.indexOf("$<") >= 0 || xs.indexOf(v) >= 0 { ret }
+    xs.add(cloneText(v))
+}
+
+@no_raii
+fun joinPath(a: str, b: str): str {
+    if b.length() == 0 { ret cloneText(a) }
+    if b.startsWith("/") { ret cloneText(b) }
+    if a.length() == 0 { ret cloneText(b) }
+    if a.endsWith("/") { ret cloneText(a) + b }
+    ret cloneText(a) + "/" + b
+}
+
+@no_raii
+fun stripComment(line: str): str {
+    var quoted = false
+    var i: i64 = 0
+    while i < line.length() {
+        val c = line.at(i)
+        if c == 34 { quoted = !quoted }
+        else if c == 35 && !quoted { ret line.substring(0, i) }
+        i = i + 1
+    }
+    ret cloneText(line)
+}
+
+@no_raii
+fun splitArgs(s: str): List<str> {
+    val out = List<str>()
+    var quoted = false
+    var start: i64 = 0
+    var i: i64 = 0
+    while i <= s.length() {
+        val end = i == s.length()
+        val c = end ? 32 : s.at(i)
+        if c == 34 { quoted = !quoted }
+        if end || (!quoted && (c == 32 || c == 9)) {
+            val part = trim(s.substring(start, i))
+            if part.length() > 0 { out.add(cloneText(part)) }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    ret out
+}
+
+@no_raii
+fun expand(p: CProject, s: str): str {
+    var out = s + ""
+    var guard: i64 = 0
+    while guard < 8 {
+        val at = out.indexOf("$" + "{")
+        if at < 0 { ret cloneText(out) }
+        var close = -1
+        var ci = at + 2
+        while ci < out.length() {
+            if out.at(ci) == 125 { close = ci; break }
+            ci = ci + 1
+        }
+        if close < 0 { ret cloneText(out) }
+        val name = out.substring(at + 2, close)
+        var value = p.varGet(name)
+        if name == "CMAKE_CURRENT_SOURCE_DIR" { value = p.base }
+        else if name == "CMAKE_SOURCE_DIR" { value = p.base }
+        else if name == "CMAKE_CURRENT_LIST_DIR" { value = p.base }
+        if value.length() == 0 { ret cloneText(out) }
+        out = out.substring(0, at) + value + out.substring(close + 1, out.length())
+        guard = guard + 1
+    }
+    ret cloneText(out)
+}
+
+@no_raii
+fun resolve(p: CProject, s: str): str {
+    val v = expand(p, s)
+    if v.length() == 0 || v.startsWith("/") || v.indexOf("$" + "{") >= 0 || v.indexOf("$<") >= 0 { ret v }
+    ret joinPath(p.base, v)
+}
+
+@no_raii
+fun isSource(s: str): bool {
+    if s.endsWith(".c") || s.endsWith(".h") { ret true }
+    if s.endsWith(".cc") || s.endsWith(".cpp") || s.endsWith(".hpp") { ret true }
+    ret false
+}
+
+@no_raii
+fun isLinkFlag(s: str): bool {
+    if s == "PUBLIC" || s == "PRIVATE" || s == "INTERFACE" { ret false }
+    if s == "debug" || s == "optimized" || s == "general" { ret false }
+    ret true
+}
+
+@no_raii
+fun command(p: CProject, name: str, args: List<str>): void {
+    if name == "project" {
+        if args.size() > 0 { p.name = cloneText(args.get(0)) }
+        ret
+    }
+    if name == "set" {
+        if args.size() > 0 {
+            var v = ""
+            var i: i64 = 1
+            while i < args.size() {
+                if i > 1 { v = v + ";" }
+                v = v + expand(p, args.get(i))
+                i = i + 1
+            }
+            p.varPut(args.get(0), v)
+        }
+        ret
+    }
+    if name == "add_library" || name == "add_executable" {
+        if args.size() == 0 { ret }
+        val kind = name == "add_library" ? "static" : "exe"
+        val t = p.target(expand(p, args.get(0)))
+        t.kind = kind
+        var i: i64 = 0
+        while i < args.size() {
+            val a = expand(p, args.get(i))
+            if isSource(a) { addUnique(t.sources, resolve(p, a)) }
+            if a == "SHARED" || a == "MODULE" || a == "OBJECT" { t.kind = lowerText(a) }
+            i = i + 1
+        }
+        ret
+    }
+    if name == "add_subdirectory" {
+        if args.size() > 0 { addUnique(p.subdirs, resolve(p, args.get(0))) }
+        ret
+    }
+    if name == "include_directories" {
+        var i: i64 = 0
+        while i < args.size() { addUnique(p.includes, resolve(p, args.get(i))); i = i + 1 }
+        ret
+    }
+    if name == "target_include_directories" {
+        if args.size() < 2 { ret }
+        val t = p.target(expand(p, args.get(0)))
+        var i: i64 = 1
+        while i < args.size() {
+            val a = args.get(i)
+            if isLinkFlag(a) { addUnique(t.includes, resolve(p, a)); addUnique(p.includes, resolve(p, a)) }
+            i = i + 1
+        }
+        ret
+    }
+    if name == "link_libraries" {
+        var i: i64 = 0
+        while i < args.size() {
+            if isLinkFlag(args.get(i)) { addUnique(p.libs, expand(p, args.get(i))) }
+            i = i + 1
+        }
+        ret
+    }
+    if name == "target_link_libraries" {
+        if args.size() < 2 { ret }
+        val t = p.target(expand(p, args.get(0)))
+        var i: i64 = 1
+        while i < args.size() {
+            val a = expand(p, args.get(i))
+            if isLinkFlag(a) { addUnique(t.libs, a); addUnique(p.libs, a) }
+            i = i + 1
+        }
+        ret
+    }
+    if name == "add_definitions" || name == "target_compile_definitions" {
+        var i: i64 = name == "add_definitions" ? 0 : 1
+        while i < args.size() {
+            val a = expand(p, args.get(i))
+            if a.startsWith("-D") { addUnique(p.defs, a.substring(2, a.length())) }
+            else if isLinkFlag(a) && a.indexOf("=") >= 0 { addUnique(p.defs, a) }
+            i = i + 1
+        }
+        ret
+    }
+}
+
+/// Parse CMakeLists.txt text.  `base` is the directory holding the file.
+@no_raii
+pub fun parseCMakeText(text: str, base: str): CProject {
+    val p = CProject(base)
+    val lines = splitLines(text)
+    var pending = ""
+    var ifDepth: i64 = 0
+    var i: i64 = 0
+    while i < lines.size() {
+        var line = stripComment(lines.get(i))
+        if line.endsWith("\\") { pending = pending + trim(line.substring(0, line.length() - 1)) + " "; i = i + 1; continue }
+        line = pending + line
+        pending = ""
+        val open = line.indexOf("(")
+        if open < 0 { i = i + 1; continue }
+        val close = line.lastIndexOf(")")
+        if close <= open { i = i + 1; continue }
+        val name = lowerText(trim(line.substring(0, open)))
+        val args = splitArgs(line.substring(open + 1, close))
+        if name == "if" { ifDepth = ifDepth + 1; i = i + 1; continue }
+        if name == "endif" { ifDepth = ifDepth - 1; if ifDepth < 0 { ifDepth = 0 }; i = i + 1; continue }
+        if name == "else" || name == "elseif" { i = i + 1; continue }
+        if ifDepth == 0 { command(p, name, args) }
+        i = i + 1
+    }
+    ret p
+}
+
+@no_raii
+pub fun parseCMakeFile(path: str): CProject {
+    var base = path
+    val slash = path.lastIndexOf("/")
+    if slash >= 0 { base = path.substring(0, slash) }
+    if !std.file.exists(path) { ret CProject(base) }
+    ret parseCMakeText(std.file.readText(path), base)
+}
+
+@no_raii
+fun splitLines(text: str): List<str> {
+    val out = List<str>()
+    var start: i64 = 0
+    var i: i64 = 0
+    while i <= text.length() {
+        if i == text.length() || text.at(i) == 10 {
+            var end = i
+            if end > start && text.at(end - 1) == 13 { end = end - 1 }
+            out.add(cloneText(text.substring(start, end)))
+            start = i + 1
+        }
+        i = i + 1
+    }
+    ret out
+}
+
+@no_raii
+fun quote(s: str): str {
+    var out = "\""
+    var i: i64 = 0
+    while i < s.length() {
+        val c = s.at(i)
+        if c == 34 { out = out + "\\\"" }
+        else if c == 92 { out = out + "\\\\" }
+        else { out = out + s.substring(i, i + 1) }
+        i = i + 1
+    }
+    ret out + "\""
+}
+
+@no_raii
+fun arrayText(xs: List<str>): str {
+    var out = "["
+    var i: i64 = 0
+    while i < xs.size() {
+        if i > 0 { out = out + ", " }
+        out = out + quote(xs.get(i))
+        i = i + 1
+    }
+    ret out + "]"
+}
+
+/// Emit a `[link]` section suitable for appending to sinter.toml.
+@no_raii
+pub fun cmakeLink(p: CProject): str {
+    var out = "[link]\n"
+    if p.subdirs.size() > 0 { out = out + "subdirs = " + arrayText(p.subdirs) + "\n" }
+    if p.libs.size() > 0 { out = out + "libs = " + arrayText(p.libs) + "\n" }
+    if p.includes.size() > 0 { out = out + "includes = " + arrayText(p.includes) + "\n" }
+    if p.defs.size() > 0 { out = out + "defs = " + arrayText(p.defs) + "\n" }
+    ret out
+}
+
+@no_raii
+pub fun cmakeJson(p: CProject): str {
+    var out = "{\"name\":" + quote(p.name) + ",\"base\":" + quote(p.base)
+    out = out + ",\"targets\":["
+    var i: i64 = 0
+    while i < p.targets.size() {
+        if i > 0 { out = out + "," }
+        val t = p.targets.get(i)
+        out = out + "{\"name\":" + quote(t.name) + ",\"kind\":" + quote(t.kind)
+        out = out + ",\"sources\":" + arrayText(t.sources)
+        out = out + ",\"includes\":" + arrayText(t.includes)
+        out = out + ",\"libs\":" + arrayText(t.libs) + "}"
+        i = i + 1
+    }
+    out = out + "],\"includes\":" + arrayText(p.includes)
+    out = out + ",\"libs\":" + arrayText(p.libs)
+    out = out + ",\"subdirs\":" + arrayText(p.subdirs)
+    out = out + ",\"defs\":" + arrayText(p.defs) + "}"
+    ret out
+}

@@ -25,6 +25,8 @@ import std.list
 - `import std` 导入 prelude（基础类型、常用函数与 `println`）。
 - 非 prelude 模块必须显式导入，例如 `std.string`、`std.list`、`std.hashmap`、`algo.aes`。
 - 包路径由 `sinter.toml` 的 `path:` 依赖提供；仓库内统一使用相对路径。
+- 表达式语法支持半开区间 `..<`、Elvis `?:`、管道 `|>`、`is` / `in`、`++` / `--` 与 `?.` 成员访问；
+  `if` / `when` 也可作为表达式使用，`when` 对枚举做穷尽性检查。
 
 ### 变量与类型
 
@@ -165,7 +167,10 @@ interface Shape { fun area(): f64 }
 - `data class` 自动生成 `toString`、`equals`、`copy`、`copyWith` 与 `componentN`。
 - `class` 支持构造、析构、`self`/`this`、继承与虚表。
 - `struct` 的括号参数自动成为字段；当前后端按类处理。
-- `enum` 配合 `when` 使用；`pub` / `priv` 块设置默认可见性。
+- `enum` 配合 `when` 使用；`pub` / `priv` 块设置默认可见性，`priv module` 让整个模块只能被
+  同一 package 内的模块导入。
+- 非 `pub` 的函数与全局量在生成的 C 里是 `static`，不进入模块头；类型/枚举始终可被其他
+  模块引用（泛型实例化会命名别的模块的类）。
 - 泛型函数与泛型类在语义分析前单态化，零装箱、无运行时类型擦除。
 
 ```sinter
@@ -199,6 +204,9 @@ del early
 
 - `try` / `catch` / `finally` / `throw` 由后端展开为 C 控制流。
 - `~Name()` 析构函数在作用域结束时自动运行；`del x` 提前释放。
+- 析构函数幂等：生成的对象带 `__destroyed` 守卫，`del` 后重复释放不会二次 free。
+- 没有手写析构的类在释放前会自动销毁其拥有的字段；标了 `@borrow` 的字段只是别名，
+  不参与释放。
 - `@no_raii` 关闭自动析构；目前有基础重复删除与局部指针逃逸检查。
 
 ### C 互操作
@@ -224,22 +232,99 @@ bind C fun c_sqrt(x: f64): f64
 `std.core`、`std.string`、`std.math`、`std.text`、`std.arrays`、`std.box`、`std.pair`、
 `std.list`、`std.map`、`std.hashmap`、`std.option`、`std.result`、`std.io`、`std.file`、
 `std.filesystem`、`std.path`、`std.stream`、`std.env`、`std.memory`、`std.sys`、
-`std.thread`、`std.async`、`std.time`、`std.binary`、`std.random`、`std.algo`、`std.set`。
+`std.thread`、`std.async`、`std.time`、`std.debug`、`std.binary`、`std.random`、`std.algo`、`std.set`、
+`std.platform`、`std.vector`、`std.algorithm`、`std.json`、`std.toml`、`std.zip`、`std.aes`。
+其中 `std.vector` 提供 STL/Rust 风格的连续容器，`std.algorithm` 提供 map/filter/fold/
+sort/find/any/all 等算法；JSON / TOML / ZIP / AES 已并入 `std`，不再需要独立包。
 
-独立包位于 [`../packages/`](../packages/)：`algo`、`json`、`net`、`toml`、`zip`。
-它们通过相对 `path:` 依赖接入工程，详见
-[`SELFHOST_PACKAGES.md`](SELFHOST_PACKAGES.md)。
+`std.platform` 提供编译目标判断：`target()` 返回 `SINTER_TARGET`（交叉编译时）或空串，
+`os()` / `arch()` 返回规范化的 `windows|macos|linux|android|freebsd` 与
+`x86_64|aarch64|x86|arm`，还有 `isWindows()` / `isLinux()` / `isMacOS()` /
+`isAndroid()` / `isX86_64()` / `isAArch64()` 和 `name()`（如 `linux/x86_64`）。
+本机构建通过 C 预处理宏判断，交叉构建读取 `SINTER_TARGET`，无需在自己的
+`embed C` 里写 `#ifdef _WIN32`。
+
+`std.debug` 提供分级日志、作用域分组/计时、任意值/内存转储、计数器与断言辅助；
+`SINTER_DEBUG=debug`、`SINTER_DEBUG_PREFIX=app` 可在不修改代码时开关与加前缀：
+
+```sinter
+import std.debug
+setLevel(parseLevel("debug"))
+group("parse", fun (): void { debugValue("token", 42) })
+assertEqual(2 + 2, 4, "arithmetic")
+```
+
+标准库统一位于 [`../packages/std/`](../packages/std/)：原先独立的 `algo`、`json`、`net`、
+`toml`、`zip` 已以 `std.aes`、`std.json`、`std.net`、`std.toml`、`std.zip` 模块并入。
+工程只需一个相对 `path:` 依赖 `std`，详见 [`SELFHOST_PACKAGES.md`](SELFHOST_PACKAGES.md)。
+
+### 模板特化与反射
+
+Sinter 的泛型在编译期单态化，并支持 C++ 风格的显式特化：
+
+```sinter
+class Box<T>(val value: T) {
+    fun label(): str => "generic"
+}
+
+specialize class Box<i64>(val value: i64) {
+    fun label(): str => "i64-specialized"
+}
+
+val a = Box<i64>(7)     // 使用特化实现
+val b = Box<str>("hi")  // 使用泛型实现
+```
+
+类型名 `Box<i64>` 与特化类 `Box_i64` 在编译时对应同一个 mangled 名字，特化体替换泛型体生成。
+
+反射与直接打印：`println` 能直接输出 `class`、`struct`、`data class`、`enum` 与泛型容器实例；
+`typeName(x)` / `classOf(x)` 返回类型名，`describe(x)` / `toText(x)` 返回与 `println` 相同的文本。
+每个类型会生成 `__type_name` 元数据；枚举额外生成 case 名表。
+
+```sinter
+data class Point(val x: i64, val y: i64)
+enum Color { Red, Green }
+println(Point(3, 4))   // Point(x=3, y=4)
+println(Color.Green)   // Green
+println(typeName(Point(3, 4)))  // Point
+```
+
+### 运算符重载
+
+`operator fun` 可用于成员与 `ext fun`，支持 `+ - * / % == != < > <= >=`、
+`& | ^ << >>`、`=== !==`、一元 `- ! ~ +` 与下标 `get` / `set`：
+
+```sinter
+class Vec(val x: i64) {
+    operator fun plus(o: Vec): Vec => Vec(self.x + o.x)
+    operator fun get(i: i64): i64 => self.x + i
+    operator fun set(i: i64, v: i64): void { println(v) }
+}
+```
 
 ### 当前边界
 
-以下特性尚未由当前 C 后端实现，或只是解析但未参与检查：
+后端已补齐以下能力：
 
-- `..<` 半开区间、`?:` Elvis、`|>` 管道、`is` / `in` 表达式、`++` / `--`。
-- `?.` 短路、完整闭包捕获、`i128` / `u128`、`bind C struct`、运算符重载。
-- 完整空安全、所有权借用检查、`when` 穷尽性检查。
-- `when` / `if` 不是表达式；`struct` 按类处理；泛型约束 `must` 会被解析但暂不检查。
-- `0xFF` 当前会生成无效的 `0x,`，请使用 `0x1234` 等完整形式。
-- 不存在 `std.collections`；容器在 `std.box`、`std.list`、`std.map`、`std.hashmap`、`std.arrays`。
+- **完整闭包捕获**：lambda 自动捕获自由变量，按值复制到生成的静态捕获上下文；函数返回值支持函数指针类型。
+- **`i128` / `u128`**：映射到 `__int128` / `unsigned __int128`，字面量按 64 位十进制块降级，`println` / `print` 有专用重载。
+- **`bind C struct`**：声明按值布局的 C 结构体，支持字段访问、字面量构造和按值传参。
+- **运算符重载**：`operator fun` 提供 `plus` / `minus` / `times` / `div` / `rem` / `equals` 等命名，用于类成员与 `ext fun`。
+- **空安全**：`T?` 与 `?.` 短路成员访问、`!!` 解包；`del` 后的重复删除与局部指针逃逸会被诊断。
+- **值 / 引用语义分离**：`struct` 按值（栈上赋值、`.` 成员访问、无 RAII 删除），`class` 按引用（堆分配、`->` 成员访问、RAII）。
+- **枚举成员**：`enum` 可继承类型并声明 `(val name: String)` 形式的字段与成员函数，可像结构体一样使用。
+- 整数字面量支持 `0x` / `0b` / `0o`、`_` 分隔符和 `i8..i128` / `u8..u128` 类型后缀。
+
+仍未实现：
+
+- 借用检查器的完整生命周期推断（目前只做局部指针逃逸与重复删除检查）。
+- `std.collections`；容器在 `std.box`、`std.list`、`std.map`、`std.hashmap`、`std.arrays`。
+
+### 编译器与包管理融合
+
+编译器前端（`src/libs/compiler`）已内置于 `sinter`：`sinter build` / `emit-c`
+在进程内调用编译器，包解析与模块图不经过外部进程；`sinter compile` / `check` /
+`resolve` 子命令直接暴露编译能力。不再提供独立的 `sinterc` 可执行文件。
 
 ---
 
@@ -364,8 +449,11 @@ interface Shape { fun area(): f64 }
 `data class` generates `toString`, `equals`, `copy`, `copyWith` and `componentN`. `class` supports
 constructors, destructors, `self`/`this`, inheritance and vtables. `struct` fields come from the
 parenthesized parameters and are currently treated as a class. `enum` works with `when`;
-`pub`/`priv` blocks set default visibility. Generic functions and classes are monomorphized before
-semantic analysis: no boxing and no runtime type erasure.
+`pub`/`priv` blocks set default visibility; `priv module` restricts an entire module to importers in
+the same package. Non-`pub` functions and globals become C `static` and stay out of the module
+header, while types and enums are always nameable from other modules (generic instantiations name
+classes from other modules). Generic functions and classes are monomorphized before semantic
+analysis: no boxing and no runtime type erasure.
 
 ### Errors and resources
 
@@ -384,8 +472,11 @@ class Resource(val name: str) {
 ```
 
 `try`/`catch`/`finally`/`throw` are lowered to C control flow. `~Name()` runs at scope exit;
-`del x` releases early. `@no_raii` disables automatic destruction. Basic double-delete and
-local-pointer-escape checks are available.
+`del x` releases early. Destruction is idempotent: generated objects carry a `__destroyed` guard, so
+releasing twice never double-frees. A class without a user destructor destroys each owned field
+before freeing the object, and a field marked `@borrow` is a mere alias that is left alone.
+`@no_raii` disables automatic destruction. Basic double-delete and local-pointer-escape checks are
+available.
 
 ### C interop
 
@@ -410,21 +501,85 @@ bind C fun c_sqrt(x: f64): f64
 `std.math`, `std.text`, `std.arrays`, `std.box`, `std.pair`, `std.list`, `std.map`,
 `std.hashmap`, `std.option`, `std.result`, `std.io`, `std.file`, `std.filesystem`, `std.path`,
 `std.stream`, `std.env`, `std.memory`, `std.sys`, `std.thread`, `std.async`, `std.time`,
-`std.binary`, `std.random`, `std.algo`, `std.set`.
+`std.binary`, `std.debug`, `std.random`, `std.algo`, `std.set`, `std.platform`,
+`std.vector`, `std.algorithm`, `std.json`, `std.toml`, `std.zip`, `std.aes`.
+`std.vector` is an STL/Rust-style contiguous container; `std.algorithm` provides
+map/filter/fold/sort/find/any/all. JSON, TOML, ZIP and AES are now `std.*` modules.
 
-Standalone packages live in [`../packages/`](../packages/): `algo`, `json`, `net`, `toml`, `zip`.
-They are wired in through relative `path:` dependencies; see
-[`SELFHOST_PACKAGES.md`](SELFHOST_PACKAGES.md).
+`std.platform` exposes compile-target detection: `target()` returns `SINTER_TARGET`
+(cross builds) or `""`; `os()` / `arch()` return normalized
+`windows|macos|linux|android|freebsd` and `x86_64|aarch64|x86|arm`; helpers include
+`isWindows()`, `isLinux()`, `isMacOS()`, `isAndroid()`, `isX86_64()`, `isAArch64()`
+and `name()` (e.g. `linux/x86_64`). Host builds use C preprocessor macros, cross
+builds read `SINTER_TARGET`, so you no longer need `#ifdef _WIN32` in your own
+`embed C` blocks.
+
+`std.debug` adds leveled logging, scoped groups/timers, value and memory dumps,
+counters and assertion helpers. `SINTER_DEBUG=debug` and
+`SINTER_DEBUG_PREFIX=app` configure it without code changes:
+
+```sinter
+import std.debug
+setLevel(parseLevel("debug"))
+group("parse", fun (): void { debugValue("token", 42) })
+assertEqual(2 + 2, 4, "arithmetic")
+```
+
+The standard library is a single package at [`../packages/std/`](../packages/std/).
+The former standalone `algo`, `json`, `net`, `toml`, `zip` packages are now the
+`std.aes`, `std.json`, `std.net`, `std.toml`, `std.zip` modules. Projects need only
+one relative `path:` dependency on `std`; see [`SELFHOST_PACKAGES.md`](SELFHOST_PACKAGES.md).
+
+### Template specialization and reflection
+
+Generics are monomorphized and support C++-style explicit specialization:
+
+```sinter
+class Box<T>(val value: T) { fun label(): str => "generic" }
+specialize class Box<i64>(val value: i64) { fun label(): str => "i64-specialized" }
+```
+
+`Box<i64>` maps to the mangled name `Box_i64`, which is the specialized class.
+
+`println` prints class / struct / data class / enum / generic container instances directly.
+`typeName(x)` / `classOf(x)` return the type name; `describe(x)` / `toText(x)` return the
+same text as `println`. Every type emits `__type_name` metadata; enums also emit case names.
+
+### Operator overloading
+
+`operator fun` works on members and extensions: `+ - * / % == != < > <= >=`,
+`& | ^ << >>`, `=== !==`, unary `- ! ~ +` and index `get` / `set`.
 
 ### Current boundaries
 
-Not implemented by the current C backend, or parsed but not checked:
+The backend now covers:
 
-- `..<` half-open ranges, Elvis `?:`, pipe `|>`, `is`/`in` expressions, `++`/`--`.
-- `?.` short-circuiting, full closure capture, `i128`/`u128`, `bind C struct`, operator overloading.
-- Full null safety, ownership borrow checking and `when` exhaustiveness.
-- `when`/`if` are not expressions; `struct` is treated as a class; generic `must` constraints are
-  parsed but not enforced.
-- `0xFF` currently emits invalid `0x,`; use complete forms such as `0x1234`.
-- There is no `std.collections`; containers live in `std.box`, `std.list`, `std.map`,
-  `std.hashmap` and `std.arrays`.
+- **Full closure capture**: lambdas capture free variables by value into a static context;
+  function-typed return values are emitted as nested C function pointers.
+- **`i128` / `u128`**: lowered to `__int128` / `unsigned __int128`, with portable decimal
+  literal decomposition and dedicated `println` / `print` overloads.
+- **`bind C struct`**: by-value C struct layout, field access, literal construction and
+  by-value argument passing.
+- **Operator overloading**: `operator fun` with `plus` / `minus` / `times` / `div` / `rem` /
+  `equals` conventions, on members and extensions.
+- **Null safety**: `T?`, short-circuiting `?.` member access, `!!`, and diagnostics for
+  double `del` and local pointer escapes.
+- **Value/reference split**: `struct` is by value (stack assignment, `.` access, no RAII),
+  `class` is by reference (heap, `->` access, RAII).
+- **Enum members**: enums may inherit a type and declare `(val name: String)` fields and
+  member functions, usable like structs.
+- Integer literals support `0x` / `0b` / `0o`, `_` separators and `i8..i128` / `u8..u128` suffixes.
+
+Still not implemented:
+
+- Full lifetime inference for the borrow checker (only local pointer escapes and double
+  deletes are diagnosed).
+- `std.collections`; containers live in `std.box`, `std.list`, `std.map`, `std.hashmap`
+  and `std.arrays`.
+
+### Compiler and package manager fusion
+
+The compiler front-end (`src/libs/compiler`) is embedded in `sinter`. `sinter build` /
+`emit-c` call the compiler in-process so package resolution and the module graph never cross
+a process boundary. The `compile` / `check` / `resolve` subcommands expose the compiler
+directly. There is no separate `sinterc` executable.

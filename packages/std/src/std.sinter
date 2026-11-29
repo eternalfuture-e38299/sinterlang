@@ -3,6 +3,18 @@
 
 module std
 
+embed C header {
+    // i128/u128 是编译器扩展，不是 ISO C。`__extension__` 让
+    // `-std=c17 -pedantic-errors` 放行，`__SIZEOF_INT128__` 保证不支持
+    // 128 位整数的编译器（MSVC、部分 32 位目标）连声明都不会看到。
+    #if defined(__SIZEOF_INT128__)
+    __extension__ typedef __int128 sinter_i128;
+    __extension__ typedef unsigned __int128 sinter_u128;
+    sinter_string sinter_i128_str(sinter_i128 v);
+    sinter_string sinter_u128_str(sinter_u128 v);
+    #endif
+}
+
 import std.file
 import std.filesystem
 import std.hashmap
@@ -103,6 +115,34 @@ embed C {
     static inline void sinter_print_cstr(const char* s) { sinter_print(s); }
     static inline void sinter_println_cstr(const char* s) { sinter_println(s); }
 
+    #if defined(__SIZEOF_INT128__)
+    sinter_string sinter_i128_str(sinter_i128 v) {
+        char buf[48];
+        char tmp[48];
+        int n = 0;
+        int m = 0;
+        sinter_u128 u;
+        int neg = v < 0;
+        if (neg) u = (sinter_u128)(-(v + 1)) + 1u;
+        else u = (sinter_u128)v;
+        if (neg) buf[n++] = '-';
+        do { tmp[m++] = (char)('0' + (int)(u % 10u)); u /= 10u; } while (u);
+        while (m > 0) buf[n++] = tmp[--m];
+        return sinter_string_from_buf(buf, n);
+    }
+
+    sinter_string sinter_u128_str(sinter_u128 v) {
+        char buf[48];
+        char tmp[48];
+        int n = 0;
+        int m = 0;
+        sinter_u128 u = v;
+        do { tmp[m++] = (char)('0' + (int)(u % 10u)); u /= 10u; } while (u);
+        while (m > 0) buf[n++] = tmp[--m];
+        return sinter_string_from_buf(buf, n);
+    }
+    #endif
+
     static inline int64_t sinter_int_min(int64_t a, int64_t b) { return a < b ? a : b; }
     static inline int64_t sinter_int_max(int64_t a, int64_t b) { return a > b ? a : b; }
     static inline int64_t sinter_int_abs(int64_t x) { return x < 0 ? -x : x; }
@@ -118,39 +158,37 @@ embed C {
     static inline double sinter_round(double x) { return round(x); }
 }
 
-pub {
-        pub fun println[std_println_int](v: i64): void { sinter_println_int(v) }
-        pub fun println[std_println_float](v: f64): void { sinter_println_float(v) }
-        pub fun println[std_println_bool](v: bool): void { sinter_println_bool(v) }
-        pub fun println[std_println_cstr](s: cstr): void { sinter_println_cstr(s) }
-        pub fun println[std_println_any](v: Any): void { sinter_println_str(v.toString()) }
-        pub fun println[std_println_str](s: str): void { sinter_println_str(s) }
-        pub fun eprintln[std_eprintln_str](s: str): void { sinter_eprintln_str(s) }
+pub fun println[std_println_int](v: i64): void { sinter_println_int(v) }
+pub fun println[std_println_float](v: f64): void { sinter_println_float(v) }
+pub fun println[std_println_bool](v: bool): void { sinter_println_bool(v) }
+pub fun println[std_println_cstr](s: cstr): void { sinter_println_cstr(s) }
+pub fun println[std_println_any](v: Any): void { sinter_println_str(v.toString()) }
+pub fun println[std_println_str](s: str): void { sinter_println_str(s) }
+pub fun eprintln[std_eprintln_str](s: str): void { sinter_eprintln_str(s) }
 
-        // Compat with the old API: early 1.0 used printlnInt / printlnFloat / printlnBool / printlnAny.
-        // New code should use the println overloads; the old names remain so existing projects need no changes.
-        pub fun printlnInt[std_println_int_compat](v: i64): void => println(v)
-        pub fun printlnFloat[std_println_float_compat](v: f64): void => println(v)
-        pub fun printlnBool[std_println_bool_compat](v: bool): void => println(v)
-        pub fun printlnAny[std_println_any_compat](v: Any): void => println(v.toString())
+// Compat with the old API: early 1.0 used printlnInt / printlnFloat / printlnBool / printlnAny.
+// New code should use the println overloads; the old names remain so existing projects need no changes.
+pub fun printlnInt[std_println_int_compat](v: i64): void => println(v)
+pub fun printlnFloat[std_println_float_compat](v: f64): void => println(v)
+pub fun printlnBool[std_println_bool_compat](v: bool): void => println(v)
+pub fun printlnAny[std_println_any_compat](v: Any): void => println(v.toString())
 
-        /// Runtime error: prints `panic: message` then aborts.
-        pub fun panic(message: str): void => sinter_panic(message)
-        /// Panics when the condition fails; no-op when it passes.
-        pub fun assert(cond: bool, message: str): void => sinter_assert(cond ? 1 : 0, message)
+/// Runtime error: prints `panic: message` then aborts.
+pub fun panic(message: str): void => sinter_panic(message)
+/// Panics when the condition fails; no-op when it passes.
+pub fun assert(cond: bool, message: str): void => sinter_assert(cond ? 1 : 0, message)
 
-        pub fun print[std_print_cstr](s: cstr): void { sinter_print_cstr(s) }
-        pub fun print[std_print_str](s: str): void { sinter_print_str(s) }
+pub fun print[std_print_cstr](s: cstr): void { sinter_print_cstr(s) }
+pub fun print[std_print_str](s: str): void { sinter_print_str(s) }
 
-        pub fun sqrt(x: f64): f64 => sinter_sqrt(x)
-        pub fun pow(x: f64, y: f64): f64 => sinter_pow(x, y)
-        pub fun floor(x: f64): f64 => sinter_floor(x)
-        pub fun ceil(x: f64): f64 => sinter_ceil(x)
-        pub fun round(x: f64): f64 => sinter_round(x)
-        pub fun PI(): f64 => 3.14159265358979323846
+pub fun sqrt(x: f64): f64 => sinter_sqrt(x)
+pub fun pow(x: f64, y: f64): f64 => sinter_pow(x, y)
+pub fun floor(x: f64): f64 => sinter_floor(x)
+pub fun ceil(x: f64): f64 => sinter_ceil(x)
+pub fun round(x: f64): f64 => sinter_round(x)
+pub fun PI(): f64 => 3.14159265358979323846
 
-        pub fun minOf(a: i64, b: i64): i64 => sinter_int_min(a, b)
-        pub fun maxOf(a: i64, b: i64): i64 => sinter_int_max(a, b)
-        pub fun abs(x: i64): i64 => sinter_int_abs(x)
-        pub fun coerceIn(x: i64, lo: i64, hi: i64): i64 => sinter_int_clamp(x, lo, hi)
-}
+pub fun minOf(a: i64, b: i64): i64 => sinter_int_min(a, b)
+pub fun maxOf(a: i64, b: i64): i64 => sinter_int_max(a, b)
+pub fun abs(x: i64): i64 => sinter_int_abs(x)
+pub fun coerceIn(x: i64, lo: i64, hi: i64): i64 => sinter_int_clamp(x, lo, hi)

@@ -1,7 +1,8 @@
 module aes
 import std
 import std.binary
-import algo.aes
+import std.aes
+import std.bytes
 
 fun main(): void {
     val key = hexDecode("000102030405060708090a0b0c0d0e0f")
@@ -9,7 +10,7 @@ fun main(): void {
     val block = hexDecode("00112233445566778899aabbccddeeff")
     println(hexEncode(aesBlockEncrypt(key, block)))
     println(hexEncode(aesBlockDecrypt(key, aesBlockEncrypt(key, block))) == hexEncode(block))
-    val c = aesCbcEncrypt(key, iv, "hello sinter")
-    println(aesCbcDecrypt(key, iv, c))
-    println(aesCtr(key, iv, "same") == aesCtr(key, iv, "same"))
+    val c = aesCbcEncrypt(key, iv, bytesOf("hello sinter"))
+    println(textOf(aesCbcDecrypt(key, iv, c)))
+    println(aesCtr(key, iv, bytesOf("same")) == aesCtr(key, iv, bytesOf("same")))
 }

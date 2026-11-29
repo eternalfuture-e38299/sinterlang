@@ -1,0 +1,8 @@
+module mixedc
+import std
+
+bind C fun native_add(a: i64, b: i64): i64
+
+fun main(): void {
+    println(native_add(2, 3))
+}

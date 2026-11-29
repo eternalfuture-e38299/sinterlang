@@ -1,0 +1,15 @@
+[package]
+name = "pkg"
+version = "file:../../version.txt"
+entry = "src/pkg.sinter"
+description = "Shared Sinter package manifest and dependency resolver used by the compiler, CLI and LSP"
+authors = ["sinter"]
+license = "MIT"
+artifact = "static"
+target = "sinter_pkg"
+
+[dependencies]
+std = { version = "1.5.2", source = "path:../../../packages/std" }
+
+[build]
+opt = "2"

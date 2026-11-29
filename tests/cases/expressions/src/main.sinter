@@ -1,0 +1,37 @@
+module expressions
+import std
+
+fun inc(x: i64): i64 => x + 1
+fun show<T must i64>(x: T): T => x
+
+class Node(val value: i64) { }
+
+enum Color { Red Green }
+
+fun main(): void {
+    var x = 0
+    println(x++)
+    println(++x)
+    for i in 0..<3 { println(i) }
+    println(3 in 1..5)
+    println(3 is i64)
+    println(5 |> inc)
+    println(show<i64>(7))
+    println(0 ?: 7)
+    val n = Node(9)
+    println(n?.value)
+    val r = when (3) {
+        1 => 10
+        2 => 20
+        else => 30
+    }
+    println(r)
+    val e = if true { 1 } else { 2 }
+    println(e)
+    val c = Color.Green
+    when (c) {
+        Color.Red => println(1)
+        Color.Green => println(2)
+        else => println(3)
+    }
+}

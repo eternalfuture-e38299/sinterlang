@@ -8,6 +8,7 @@ module sfmt
 
 import std
 import std.list
+import std.text
 
 fun isWordChar(c: i64): bool {
     if c >= 97 && c <= 122 { ret true }
@@ -41,13 +42,13 @@ fun isBlank(c: i64): bool => c == 32 || c == 9
 fun indentOf(level: i64, width: i64): str {
     var n = level * width
     if n < 0 { n = 0 }
-    var out = ""
+    val out = StringBuilder(n)
     var i: i64 = 0
     while i < n {
-        out = out + " "
+        out.append(" ")
         i = i + 1
     }
-    ret out
+    ret out.toString()
 }
 
 fun lastOf(s: str): i64 {
@@ -104,7 +105,9 @@ fun isEmbedHead(head: str): bool {
 }
 
 class LineWriter {
-    var out: str
+    var out: StringBuilder
+    /** 当前行内容；lineHead / tokenHead / trailingWord 都只看这一小段，不再扫描整篇输出。 */
+    var tail: str
     var indent_level: i64
     var indent_size: i64
     var line_started: bool
@@ -113,7 +116,8 @@ class LineWriter {
     var blocks: List<i64>
 
     LineWriter(width: i64) {
-        self.out = ""
+        self.out = StringBuilder(4096)
+        self.tail = ""
         self.indent_level = 0
         self.indent_size = width > 0 ? width : 4
         self.line_started = false
@@ -122,7 +126,12 @@ class LineWriter {
         self.blocks = List<i64>()
     }
 
-    fun lastChar(): i64 => lastOf(self.out)
+    fun append(text: str): void {
+        self.out.append(text)
+        self.tail = self.tail + text
+    }
+
+    fun lastChar(): i64 => lastOf(self.tail)
 
     fun newline(): void {
         var i: i64 = 0
@@ -131,10 +140,12 @@ class LineWriter {
             i = i + 1
         }
         if self.line_started {
-            self.out = self.out + "\n"
+            self.append("\n")
+            self.tail = ""
             self.line_started = false
         } else if self.blank_run < 1 {
-            self.out = self.out + "\n"
+            self.append("\n")
+            self.tail = ""
             self.blank_run = self.blank_run + 1
         }
         self.want_space = false
@@ -150,12 +161,12 @@ class LineWriter {
 
     fun emitIndent(): void {
         if !self.line_started {
-            self.out = self.out + indentOf(self.indent_level, self.indent_size)
+            self.append(indentOf(self.indent_level, self.indent_size))
             self.line_started = true
             self.blank_run = 0
             self.want_space = false
         } else if self.want_space {
-            self.out = self.out + " "
+            self.append(" ")
             self.want_space = false
         }
     }
@@ -163,7 +174,7 @@ class LineWriter {
     fun put(text: str): void {
         if text.length() == 0 { ret }
         self.emitIndent()
-        self.out = self.out + text
+        self.append(text)
     }
 
     fun putRaw(text: str): void {
@@ -171,17 +182,15 @@ class LineWriter {
     }
 
     fun finish(): str {
-        var r = self.out
-        while r.length() > 0 {
-            val c = r.at(r.length() - 1)
-            if c == 10 || c == 32 || c == 9 {
-                r = r.substring(0, r.length() - 1)
-            } else {
-                break
-            }
+        val all = self.out.toString()
+        var end = all.length()
+        // 一次扫描定位尾部空白，避免原来每删一个字符就 substring 一次。
+        while end > 0 {
+            val c = all.at(end - 1)
+            if c == 10 || c == 32 || c == 9 { end = end - 1 } else { break }
         }
-        if r.length() > 0 { r = r + "\n" }
-        ret r
+        if end == 0 { ret "" }
+        ret all.substring(0, end) + "\n"
     }
 }
 
@@ -347,7 +356,7 @@ pub fun formatSinterWith(src: str, tab_size: i64): str {
         }
 
         if c == 123 {
-            val is_embed = isEmbedHead(lineHead(w.out))
+            val is_embed = isEmbedHead(w.tail)
             boundaryBetweenWords(w)
             w.space()
             w.put("{")
@@ -373,8 +382,9 @@ pub fun formatSinterWith(src: str, tab_size: i64): str {
                 }
                 w.newline()
                 if body.length() > 0 {
-                    w.out = w.out + body
-                    w.out = w.out + "\n"
+                    w.out.append(body)
+                    w.out.append("\n")
+                    w.tail = ""
                 }
                 w.line_started = false
                 w.want_space = false
@@ -441,7 +451,7 @@ pub fun formatSinterWith(src: str, tab_size: i64): str {
         }
 
         if c == 40 {
-            if isKwBeforeParen(tokenHead(w.out)) { w.space() } else { w.noSpace() }
+            if isKwBeforeParen(tokenHead(w.tail)) { w.space() } else { w.noSpace() }
             w.put("(")
             word_gap = false
             i = i + 1
@@ -538,7 +548,7 @@ pub fun formatSinterWith(src: str, tab_size: i64): str {
             if c == 45 || c == 43 || c == 33 || c == 126 {
                 val pc = w.lastChar()
                 var unary = c == 33 || c == 126 || expressionStartChar(pc)
-                if expressionStartWord(trailingWord(w.out)) { unary = true }
+                if expressionStartWord(trailingWord(w.tail)) { unary = true }
                 if unary {
                     if pc != 40 && pc != 91 && pc != 46 { w.space() }
                     w.put(src.substring(i, i + 1))

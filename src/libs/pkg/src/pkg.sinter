@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+//
+// One package-manager implementation embedded in the sinter binary and shared with sinter-lsp.
+// The compiler can resolve `sinter.toml` itself; the LSP and CLI use the same
+// resolver, so imports and analysis always see the same module roots.
+module pkg
+
+import std
+import std.file
+import std.string
+import std.text
+import std.hashmap
+import std.path
+import std.env
+
+pub class Dep {
+    var name: str
+    var version: str
+    var source: str
+
+    Dep(n: str) {
+        self.name = n
+        self.version = "*"
+        self.source = ""
+    }
+}
+
+pub class Manifest {
+    var name: str
+    var version: str
+    var entry: str
+    var artifact: str
+    var deps: List<Dep>
+
+    Manifest() {
+        self.name = "program"
+        self.version = ""
+        self.entry = "src/main.sinter"
+        self.artifact = "exe"
+        self.deps = List<Dep>()
+    }
+}
+
+fun join(a: str, b: str): str {
+    if a.length() == 0 { ret b }
+    if b.length() == 0 { ret a }
+    if a.endsWith("/") { ret a + b }
+    ret a + "/" + b
+}
+
+pub fun dirOf(path: str): str {
+    val i = path.lastIndexOf("/")
+    if i <= 0 { ret "/" }
+    ret path.substring(0, i)
+}
+
+fun env(name: str, fallback: str): str {
+    val v = std.env.getenv(name)
+    if v.isSome() && v.getOr("").length() > 0 { ret v.getOr("") }
+    ret fallback
+}
+
+pub fun home(): str {
+    val explicit = env("SINTER_HOME", "")
+    if explicit.length() > 0 { ret explicit }
+    val h = env("HOME", ".")
+    if h == "." { ret ".sinter" }
+    ret join(h, ".sinter")
+}
+
+fun unquote(s: str): str {
+    val t = s.trim()
+    if t.length() >= 2 && t.at(0) == 34 && t.at(t.length() - 1) == 34 {
+        ret t.substring(1, t.length() - 1)
+    }
+    ret t
+}
+
+fun findKey(blob: str, key: str): str {
+    val marker = key + " ="
+    val at = blob.indexOf(marker)
+    if at < 0 { ret "" }
+    var i = at + marker.length()
+    while i < blob.length() && (blob.at(i) == 32 || blob.at(i) == 9) { i = i + 1 }
+    if i < blob.length() && blob.at(i) == 34 {
+        i = i + 1
+        val start = i
+        while i < blob.length() && blob.at(i) != 34 { i = i + 1 }
+        ret blob.substring(start, i)
+    }
+    val start = i
+    while i < blob.length() {
+        val c = blob.at(i)
+        if c == 10 || c == 13 || c == 44 || c == 125 || c == 93 { break }
+        i = i + 1
+    }
+    ret unquote(blob.substring(start, i))
+}
+
+fun tableText(text: str, name: str): str {
+    val want = "[" + name + "]"
+    val lines = std.text.split(text, "\n")
+    var inSec = false
+    var out = ""
+    var i: i64 = 0
+    while i < lines.size() {
+        val t = lines.get(i).trim()
+        if t.startsWith("[") {
+            if t == want { inSec = true }
+            else if inSec { break }
+        } else if inSec {
+            out = out + lines.get(i) + "\n"
+        }
+        i = i + 1
+    }
+    ret out
+}
+
+fun depFromInline(name: str, body: str): Dep {
+    val d = Dep(name)
+    d.version = findKey(body, "version")
+    if d.version.length() == 0 { d.version = "*" }
+    d.source = findKey(body, "source")
+    ret d
+}
+
+fun parseDeps(blob: str): List<Dep> {
+    val out = List<Dep>()
+    val lines = std.text.split(blob, "\n")
+    var i: i64 = 0
+    while i < lines.size() {
+        val line = lines.get(i).trim()
+        if line.length() > 0 && line.at(0) != 35 {
+            val eq = line.indexOf("=")
+            if eq > 0 {
+                val name = unquote(line.substring(0, eq))
+                val value = line.substring(eq + 1, line.length()).trim()
+                if value.startsWith("{") { out.add(depFromInline(name, value)) }
+                else {
+                    val d = Dep(name)
+                    d.version = unquote(value)
+                    out.add(d)
+                }
+            }
+        }
+        i = i + 1
+    }
+    ret out
+}
+
+fun resolveVersion(v: str, dir: str): str {
+    if !v.startsWith("file:") { ret v }
+    val p0 = v.substring(5, v.length())
+    val p = p0.startsWith("/") ? p0 : join(dir, p0)
+    if !std.file.exists(p) { ret "" }
+    ret std.file.readText(p).trim()
+}
+
+pub fun load(manifestPath: str): Manifest {
+    val m = Manifest()
+    if manifestPath.length() == 0 || !std.file.exists(manifestPath) { ret m }
+    val text = std.file.readText(manifestPath)
+    val pkg = tableText(text, "package")
+    m.name = findKey(pkg, "name")
+    m.version = findKey(pkg, "version")
+    m.entry = findKey(pkg, "entry")
+    m.artifact = findKey(pkg, "artifact")
+    if m.entry.length() == 0 { m.entry = "src/main.sinter" }
+    if m.artifact.length() == 0 { m.artifact = "exe" }
+    m.deps = parseDeps(tableText(text, "dependencies"))
+    val base = dirOf(manifestPath)
+    m.version = resolveVersion(m.version, base)
+    ret m
+}
+
+pub fun entryPath(manifestPath: str): str {
+    val m = load(manifestPath)
+    val p = m.entry
+    if p.startsWith("/") { ret p }
+    ret join(dirOf(manifestPath), p)
+}
+
+fun installedVersion(name: str, want: str): str {
+    val base = join(join(home(), "packages"), name)
+    if !std.file.exists(base) { ret "" }
+    if want.length() > 0 && want != "*" { ret want }
+    val entries = std.file.listDir(base)
+    var best = ""
+    var i: i64 = 0
+    while i < entries.size {
+        val e = entries.get(i)
+        if e.length() > 0 && e.at(0) != 46 {
+            if best.length() == 0 || e.compareTo(best) > 0 { best = e }
+        }
+        i = i + 1
+    }
+    ret best
+}
+
+pub fun depRoot(d: Dep, projectRoot: str): str {
+    if d.source.startsWith("path:") || d.source.startsWith("cmake:") {
+        val p = d.source.substring(d.source.indexOf(":") + 1, d.source.length())
+        if p.startsWith("/") { ret std.path.normalize(p) }
+        ret std.path.normalize(join(projectRoot, p))
+    }
+    val v = installedVersion(d.name, d.version)
+    if v.length() == 0 { ret "" }
+    ret std.path.normalize(join(join(join(home(), "packages"), d.name), v))
+}
+
+/// All package roots reachable from a manifest, including transitive path deps.
+/// Path roots and installed roots are normalized; `/` is never returned.
+pub fun dependencyRoots(manifestPath: str): List<str> {
+    val out = List<str>()
+    if manifestPath.length() == 0 || !std.file.exists(manifestPath) { ret out }
+    val queue = List<str>()
+    queue.add(manifestPath)
+    val seen = HashMap<str, i64>()
+    seen.put(manifestPath, 1)
+    var qi: i64 = 0
+    while qi < queue.size() {
+        val manifest = queue.get(qi)
+        qi = qi + 1
+        val base = dirOf(manifest)
+        val m = load(manifest)
+        var di: i64 = 0
+        while di < m.deps.size() {
+            val root = depRoot(m.deps.get(di), base)
+            if root.length() > 0 && root != "/" && out.indexOf(root) < 0 {
+                out.add(root)
+                val next = join(root, "sinter.toml")
+                if std.file.exists(next) && !seen.containsKey(next) {
+                    seen.put(next, 1)
+                    queue.add(next)
+                }
+            }
+            di = di + 1
+        }
+    }
+    ret out
+}
+
+/// Include roots for compiler import resolution and LSP module discovery.
+pub fun includeRoots(manifestPath: str): List<str> {
+    val out = List<str>()
+    if manifestPath.length() == 0 || !std.file.exists(manifestPath) { ret out }
+    val root = dirOf(manifestPath)
+    out.add(join(root, "src"))
+    out.add(root)
+    val deps = dependencyRoots(manifestPath)
+    var i: i64 = 0
+    while i < deps.size() {
+        val d = deps.get(i)
+        val src = join(d, "src")
+        if std.file.isDir(src) && out.indexOf(src) < 0 { out.add(src) }
+        if out.indexOf(d) < 0 { out.add(d) }
+        i = i + 1
+    }
+    ret out
+}

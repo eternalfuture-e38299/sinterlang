@@ -339,6 +339,17 @@ pub class ByteArray : Any {
     pub fun sum(): i64 => sinter_gen_sum_u8(self.data, self.size)
     pub fun indexOf(v: u8): i64 => sinter_gen_index_of_u8(self.data, self.size, v)
     pub fun contains(v: u8): bool => self.indexOf(v) >= 0
+
+    /// Value equality (so `==` compares bytes, not pointers).
+    operator fun equals(other: ByteArray): bool {
+        if self.size != other.size { ret false }
+        var i: i64 = 0
+        while i < self.size {
+            if self.data[i] != other.data[i] { ret false }
+            i = i + 1
+        }
+        ret true
+    }
     pub fun reverse(): void { sinter_gen_reverse_u8(self.data, self.size) }
     pub fun sort(): void { sinter_gen_sort_u8(self.data, self.size) }
 

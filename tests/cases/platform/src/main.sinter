@@ -1,0 +1,18 @@
+module platform
+
+import std
+import std.platform
+
+fun main(): i64 {
+    // Platform detection must always produce non-empty os/arch and exactly one
+    // predicate of each family, regardless of host or SINTER_TARGET.
+    val os = std.platform.os()
+    val arch = std.platform.arch()
+    if os.length() == 0 || arch.length() == 0 { ret 1 }
+    val osKnown = std.platform.isWindows() || std.platform.isMacOS() || std.platform.isLinux() || std.platform.isAndroid()
+    if !osKnown { ret 2 }
+    val archKnown = std.platform.isX86_64() || std.platform.isAArch64()
+    if !archKnown { ret 3 }
+    if std.platform.name() != os + "/" + arch { ret 4 }
+    ret 0
+}

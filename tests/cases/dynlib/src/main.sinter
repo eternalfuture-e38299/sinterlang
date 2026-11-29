@@ -1,0 +1,10 @@
+module dynlib
+
+import std
+import mlib
+
+fun main(): void {
+    println(fromInt(add(20, 22)))
+    println(fromInt(twice(21)))
+    println(greet("sinter"))
+}

@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/check_selfhost.sh —— 自举编译器前端 / C 后端 / LSP 回归
 #
-#   sh tests/check_selfhost.sh [sinter] [sinterc]
+#   sh tests/check_selfhost.sh [sinter] [sinter]
 #
 # 1. 构建 selfhost 标准 Sinter 工程；
 # 2. 用自举 lexer+parser 检查它自己的全部源码（0 诊断）；
@@ -10,17 +10,14 @@
 set -u
 
 SINTER=${1:-${SINTER:-/tmp/cbin/sinter}}
-SINTERC=${2:-${SINTERC:-/tmp/cbin/sinterc}}
 # 相对的编译器路径可能在子目录里执行时失效；先转绝对路径。
 case "$SINTER" in /*) ;; *) SINTER="$PWD/$SINTER" ;; esac
-case "$SINTERC" in /*) ;; *) SINTERC="$PWD/$SINTERC" ;; esac
 # SINTER_ABS_NORMALIZED
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${TMPDIR:-/tmp}/sinter_selfhost_$$
 BIN="$ROOT/selfhost/build/cmake/sinter-selfhost"
 
 [ -x "$SINTER" ] || { echo "错误: sinter 不可执行（$SINTER）"; exit 1; }
-[ -x "$SINTERC" ] || { echo "错误: sinterc 不可执行（$SINTERC）"; exit 1; }
 command -v cc >/dev/null 2>&1 || { echo "skip: cc not found"; exit 0; }
 
 mkdir -p "$WORK"
@@ -29,7 +26,7 @@ fail=0
 note() { printf '%s %s\n' "$1" "$2"; }
 
 echo "== build selfhost =="
-if ! ( cd "$ROOT/selfhost" && SINTERC="$SINTERC" "$SINTER" build -j 2 ) >"$WORK/build.log" 2>&1; then
+if ! ( cd "$ROOT/selfhost" && "$SINTER" build -j 2 ) >"$WORK/build.log" 2>&1; then
     echo "FAIL selfhost: build"
     tail -30 "$WORK/build.log"
     exit 1
@@ -37,7 +34,7 @@ fi
 [ -x "$BIN" ] || { echo "FAIL selfhost: binary missing ($BIN)"; exit 1; }
 
 echo "== frontend self-check =="
-if "$BIN" --check "$ROOT"/selfhost/src/*.sinter >"$WORK/check.log" 2>&1; then
+if "$BIN" check "$ROOT"/selfhost/src/*.sinter >"$WORK/check.log" 2>&1; then
     note PASS "selfhost --check (own sources)"
     pass=$((pass + 1))
 else
@@ -46,7 +43,7 @@ else
     fail=$((fail + 1))
 fi
 
-if "$BIN" --check "$ROOT/selfhost/tests/broken.sinter" >"$WORK/broken.log" 2>&1; then
+if "$BIN" check "$ROOT/selfhost/tests/broken.sinter" >"$WORK/broken.log" 2>&1; then
     note FAIL "selfhost --check (broken file should fail)"
     fail=$((fail + 1))
 else
@@ -62,7 +59,7 @@ for src in "$ROOT"/selfhost/tests/*.sinter; do
     [ -f "$exp" ] || continue
     cfile="$WORK/$base.c"
     exe="$WORK/$base"
-    if ! "$BIN" "$src" -o "$cfile" >"$WORK/$base.emit" 2>&1; then
+    if ! "$BIN" compile "$src" -o "$cfile" >"$WORK/$base.emit" 2>&1; then
         note FAIL "$base: selfhost emit"
         cat "$WORK/$base.emit"
         fail=$((fail + 1))

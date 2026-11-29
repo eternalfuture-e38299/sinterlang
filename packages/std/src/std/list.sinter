@@ -81,6 +81,15 @@ pub class List<T> : Any {
         self.cnt = self.cnt + 1
     }
 
+    /// Append without cloning. Only safe for values with static lifetime
+    /// (string literals, numbers) or when transferring ownership explicitly.
+    pub fun addRaw(v: T): void {
+        self.reserve(self.cnt + 1)
+        if (self.cnt >= self.cap) { return }
+        self.data[self.cnt] = v
+        self.cnt = self.cnt + 1
+    }
+
     /// Get by index (out of range returns the blank value of that type)
     pub fun get(i: i64): T {
         if (i < 0 || i >= self.cnt) { return self.blank() }
@@ -97,6 +106,15 @@ pub class List<T> : Any {
     /// temporary strings at the end of the statement, so returning an internal
     /// pointer would free the container's own buffer as soon as the caller uses it.
     pub fun at(i: i64): T => self.get(i)
+
+    /// Compare element at `i` with `v` without cloning. Hot parsers call
+    /// `get()` + `==` thousands of times per file; each `get()` mallocs and
+    /// copies the string when T is `str`. This stays inside the container so
+    /// no temporary crosses a statement boundary.
+    pub fun equalsAt(i: i64, v: T): bool {
+        if (i < 0 || i >= self.cnt) { return false }
+        ret sinter_gen_cmp(self.data[i], v) == 0
+    }
 
     pub fun set(i: i64, v: T): void {
         if (i < 0 || i >= self.cnt) { return }
