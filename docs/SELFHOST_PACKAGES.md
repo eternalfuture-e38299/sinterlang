@@ -14,7 +14,7 @@
 BIN=/home/eternalfuture/bin/sinter
 export CC=clang
 
-"$BIN/sinter" --version     # sinter 1.0.0
+"$BIN/sinter" --version     # sinter 1.1.0
 "$BIN/sinter" --help
 ```
 
@@ -90,7 +90,7 @@ description = "示例工程"
 
 [dependencies]
 std = { version = "1.5.2", source = "path:../../packages/std" }
-syntax = { version = "1.0.0", source = "path:../libs/syntax" }
+syntax = { version = "1.1.0", source = "path:../libs/syntax" }
 
 [build]
 opt = "2"
@@ -123,7 +123,7 @@ options = ["-static-libgcc"]
 
 `version` 支持 `file:`，路径相对清单目录解析。自举工具统一指向 `src/version.txt`，例如
 `src/sinter/sinter.toml` 写 `file:../version.txt`，`src/libs/syntax/sinter.toml` 写
-`file:../../version.txt`。仓库根 `VERSION` 是脚本读取的副本；两者内容均为 `1.0.0`。
+`file:../../version.txt`。仓库根 `VERSION` 是脚本读取的副本；两者内容均为 `1.1.0`。
 若文件缺失，会回退到根 `VERSION`，再回退到 `SINTER_VERSION`。`build` 会把解析结果以
 `-DSINTER_VERSION_STRING="..."` 传给生成的 C。
 
@@ -254,7 +254,7 @@ Validated binaries are in `/home/eternalfuture/bin/sinter/`:
 BIN=/home/eternalfuture/bin/sinter
 export CC=clang
 
-"$BIN/sinter" --version     # sinter 1.0.0
+"$BIN/sinter" --version     # sinter 1.1.0
 "$BIN/sinter" --help
 ```
 
@@ -331,7 +331,7 @@ description = "demo project"
 
 [dependencies]
 std = { version = "1.5.2", source = "path:../../packages/std" }
-syntax = { version = "1.0.0", source = "path:../libs/syntax" }
+syntax = { version = "1.1.0", source = "path:../libs/syntax" }
 
 [build]
 opt = "2"
@@ -367,7 +367,7 @@ options = ["-static-libgcc"]
 `version` supports `file:`, resolved relative to the manifest directory. Self-hosted tools point at
 `src/version.txt`: `src/sinter/sinter.toml` uses `file:../version.txt`, while
 `src/libs/syntax/sinter.toml` uses `file:../../version.txt`. Repository-root `VERSION` is a copy
-used by scripts; both contain `1.0.0`. If the file is missing, resolution falls back to root
+used by scripts; both contain `1.1.0`. If the file is missing, resolution falls back to root
 `VERSION`, then `SINTER_VERSION`. The result is passed to generated C as
 `-DSINTER_VERSION_STRING="..."`.
 
