@@ -453,7 +453,7 @@ p.reload()
 | `E_DUP_MOD` | 控制流修饰符重复 |
 | `E_UNKNOWN_MOD` | 未知控制流修饰符 |
 | `W_COMP_ALIAS` | 使用 `::com` 旧别名 |
-| `W_DEPRECATED` | 调用废弃符号 |
+| `W_DEPRECATED` | 调用废弃符号；manifest 未写 `features` 且 `import std` 时提示旧写法等价于 `features = ["full"]` |
 | `W_MUST_USE` | `@must_use` 返回值被丢弃 |
 | `E_REVERSE_ORDER` | `@reverse` 后使用早于声明 |
 | `E_MOD_CONFLICT` | 注解组合冲突 |
@@ -495,7 +495,13 @@ std-lite 的编译期约束由 `lite_bad/` 覆盖（`E_LITE_VIOLATION`）。
 
 `tests/check.sh` 额外支持可选的 `expect_warn.txt`：每行都必须出现在构建日志中，
 用于断言告警存在但构建仍然成功；可选 `abi_check.sh` 在构建后执行额外的
-产物级断言。
+产物级断言。旧 manifest 的兼容告警由 `feature_compat_warn/` 覆盖。
+
+测试驱动默认按 `getconf _NPROCESSORS_ONLN` 并行执行互不依赖的用例
+（`SINTER_TEST_JOBS` 可覆盖），每个用例使用独立的 `$WORK/<case>` 目录并以
+“源文件哈希 + 编译器哈希 + VERSION + CC”为键缓存通过结果
+（`SINTER_TEST_CACHE` 可覆盖，空值可禁用增量）。`tests/check_sinter.sh` 的
+stage2 -> stage3 固定点仍严格串行。
 
 未使用新语法的源码，其生成 C 与扩展前保持一致；`tests/check_sinter.sh` 的
 stage2/stage3 固定点仍然逐字节比较。

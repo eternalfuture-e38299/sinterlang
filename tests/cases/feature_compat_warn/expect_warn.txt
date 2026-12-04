@@ -1,0 +1,2 @@
+warning[W_DEPRECATED]
+legacy full feature set

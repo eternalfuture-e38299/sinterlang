@@ -49,6 +49,7 @@ var incPos: i64
 var incSeenManifest: HashMap<str, i64>
 var incOut: List<str>
 var incSeenInclude: HashMap<str, i64>
+var warnedLegacyFull = false
 
 embed C {
 #include <stdio.h>
@@ -605,7 +606,18 @@ fun loadManifest(path: str): Manifest {
     if pkgFeatures.indexOf("features =") >= 0 { m.features = parseArray(pkgFeatures, "features") }
     else if featureTable.indexOf("features =") >= 0 { m.features = parseArray(featureTable, "features") }
     else if text.indexOf("features =") >= 0 { m.features = parseArray(text, "features") }
-    else { m.features.add("full") }
+    else {
+        m.features.add("full")
+        // Backward compatibility: a manifest without `features` behaves like
+        // `features = ["full"]`.  Keep it working, but say so.
+        val slash = path.lastIndexOf("/")
+        val mroot = slash >= 0 ? path.substring(0, slash) : "."
+        val entrySrc = std.file.readText(joinPath(mroot, m.entry))
+        if entrySrc.indexOf("import std") >= 0 && !warnedLegacyFull {
+            warnedLegacyFull = true
+            eprintln("1:1: warning[W_DEPRECATED]: manifest has no features list; `import std` uses the legacy full feature set (equivalent to features = [\"full\"])")
+        }
+    }
     if m.features.size() == 0 { m.features.add("__explicit_empty__") }
     parseLinkConditions(text, m)
     val base = dirName(path)
