@@ -1,0 +1,11 @@
+module simd_platform
+import std
+
+fun main(): void {
+    var total: i64 = 0
+    @simd
+    for (i in 0..3) {
+        total = total + i
+    }
+    println(total)
+}

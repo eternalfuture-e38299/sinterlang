@@ -1,0 +1,10 @@
+module embed_c_in_fn
+import std
+
+fun main(): void {
+    var x: i64 = 40
+    embed C {
+        x = x + 2;
+    }
+    println(x)
+}

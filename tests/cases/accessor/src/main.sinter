@@ -1,0 +1,19 @@
+module accessor_demo
+import std
+
+class Box {
+    var stored: i64 = 1
+    get() = field + 1
+    set(value) { field = value * 2 }
+
+    fun raw(): i64 => self.stored
+}
+
+fun main(): i64 {
+    val b = Box()
+    println(b.stored)
+    b.stored = 5
+    println(b.stored)
+    println(b.raw())
+    ret 0
+}

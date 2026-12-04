@@ -52,10 +52,16 @@ note() { printf '%s %s\n' "$1" "$2"; }
 check_pedantic() {
     pedantic_cc=${CC:-gcc}
     command -v "$pedantic_cc" >/dev/null 2>&1 || return 0
+    # Native link libraries keep their headers in `include/`; generated C may
+    # include them verbatim, so feed those directories to the syntax check.
+    incs=""
+    for incd in $(find "$1" -type d -name include 2>/dev/null); do
+        incs="$incs -I $incd"
+    done
     bad=""
     find "$1/build" -type f -name '*.c' -path '*gen*' 2>/dev/null | sort > "$1/ped_list.txt"
     while IFS= read -r f; do
-        out=$("$pedantic_cc" -std=c17 -pedantic-errors -fsyntax-only "$f" -I "$(dirname "$f")" 2>&1 |
+        out=$("$pedantic_cc" -std=c17 -pedantic-errors -fsyntax-only "$f" -I "$(dirname "$f")" $incs 2>&1 |
               grep -F 'error:' | head -3)
         [ -z "$out" ] || bad="$bad
   $out"
@@ -164,6 +170,18 @@ check_one() {
         note "FAIL" "$cname: 输出与 expect.txt 不一致（$dir/diff.txt）"
         fail=$((fail + 1))
         return
+    fi
+    if [ -f "$src/expect_warn.txt" ]; then
+        bad=""
+        while IFS= read -r needle; do
+            [ -n "$needle" ] || continue
+            grep -qF -- "$needle" "$log" || bad="$bad [$needle]"
+        done < "$src/expect_warn.txt"
+        if [ -n "$bad" ]; then
+            note "FAIL" "$cname: 诊断缺少 $bad"
+            fail=$((fail + 1))
+            return
+        fi
     fi
     if [ -f "$src/assert_gen.txt" ]; then
         if ! genbad=$(check_gen "$dir" "$src/assert_gen.txt"); then

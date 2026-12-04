@@ -1,0 +1,4 @@
+W_DEPRECATED
+oldApi
+W_MUST_USE
+important

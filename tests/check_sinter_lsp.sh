@@ -82,6 +82,14 @@ good = "module demo\n\nfun add(a: i64, b: i64): i64 {\n    ret a + b\n}\n"
 assert open_doc(c, uri, good)["params"]["diagnostics"] == []
 assert any(s["name"] == "add" for s in c.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}}))
 assert "fun add" in c.request("textDocument/hover", pos(uri, 2, 5))["contents"]["value"]
+dep_uri = "file:///tmp/sinter-lsp-deprecated.sinter"
+dep = ('module dep\nimport std\n\n'
+       '@deprecated("use fresh")\n'
+       'fun old(): i64 => 1\n\n'
+       'fun main(): void { println(old()) }\n')
+assert open_doc(c, dep_uri, dep)["params"]["diagnostics"] == []
+dep_hover = c.request("textDocument/hover", pos(dep_uri, 4, 4))["contents"]["value"]
+assert "Deprecated" in dep_hover and "use fresh" in dep_hover, dep_hover
 c.stop()
 
 # ---- cross-project workspace fixture --------------------------------------

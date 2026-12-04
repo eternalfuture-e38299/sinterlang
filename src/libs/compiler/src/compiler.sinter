@@ -43,6 +43,17 @@ fun printDiags(diags: Diagnostics): void {
     }
 }
 
+/// Warnings carry a `warning[...]` prefix and must not fail the build.
+fun hardDiagCount(diags: Diagnostics): i64 {
+    var n: i64 = 0
+    var i: i64 = 0
+    while i < diags.size() {
+        if !diags.message(i).startsWith("warning[") { n = n + 1 }
+        i = i + 1
+    }
+    ret n
+}
+
 fun dirOf(path: str): str {
     val i = path.lastIndexOf("/")
     if i < 0 { ret "." }
@@ -242,6 +253,43 @@ fun bodyIsEmpty(ast: Ast, fn: i64): bool {
     ret true
 }
 
+fun loadOneImport(ast: Ast, root: i64, n: i64, path: str, diags: Diagnostics, incs: List<str>, seen: List<str>, priv: List<str>): void {
+    val base = dirOf(path)
+    val p = resolveImport(ast.text(n), base, incs)
+    if p.length() == 0 {
+        diags.add(ast.line(n), ast.col(n), "import not found: " + ast.text(n))
+    } else {
+        loadModule(ast, root, p, diags, incs, seen, priv)
+        // A `priv module` is visible only inside its own package.
+        if priv.indexOf(p) >= 0 && packageRootOf(path, incs) != packageRootOf(p, incs) {
+            diags.add(ast.line(n), ast.col(n), "module '" + ast.text(n) + "' is private to its package")
+        }
+    }
+}
+
+/// Walk a declaration/statement subtree looking for imports.  `if::compilation`
+/// branches are evaluated here so an import in the dead branch is never
+/// resolved or added to the module graph.
+fun loadImportsIn(ast: Ast, root: i64, n: i64, path: str, diags: Diagnostics, incs: List<str>, seen: List<str>, priv: List<str>): void {
+    val k = ast.kind(n)
+    if k == NodeKind.Import {
+        loadOneImport(ast, root, n, path, diags, incs, seen, priv)
+        ret
+    }
+    if k == NodeKind.If && flagSet(ast.flag(n), F_COMPILE) {
+        val c = Ctfe(ast, diags)
+        val ok = ast.size(n) > 0 ? c.evalBool(ast.child(n, 0)) : false
+        if ok && ast.size(n) > 1 { loadImportsIn(ast, root, ast.child(n, 1), path, diags, incs, seen, priv) }
+        if !ok && ast.size(n) > 2 { loadImportsIn(ast, root, ast.child(n, 2), path, diags, incs, seen, priv) }
+        ret
+    }
+    var i: i64 = 0
+    while i < ast.size(n) {
+        loadImportsIn(ast, root, ast.child(n, i), path, diags, incs, seen, priv)
+        i = i + 1
+    }
+}
+
 fun loadModule(ast: Ast, root: i64, path: str, diags: Diagnostics, incs: List<str>, seen: List<str>, priv: List<str>): void {
     if seen.indexOf(path) >= 0 { ret }
     seen.add(path)
@@ -263,22 +311,10 @@ fun loadModule(ast: Ast, root: i64, path: str, diags: Diagnostics, incs: List<st
     // prototypes instead of bodies for everything it declares without a body,
     // so the symbols come from the linked dynamic library.
     if path.endsWith(".sinterlib") { markDeclOnly(ast, root, before, end) }
-    val base = dirOf(path)
     var i: i64 = before
     while i < end {
         val n = ast.child(root, i)
-        if ast.kind(n) == NodeKind.Import {
-            val p = resolveImport(ast.text(n), base, incs)
-            if p.length() == 0 {
-                diags.add(ast.line(n), ast.col(n), "import not found: " + ast.text(n))
-            } else {
-                loadModule(ast, root, p, diags, incs, seen, priv)
-                // A `priv module` is visible only inside its own package.
-                if priv.indexOf(p) >= 0 && packageRootOf(path, incs) != packageRootOf(p, incs) {
-                    diags.add(ast.line(n), ast.col(n), "module '" + ast.text(n) + "' is private to its package")
-                }
-            }
-        }
+        loadImportsIn(ast, root, n, path, diags, incs, seen, priv)
         i = i + 1
     }
 }
@@ -289,9 +325,14 @@ pub fun checkFile(path: str): i64 {
     val diags = Diagnostics()
     Lexer(readText(path)).tokenize(toks, diags)
     val ast = Ast()
-    Parser(toks, ast, diags).parseProgram()
+    val root = Parser(toks, ast, diags).parseProgram()
+    var entry = firstModule(ast, root)
+    if entry.length() == 0 { entry = "program" }
+    ast.fillModule(root, entry)
+    qualifyModules(ast, root, entry)
+    transformProgram(ast, root, entry, diags)
     printDiags(diags)
-    ret diags.size()
+    ret hardDiagCount(diags)
 }
 
 fun safeName(m: str): str {
@@ -401,10 +442,23 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
     val priv = List<str>()
     loadModule(ast, root, path, diags, incs, seen, priv)
     printDiags(diags)
-    if diags.size() > 0 { ret 1 }
+    if hardDiagCount(diags) > 0 { ret 1 }
     val entry = firstModule(ast, root)
     if entry.length() > 0 { ast.fillModule(root, entry) }
     qualifyModules(ast, root, entry)
+    // Compile-time stage: prune `::compilation`, evaluate `@static_assert`,
+    // apply `@reverse`, and report deprecations.  It is a no-op for sources
+    // that do not use the new constructs.
+    val dstart = diags.size()
+    transformProgram(ast, root, entry, diags)
+    if diags.size() > 0 {
+        var di: i64 = 0
+        while di < diags.size() {
+            if di >= dstart { writeErrLine("" + fromInt(diags.line(di)) + ":" + fromInt(diags.col(di)) + ": " + diags.message(di)) }
+            di = di + 1
+        }
+        if hardDiagCount(diags) > 0 { ret 1 }
+    }
     val mods = List<str>()
     collectModules(ast, root, entry, mods)
     std.file.mkdirs(outDir)
@@ -455,7 +509,7 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
         val hGen = CodeGen(ast, hDiags, optLevel)
         val hBody = hGen.generateModuleHeader(root, mod)
         printDiags(hDiags)
-        bad = bad + hDiags.size()
+        bad = bad + hardDiagCount(hDiags)
         // The entry module is the package's public face: its exported
         // functions are what a `<package>.sinterlib` advertises.
         // Only a dynamic library publishes a `.sinterlib`.  Other artifact
@@ -475,7 +529,7 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
         val c = cg.generateModule(root, mod)
         addFwdTypes(cg, fwd)
         printDiags(moduleDiags)
-        bad = bad + moduleDiags.size()
+        bad = bad + hardDiagCount(moduleDiags)
         writeTextIfChanged(cfile, c)
         writeTextIfChanged(hfile, htext)
         srcs.add(cfile)

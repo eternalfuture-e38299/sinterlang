@@ -1,0 +1,11 @@
+module while_compilation
+import std
+
+fun main(): void {
+    comptime var i = 0
+    while::compilation (i < 3) {
+        emit("printf(\"lane_${i}\\n\");")
+        i = i + 1
+    }
+    println("done")
+}

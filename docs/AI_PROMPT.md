@@ -50,10 +50,10 @@ BIN=${BIN:-src/sinter/build/cmake/sinter}
 - @comptime fun -> W_COMPTIME_RUNTIME（当前生成运行时函数）
 - defer 引用 try 作用域局部变量 -> W_DEFER_EXC
 
-v3 尚未实现（不要声称已生效）：
+v3 尚未实现（语法可解析，但会报 E_NOT_IMPLEMENTED，不得声称已生效）：
 - inline fun 内联展开、break value、委托属性、扩展属性、联合类型
 - 指针糖：@p、addrOf/ptrOf/ptrAdd/ptrSub/ptrDiff、?->、span<T>
-- @unroll 的 @const 全局名 / @comptime 调用常量求值（当前仅字面量）
+- `@unroll` 现已支持字面量、@const 全局与 @comptime 调用；运行时变量报 E_CT_COND
 
 禁止事项：
 - 不要把 @tailcall / @stack / @arena 静默忽略；必须 E_NOT_IMPLEMENTED。

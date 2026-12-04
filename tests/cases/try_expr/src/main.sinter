@@ -1,0 +1,25 @@
+module try_expr
+import std
+
+fun parseValue(s: str): i64 {
+    if (s == "bad") {
+        throw "bad value"
+    }
+    ret 42
+}
+
+fun main(): i64 {
+    val good = try {
+        parseValue("42")
+    } catch (e: str) {
+        -1
+    }
+    val bad = try {
+        parseValue("bad")
+    } catch (e: str) {
+        -1
+    }
+    println(good)
+    println(bad)
+    ret 0
+}

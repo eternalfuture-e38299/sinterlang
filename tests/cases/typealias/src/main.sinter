@@ -1,0 +1,14 @@
+module typealias_demo
+import std
+
+typealias UserId = i64
+typealias Name = str
+
+fun greet(id: UserId, name: Name): str => "${id}:${name}"
+
+fun main(): i64 {
+    val id: UserId = 7
+    val name: Name = "ada"
+    println(greet(id, name))
+    ret 0
+}

@@ -30,6 +30,7 @@ const F_PRIV: i64 = 8192
 const F_NAMED: i64 = 16384
 const F_OPERATOR: i64 = 32768
 const F_SPEC: i64 = 65536
+const F_INLINE_KW: i64 = 1073741824
 
 pub fun hasFlag(flags: i64, want: i64): bool {
     if want == 0 { ret false }
@@ -44,7 +45,14 @@ pub class Parser {
     var paren: i64
     var blockflags: i64
     var anns: List<str>
+    var pending_anns: List<str>
+    var allow_deprecated_depth: i64
     var suppresslam: i64
+    var use_aliases: List<str>
+    var use_targets: List<str>
+    var last_field_name: str
+    var last_field_type: str
+    var last_field_line: i64
 
     Parser(tokens: Tokens, tree: Ast, errors: Diagnostics) {
         self.toks = tokens
@@ -54,7 +62,14 @@ pub class Parser {
         self.paren = 0
         self.blockflags = 0
         self.anns = List<str>()
+        self.pending_anns = List<str>()
+        self.allow_deprecated_depth = 0
         self.suppresslam = 0
+        self.use_aliases = List<str>()
+        self.use_targets = List<str>()
+        self.last_field_name = ""
+        self.last_field_type = ""
+        self.last_field_line = 0
     }
 
     fun cur(): TokenKind => self.toks.kind(self.pos)
@@ -180,6 +195,10 @@ pub class Parser {
             } else {
                 out = out + self.parseArraySuffix()
             }
+        }
+        if self.atText("|") {
+            self.advance()
+            out = out + "|" + self.parseType()
         }
         ret out
     }
@@ -421,14 +440,21 @@ pub class Parser {
                 nm = self.txt()
                 if nm == "no_raii" { flags = flags + F_NORAII }
                 if nm == "borrow" { flags = flags + F_BORROW }
+                if nm == "inline" { flags = flags + F_INLINE }
+                if nm == "noinline" { flags = flags + F_NOINLINE }
+                if nm == "pure" { flags = flags + F_PURE }
+                if nm == "must_use" { flags = flags + F_MUST_USE }
+                if nm == "threadlocal" { flags = flags + F_THREADLOCAL }
                 self.advance()
             }
+            var rec = cloneText(nm)
             if self.atText("(") {
                 self.advance()
                 var idx: i64 = 0
                 while !self.atEof() && !self.atText(")") {
                     val k = self.cur()
                     self.checkAnnArg(nm, idx, k)
+                    var arg = ""
                     var depth: i64 = 0
                     while !self.atEof() {
                         if self.atText("(") || self.atText("[") || self.atText("{") { depth = depth + 1 }
@@ -436,16 +462,65 @@ pub class Parser {
                             if depth == 0 { break }
                             depth = depth - 1
                         } else if self.atText(",") && depth == 0 { break }
+                        arg = arg + self.txt()
                         self.advance()
                     }
+                    if arg.length() > 0 { rec = rec + "|" + arg }
                     idx = idx + 1
                     if self.atText(",") { self.advance() } else { break }
                 }
                 if self.atText(")") { self.advance() }
             }
-            self.skipNewlines()
+            self.pending_anns.add(rec)
+            if nm != "static_assert" && nm != "compile_error" { self.skipNewlines() }
         }
         ret flags
+    }
+
+    fun attachPending(node: i64): void {
+        var i: i64 = 0
+        while i < self.pending_anns.size() {
+            self.ast.addAnnotation(node, self.pending_anns.get(i))
+            i = i + 1
+        }
+        self.pending_anns.clear()
+        if self.allow_deprecated_depth > 0 && !hasFlag(self.ast.flag(node), F_ALLOW_DEPRECATED) {
+            self.ast.setFlags(node, self.ast.flag(node) + F_ALLOW_DEPRECATED)
+        }
+    }
+
+    fun hasPending(name: str): bool {
+        var i: i64 = 0
+        while i < self.pending_anns.size() {
+            val rec = self.pending_anns.get(i)
+            val bar = rec.indexOf("|")
+            val nm = bar < 0 ? rec : rec.substring(0, bar)
+            if nm == name { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun pendingArg(name: str, idx: i64): str {
+        var i: i64 = 0
+        while i < self.pending_anns.size() {
+            val rec = self.pending_anns.get(i)
+            val bar = rec.indexOf("|")
+            val nm = bar < 0 ? rec : rec.substring(0, bar)
+            if nm == name && bar >= 0 {
+                var n: i64 = 0
+                var s = bar + 1
+                while s <= rec.length() {
+                    var e = rec.indexOfFrom("|", s)
+                    if e < 0 { e = rec.length() }
+                    if n == idx { ret rec.substring(s, e) }
+                    s = e + 1
+                    n = n + 1
+                }
+            }
+            i = i + 1
+        }
+        ret ""
     }
 
     fun modifierFlags(): i64 {
@@ -456,7 +531,8 @@ pub class Parser {
             else if w == "static" { flags = flags + F_STATIC }
             else if w == "override" { flags = flags + F_OVERRIDE }
             else if w == "abstract" { flags = flags + F_ABSTRACT }
-            else if w == "private" || w == "open" || w == "final" || w == "inline" || w == "sealed" { }
+            else if w == "private" { flags = flags + F_PRIV }
+            else if w == "open" || w == "final" || w == "inline" || w == "sealed" { if w == "inline" { flags = flags + F_INLINE_KW } }
             else if w == "priv" { flags = flags + F_PRIV }
             else if w == "ext" { flags = flags + F_EXT }
             else if w == "operator" { flags = flags + F_OPERATOR }
@@ -470,9 +546,70 @@ pub class Parser {
     }
 
     fun parseDecl(parent: i64, inClass: bool): void {
+        if inClass && (self.atWord("get") || self.atWord("set")) && self.line() <= self.last_field_line + 1 {
+            self.parseAccessor(parent)
+            ret
+        }
         var flags = self.blockflags + self.annotationFlags()
         flags = flags + self.modifierFlags()
+        if hasFlag(flags, F_EXT) && (self.atWord("val") || self.atWord("var")) {
+            val n = self.ast.add(NodeKind.Field, "", self.line(), self.col())
+            self.ast.addAnnotation(n, "unimplemented|extension properties")
+            self.skipLine()
+            self.ast.addChild(parent, n)
+            ret
+        }
+
+        // `@allow_deprecated { ... }` suppresses W_DEPRECATED for everything
+        // declared inside.  The declarations still belong to the enclosing
+        // module, so parse straight into `parent` and mark each node.
+        if self.hasPending("allow_deprecated") && self.atText("{") {
+            self.pending_anns.clear()
+            self.allow_deprecated_depth = self.allow_deprecated_depth + 1
+            self.advance()
+            while !self.atEof() && !self.atText("}") {
+                self.skipNewlines()
+                if self.atText("}") { break }
+                val before = self.pos
+                self.parseDecl(parent, inClass)
+                if self.pos == before { self.advance() }
+                self.skipNewlines()
+            }
+            if self.atText("}") { self.advance() }
+            self.allow_deprecated_depth = self.allow_deprecated_depth - 1
+            ret
+        }
+        if self.hasPending("static_assert") {
+            val n = self.ast.add(NodeKind.StaticAssert, "", self.line(), self.col())
+            val condText = self.pendingArg("static_assert", 0)
+            if condText.length() > 0 {
+                val e = self.parseInnerExpr(condText)
+                if e >= 0 { self.ast.addChild(n, e) }
+            }
+            val msg = self.pendingArg("static_assert", 1)
+            self.ast.setAux(n, msg)
+            self.ast.addChild(parent, n)
+            self.pending_anns.clear()
+            ret
+        }
+        if self.hasPending("compile_error") {
+            val n = self.ast.add(NodeKind.CompileError, self.pendingArg("compile_error", 0), self.line(), self.col())
+            self.ast.addChild(parent, n)
+            self.pending_anns.clear()
+            ret
+        }
+        if self.hasPending("reverse") && self.atText("{") {
+            val n = self.ast.add(NodeKind.Reverse, "", self.line(), self.col())
+            if self.pendingArg("reverse", 0) == "recursive" { self.ast.setAux(n, "recursive") }
+            self.attachPending(n)
+            self.pending_anns.clear()
+            self.ast.addChild(n, self.parseBlock())
+            self.ast.addChild(parent, n)
+            ret
+        }
+
         if self.atText("{") && (hasFlag(flags, F_PUB) || hasFlag(flags, F_PRIV)) {
+            self.pending_anns.clear()
             val saved = self.blockflags
             self.blockflags = hasFlag(flags, F_PRIV) ? F_PRIV : F_PUB
             self.advance()
@@ -491,6 +628,13 @@ pub class Parser {
         if self.atWord("comptime") {
             self.advance()
             self.skipNewlines()
+            if self.atWord("fun") {
+                self.advance()
+                val fn = self.parseFun(flags + F_COMPTIME)
+                self.attachPending(fn)
+                self.ast.addChild(parent, fn)
+                ret
+            }
             if self.atText("{") {
                 self.advance()
                 while !self.atEof() && !self.atText("}") {
@@ -522,9 +666,46 @@ pub class Parser {
             }
             ret
         }
+        if self.atWord("if") {
+            val n = self.parseIf()
+            self.attachPending(n)
+            self.ast.addChild(parent, n)
+            ret
+        }
+        if self.atWord("when") {
+            val n = self.parseWhen()
+            self.attachPending(n)
+            self.ast.addChild(parent, n)
+            ret
+        }
+        if self.atWord("use") {
+            self.advance()
+            val p = self.readPath()
+            var alias = ""
+            if self.atWord("as") {
+                self.advance()
+                if self.cur() == TokenKind.Ident { alias = self.txt(); self.advance() }
+            } else if self.atText("{") {
+                self.advance()
+                while !self.atEof() && !self.atText("}") { self.advance() }
+                if self.atText("}") { self.advance() }
+            } else if self.atText("*") {
+                self.advance()
+            }
+            if alias.length() > 0 {
+                self.use_aliases.add(alias)
+                self.use_targets.add(p)
+            }
+            val n = self.ast.add(NodeKind.Import, p, self.line(), self.col())
+            self.attachPending(n)
+            self.ast.addChild(parent, n)
+            self.skipLine()
+            ret
+        }
         if self.atWord("import") {
             self.advance()
             val n = self.ast.add(NodeKind.Import, self.readPath(), self.line(), self.col())
+            self.attachPending(n)
             self.ast.addChild(parent, n)
             self.skipLine()
             ret
@@ -534,6 +715,7 @@ pub class Parser {
             val n = self.ast.add(NodeKind.Module, self.readPath(), self.line(), self.col())
             // `priv module` here keeps whatever modifierFlags already parsed.
             self.ast.setFlags(n, flags & (F_PRIV + F_PUB))
+            self.attachPending(n)
             self.ast.addChild(parent, n)
             self.skipLine()
             ret
@@ -544,12 +726,16 @@ pub class Parser {
                 self.advance()
                 if self.atWord("fun") {
                     self.advance()
-                    self.ast.addChild(parent, self.parseFun(flags + F_EXTERN))
+                    val fn = self.parseFun(flags + F_EXTERN)
+                    self.attachPending(fn)
+                    self.ast.addChild(parent, fn)
                     ret
                 }
                 if self.atWord("struct") {
                     self.advance()
-                    self.ast.addChild(parent, self.parseBindStruct())
+                    val st = self.parseBindStruct()
+                    self.attachPending(st)
+                    self.ast.addChild(parent, st)
                     ret
                 }
                 self.error("expected 'fun' or 'struct' after bind C")
@@ -559,14 +745,18 @@ pub class Parser {
         }
         if self.atWord("fun") {
             self.advance()
-            self.ast.addChild(parent, self.parseFun(flags))
+            val fn = self.parseFun(flags)
+            self.attachPending(fn)
+            self.ast.addChild(parent, fn)
             ret
         }
         if self.atWord("class") || self.atWord("struct") || self.atWord("interface") {
             if self.atWord("struct") { flags = flags + F_STRUCT }
             if self.atWord("interface") { flags = flags + F_INTERFACE }
             self.advance()
-            self.ast.addChild(parent, self.parseClass(flags))
+            val cn = self.parseClass(flags)
+            self.attachPending(cn)
+            self.ast.addChild(parent, cn)
             ret
         }
         if self.atWord("annotation") && (self.peekIs(1, "class") || self.peekIs(1, "struct")) {
@@ -575,6 +765,7 @@ pub class Parser {
             if self.atWord("struct") { flags = flags + F_STRUCT }
             self.advance()
             val cn = self.parseClass(flags)
+            self.attachPending(cn)
             self.ast.addChild(parent, cn)
             var rec = self.ast.text(cn) + "|"
             var ci: i64 = 0
@@ -597,23 +788,35 @@ pub class Parser {
         }
         if self.atWord("enum") {
             self.advance()
-            self.ast.addChild(parent, self.parseEnum(parent, flags))
+            val en = self.parseEnum(parent, flags)
+            self.attachPending(en)
+            self.ast.addChild(parent, en)
             ret
         }
         if self.atWord("const") {
             self.advance()
-            self.ast.addChild(parent, self.parseField(flags))
+            val f = self.parseField(flags + F_CONST)
+            self.attachPending(f)
+            self.ast.addChild(parent, f)
             ret
         }
         if self.atWord("val") || self.atWord("var") {
             if self.atWord("var") { flags = flags + F_VAR }
             self.advance()
-            self.ast.addChild(parent, self.parseField(flags))
+            val f = self.parseField(flags)
+            self.attachPending(f)
+            self.ast.addChild(parent, f)
             ret
         }
-        if self.atWord("type") || self.atWord("alias") {
+        if self.atWord("type") || self.atWord("alias") || self.atWord("typealias") {
             self.advance()
-            val n = self.ast.add(NodeKind.Unknown, "type", self.line(), self.col())
+            val n = self.ast.add(NodeKind.TypeAlias, "typealias", self.line(), self.col())
+            if self.cur() == TokenKind.Ident {
+                self.ast.setName(n, self.txt())
+                self.advance()
+            }
+            self.skipSoft()
+            if self.atText("=") { self.advance(); self.ast.setAux(n, self.parseType()) }
             self.ast.addChild(parent, n)
             self.skipLine()
             ret
@@ -709,6 +912,7 @@ pub class Parser {
             while self.atText("@") { self.annotationFlags() }
             if self.atWord("val") || self.atWord("var") { self.advance() }
             val p = self.ast.add(NodeKind.Param, "", self.line(), self.col())
+            self.attachPending(p)
             if self.cur() == TokenKind.Ident {
                 self.ast.setName(p, self.txt())
                 self.advance()
@@ -742,9 +946,59 @@ pub class Parser {
         self.paren = self.paren - 1
     }
 
+    /// Parse `@pre` / `@post` / `@invariant` arguments into Contract children.
+    /// The raw text is kept for diagnostics and the expression is a normal AST
+    /// child so the backend can lower it to a normal C condition.
+    fun parseContracts(node: i64): void {
+        var i: i64 = 0
+        while i < self.pending_anns.size() {
+            val rec = self.pending_anns.get(i)
+            val bar = rec.indexOf("|")
+            if bar >= 0 {
+                val nm = rec.substring(0, bar)
+                var arg = rec.substring(bar + 1, rec.length())
+                val next = arg.indexOf("|")
+                if next >= 0 { arg = arg.substring(0, next) }
+                if nm == "pre" || nm == "invariant" {
+                    if arg.length() > 0 {
+                        val c = self.ast.add(NodeKind.Contract, nm, self.line(), self.col())
+                        self.ast.setAux(c, arg)
+                        self.ast.addChild(c, self.parseInnerExpr(arg))
+                        self.ast.addChild(node, c)
+                    }
+                } else if nm == "post" {
+                    val arrow = arg.indexOf("=>")
+                    if arrow > 0 {
+                        val head = arg.substring(0, arrow)
+                        val body = arg.substring(arrow + 2, arg.length())
+                        val colon = head.indexOf(":")
+                        var rn = head
+                        var rt = "i64"
+                        if colon > 0 {
+                            rn = head.substring(0, colon)
+                            rt = head.substring(colon + 1, head.length())
+                        }
+                        val c = self.ast.add(NodeKind.Contract, "post", self.line(), self.col())
+                        self.ast.setAux(c, arg)
+                        self.ast.setAlias(c, rn)
+                        self.ast.setExt(c, rt)
+                        self.ast.addChild(c, self.parseInnerExpr(body))
+                        self.ast.addChild(node, c)
+                    } else {
+                        self.error("[E_POST] expected `@post(result: T => condition)`")
+                    }
+                }
+            }
+            i = i + 1
+        }
+    }
+
     fun parseFunBody(name: str, flags: i64, ctor: bool): i64 {
         val node = self.ast.add(NodeKind.Fun, name, self.line(), self.col())
         self.ast.setFlags(node, ctor ? flags + F_CTOR : flags)
+        if hasFlag(flags, F_INLINE_KW) { self.ast.addAnnotation(node, "unimplemented|inline fun") }
+        self.parseContracts(node)
+        self.attachPending(node)
         self.parseTemplateParams(node)
         if self.atText("[") {
             self.advance()
@@ -768,6 +1022,7 @@ pub class Parser {
             retType = self.parseType()
         }
         self.ast.setAux(node, retType)
+        if retType.indexOf("|") >= 0 { self.ast.addAnnotation(node, "unimplemented|union types") }
         if self.atText("=") && self.peekIs(1, "default") {
             self.advance()
             self.advance()
@@ -801,6 +1056,7 @@ pub class Parser {
     fun parseField(flags: i64): i64 {
         val node = self.ast.add(NodeKind.Field, "", self.line(), self.col())
         self.ast.setFlags(node, flags)
+        self.attachPending(node)
         if self.cur() == TokenKind.Ident {
             self.ast.setName(node, self.txt())
             self.advance()
@@ -808,19 +1064,79 @@ pub class Parser {
         if self.atText(":") {
             self.advance()
             self.ast.setAux(node, self.parseType())
+            if self.ast.auxText(node).indexOf("|") >= 0 { self.ast.addAnnotation(node, "unimplemented|union types") }
         }
         if self.atText("=") {
             self.advance()
             val v = self.parseExpr()
             if v >= 0 { self.ast.addChild(node, v) }
         }
+        if self.atWord("by") {
+            self.advance()
+            val v = self.parseExpr()
+            if v >= 0 { self.ast.addChild(node, v) }
+            self.ast.addAnnotation(node, "unimplemented|delegated properties")
+        }
         self.skipLine()
+        self.last_field_name = self.ast.text(node)
+        self.last_field_type = self.ast.auxText(node)
+        self.last_field_line = self.ast.line(node)
         ret node
+    }
+
+    fun parseAccessor(parent: i64): void {
+        val isGet = self.atWord("get")
+        val field = self.last_field_name
+        val ft = self.last_field_type.length() > 0 ? self.last_field_type : "i64"
+        self.advance()
+        self.skipNewlines()
+        if self.atText("(") {
+            self.advance()
+            while !self.atEof() && !self.atText(")") { self.advance() }
+            if self.atText(")") { self.advance() }
+        }
+        val fn = self.ast.add(NodeKind.Fun, (isGet ? "__get_" : "__set_") + field, self.line(), self.col())
+        self.ast.setFlags(fn, F_PRIV + F_BODY)
+        self.ast.setAux(fn, isGet ? ft : "void")
+        if !isGet {
+            val p = self.ast.add(NodeKind.Param, "value", self.line(), self.col())
+            self.ast.setAux(p, ft)
+            self.ast.addChild(fn, p)
+        }
+        self.skipNewlines()
+        if self.atText("=") {
+            self.advance()
+            self.skipNewlines()
+            val e = self.parseExpr()
+            val b = self.ast.add(NodeKind.Block, "", self.line(), self.col())
+            val r = self.ast.add(NodeKind.Ret, "", self.line(), self.col())
+            if e >= 0 { self.ast.addChild(r, e) }
+            self.ast.addChild(b, r)
+            self.ast.addChild(fn, b)
+        } else if self.atText("{") {
+            self.ast.addChild(fn, self.parseBlock())
+        } else {
+            self.ast.addChild(fn, self.ast.add(NodeKind.Block, "", self.line(), self.col()))
+        }
+        self.ast.addChild(parent, fn)
+        self.replaceFieldIdent(fn, field)
+        self.last_field_line = self.ast.line(fn)
+    }
+
+    fun replaceFieldIdent(n: i64, actual: str): void {
+        if self.ast.kind(n) == NodeKind.IdentExpr && self.ast.text(n) == "field" { self.ast.setName(n, actual) }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.replaceFieldIdent(self.ast.child(n, i), actual)
+            i = i + 1
+        }
     }
 
     fun parseClass(flags: i64): i64 {
         val node = self.ast.add(NodeKind.Class, "", self.line(), self.col())
         self.ast.setFlags(node, flags)
+        self.parseContracts(node)
+        self.attachPending(node)
         if self.cur() == TokenKind.Ident {
             self.ast.setName(node, self.txt())
             self.advance()
@@ -896,6 +1212,7 @@ pub class Parser {
     fun parseEnum(parent: i64, flags: i64): i64 {
         val node = self.ast.add(NodeKind.Enum, "", self.line(), self.col())
         self.ast.setFlags(node, flags)
+        self.attachPending(node)
         if self.cur() == TokenKind.Ident {
             self.ast.setName(node, self.txt())
             self.advance()
@@ -989,21 +1306,118 @@ pub class Parser {
     }
 
     fun parseStatement(): i64 {
+        if self.atText("@") {
+            self.annotationFlags()
+            if self.hasPending("allow_deprecated") && self.atText("{") {
+                self.pending_anns.clear()
+                self.allow_deprecated_depth = self.allow_deprecated_depth + 1
+                val b = self.parseBlock()
+                self.allow_deprecated_depth = self.allow_deprecated_depth - 1
+                self.ast.setFlags(b, self.ast.flag(b) + F_ALLOW_DEPRECATED)
+                ret b
+            }
+            if self.hasPending("reverse") && self.atText("{") {
+                val n = self.ast.add(NodeKind.Reverse, "", self.line(), self.col())
+                if self.pendingArg("reverse", 0) == "recursive" { self.ast.setAux(n, "recursive") }
+                self.attachPending(n)
+                self.pending_anns.clear()
+                self.ast.addChild(n, self.parseBlock())
+                ret n
+            }
+            if self.hasPending("static_assert") {
+                val n = self.ast.add(NodeKind.StaticAssert, "", self.line(), self.col())
+                val condText = self.pendingArg("static_assert", 0)
+                if condText.length() > 0 {
+                    val e = self.parseInnerExpr(condText)
+                    if e >= 0 { self.ast.addChild(n, e) }
+                }
+                self.ast.setAux(n, self.pendingArg("static_assert", 1))
+                self.pending_anns.clear()
+                ret n
+            }
+            if self.hasPending("compile_error") {
+                val n = self.ast.add(NodeKind.CompileError, self.pendingArg("compile_error", 0), self.line(), self.col())
+                self.pending_anns.clear()
+                ret n
+            }
+            val inner = self.parseStatement()
+            self.attachPending(inner)
+            ret inner
+        }
         if self.atText("{") { ret self.parseBlock() }
+        if self.atWord("import") {
+            self.advance()
+            val n = self.ast.add(NodeKind.Import, self.readPath(), self.line(), self.col())
+            ret n
+        }
+        if self.atWord("match") && self.peekIs(1, "(") { val n = self.parseWhen(); self.ast.setName(n, "match"); ret n }
+        if self.atWord("fun") {
+            self.advance()
+            val fn = self.parseFun(self.blockflags)
+            self.attachPending(fn)
+            ret fn
+        }
+        if self.atWord("const") {
+            self.advance()
+            val f = self.parseField(self.blockflags + F_CONST)
+            self.attachPending(f)
+            ret f
+        }
+        if self.atWord("comptime") {
+            self.advance()
+            self.skipNewlines()
+            if self.atWord("var") || self.atWord("val") {
+                val n = self.parseLet()
+                self.ast.setFlags(n, self.ast.flag(n) + F_COMPTIME)
+                ret n
+            }
+            ret self.parseStatement()
+        }
         if self.atWord("val") || self.atWord("var") { ret self.parseLet() }
+        if self.atWord("let") { ret self.parseLetDestructure() }
+        if self.atWord("with") && self.peekIs(1, "(") {
+            val w = self.ast.add(NodeKind.Block, "with", self.line(), self.col())
+            self.advance()
+            self.advance()
+            val recv = self.parseExpr()
+            if recv >= 0 { self.ast.addChild(w, recv) }
+            if self.atText(")") { self.advance() }
+            self.skipNewlines()
+            if self.atText("{") { self.ast.addChild(w, self.parseBlock()) }
+            ret w
+        }
         if self.atWord("if") { ret self.parseIf() }
         if self.atWord("while") { ret self.parseWhile() }
         if self.atWord("for") { ret self.parseFor() }
         if self.atWord("do") { ret self.parseDoWhile() }
+        if self.atWord("defer") || self.atWord("errdefer") {
+            val kind = self.txt()
+            val n = self.ast.add(NodeKind.Defer, "", self.line(), self.col())
+            self.ast.setAux(n, kind)
+            self.advance()
+            if self.atText("{") { self.ast.addChild(n, self.parseBlock()) }
+            else {
+                val e = self.parseExpr()
+                if e >= 0 { self.ast.addChild(n, e) }
+            }
+            ret n
+        }
         if self.atWord("ret") || self.atWord("return") { ret self.parseRet() }
         if self.atWord("break") {
             val n = self.ast.add(NodeKind.Break, "", self.line(), self.col())
             self.advance()
+            if self.cur() == TokenKind.Ident && !self.atWord("if") { self.ast.setName(n, self.txt()); self.advance() }
+            else if self.cur() == TokenKind.Integer || self.cur() == TokenKind.String {
+                val e = self.parseExpr()
+                if e >= 0 { self.ast.addChild(n, e) }
+                self.ast.addAnnotation(n, "unimplemented|break value")
+            }
             ret n
         }
         if self.atWord("continue") {
             val n = self.ast.add(NodeKind.Continue, "", self.line(), self.col())
             self.advance()
+            if self.cur() == TokenKind.Ident && !self.atWord("if") { self.ast.setName(n, self.txt()); self.advance() }
             ret n
         }
         if self.atWord("throw") {
@@ -1022,6 +1436,15 @@ pub class Parser {
         }
         if self.atWord("try") { ret self.parseTry() }
         if self.atWord("when") { ret self.parseWhen() }
+        if self.cur() == TokenKind.Ident && self.peekIs(1, ":") {
+            val n = self.ast.add(NodeKind.Label, self.txt(), self.line(), self.col())
+            self.advance()
+            self.advance()
+            self.skipNewlines()
+            val body = self.parseStatement()
+            if body >= 0 { self.ast.addChild(n, body) }
+            ret n
+        }
         if self.cur() == TokenKind.Embed {
             val n = self.ast.add(NodeKind.EmbedC, "", self.line(), self.col())
             self.ast.setAux(n, self.txt())
@@ -1031,6 +1454,41 @@ pub class Parser {
         val node = self.ast.add(NodeKind.ExprStmt, "", self.line(), self.col())
         val e = self.parseExpr()
         if e >= 0 { self.ast.addChild(node, e) }
+        ret node
+    }
+
+    fun parseDestructureNames(n: i64): void {
+        if self.atText("(") || self.atText("{") { self.advance() }
+        while !self.atEof() && !self.atText(")") && !self.atText("}") {
+            self.skipSoft()
+            if self.cur() == TokenKind.Ident {
+                val id = self.ast.add(NodeKind.IdentExpr, self.txt(), self.line(), self.col())
+                self.ast.addChild(n, id)
+                self.advance()
+            } else { self.advance() }
+            if self.atText(",") { self.advance() } else { break }
+        }
+        if self.atText(")") || self.atText("}") { self.advance() }
+    }
+
+    fun parseLetDestructure(): i64 {
+        val node = self.ast.add(NodeKind.LetDestructure, "", self.line(), self.col())
+        self.advance()
+        self.skipSoft()
+        if self.atText("(") || self.atText("{") {
+            self.parseDestructureNames(node)
+        } else if self.cur() == TokenKind.Ident {
+            self.ast.setAux(node, self.txt())
+            self.advance()
+            self.skipSoft()
+            if self.atText("(") { self.parseDestructureNames(node) }
+        }
+        self.skipSoft()
+        if self.atText("=") {
+            self.advance()
+            val e = self.parseExpr()
+            if e >= 0 { self.ast.addChild(node, e) }
+        }
         ret node
     }
 
@@ -1055,10 +1513,43 @@ pub class Parser {
         ret node
     }
 
+    /// Parse `::not` / `::compilation` modifier chains after `if`, `while` or
+    /// `when`.  Returns the accumulated flags.
+    fun branchModifiers(): i64 {
+        var flags: i64 = 0
+        while self.atText("::") {
+            self.advance()
+            var m = ""
+            if self.cur() == TokenKind.Ident { m = self.txt(); self.advance() }
+            if m == "not" {
+                if hasFlag(flags, F_NOT) { self.error("[E_DUP_MOD] duplicate modifier '::not'") }
+                flags = flags + F_NOT
+            } else if m == "compilation" || m == "com" {
+                if m == "com" { self.diags.add(self.line(), self.col(), "warning[W_COMP_ALIAS]: '::com' is deprecated; use '::compilation'") }
+                if hasFlag(flags, F_COMPILE) { self.error("[E_DUP_MOD] duplicate modifier '::compilation'") }
+                flags = flags + F_COMPILE
+            } else {
+                self.error("[E_UNKNOWN_MOD] unknown control-flow modifier '::" + m + "'")
+            }
+            self.skipNewlines()
+        }
+        ret flags
+    }
+
+    fun negate(node: i64): i64 {
+        if node < 0 { ret node }
+        val n = self.ast.add(NodeKind.Unary, "!", self.ast.line(node), self.ast.col(node))
+        self.ast.addChild(n, node)
+        ret n
+    }
+
     fun parseIf(): i64 {
         val node = self.ast.add(NodeKind.If, "", self.line(), self.col())
         self.advance()
-        val cond = self.parseCondition()
+        val mods = self.branchModifiers()
+        self.ast.setFlags(node, mods)
+        var cond = self.parseCondition()
+        if hasFlag(mods, F_NOT) { cond = self.negate(cond) }
         if cond >= 0 { self.ast.addChild(node, cond) }
         self.skipNewlines()
         val thenBlock = self.parseStatement()
@@ -1079,7 +1570,10 @@ pub class Parser {
     fun parseWhile(): i64 {
         val node = self.ast.add(NodeKind.While, "", self.line(), self.col())
         self.advance()
-        val cond = self.parseCondition()
+        val mods = self.branchModifiers()
+        self.ast.setFlags(node, mods)
+        var cond = self.parseCondition()
+        if hasFlag(mods, F_NOT) { cond = self.negate(cond) }
         if cond >= 0 { self.ast.addChild(node, cond) }
         self.skipNewlines()
         val body = self.parseStatement()
@@ -1127,7 +1621,21 @@ pub class Parser {
             if self.atWord("in") {
                 self.advance()
                 self.ast.setName(node, name)
-                val e = self.parseExpr()
+                var e = self.parseExpr()
+                if self.atWord("downTo") {
+                    self.advance()
+                    val end = self.parseExpr()
+                    val r = self.ast.add(NodeKind.Range, "..=", self.line(), self.col())
+                    if e >= 0 { self.ast.addChild(r, e) }
+                    if end >= 0 { self.ast.addChild(r, end) }
+                    e = r
+                    self.ast.setAux(node, "down")
+                }
+                if self.atWord("step") {
+                    self.advance()
+                    val st = self.parseExpr()
+                    if st >= 0 && self.ast.kind(st) == NodeKind.IntLit { self.ast.setExt(node, self.ast.text(st)) }
+                }
                 if e >= 0 { self.ast.addChild(node, e) }
             } else {
                 while !self.atEof() && !self.atText(")") { self.advance() }
@@ -1140,7 +1648,21 @@ pub class Parser {
             if self.atWord("in") {
                 self.advance()
                 self.ast.setName(node, name)
-                val e = self.parseExpr()
+                var e = self.parseExpr()
+                if self.atWord("downTo") {
+                    self.advance()
+                    val end = self.parseExpr()
+                    val r = self.ast.add(NodeKind.Range, "..=", self.line(), self.col())
+                    if e >= 0 { self.ast.addChild(r, e) }
+                    if end >= 0 { self.ast.addChild(r, end) }
+                    e = r
+                    self.ast.setAux(node, "down")
+                }
+                if self.atWord("step") {
+                    self.advance()
+                    val st = self.parseExpr()
+                    if st >= 0 && self.ast.kind(st) == NodeKind.IntLit { self.ast.setExt(node, self.ast.text(st)) }
+                }
                 if e >= 0 { self.ast.addChild(node, e) }
             } else {
                 while !self.atEof() && !self.atText("{") && self.cur() != TokenKind.Newline { self.advance() }
@@ -1212,6 +1734,8 @@ pub class Parser {
     fun parseWhen(): i64 {
         val node = self.ast.add(NodeKind.When, "when", self.line(), self.col())
         self.advance()
+        val mods = self.branchModifiers()
+        self.ast.setFlags(node, mods)
         self.skipNewlines()
         if self.atText("(") {
             self.advance()
@@ -1258,6 +1782,16 @@ pub class Parser {
                 }
             }
             self.ast.setFlags(br, count)
+            var guard: i64 = -1
+            self.skipNewlines()
+            if self.atWord("if") {
+                self.advance()
+                guard = self.parseExpr()
+                if guard >= 0 {
+                    self.ast.addChild(br, guard)
+                    self.ast.setAux(br, fromInt(guard))
+                }
+            }
             if !self.atText("=>") { self.error("expected '=>' in when branch"); self.skipLine(); continue }
             self.advance()
             self.skipNewlines()
@@ -1279,7 +1813,7 @@ pub class Parser {
     fun parseExpr(): i64 => self.parseAssign()
 
     fun isAssignOp(op: str): bool {
-        ret op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" || op == "&=" || op == "|=" || op == "^="
+        ret op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" || op == "&=" || op == "|=" || op == "^=" || op == ("?" + "?=")
     }
 
     fun parseAssign(): i64 {
@@ -1301,11 +1835,12 @@ pub class Parser {
     fun parseTernary(): i64 {
         val cond = self.parseBinary(1)
         self.skipSoft()
-        if self.atText("?:") {
+        if self.atText("?:") || self.atText("??") {
+            val op = self.txt()
             self.advance()
             self.skipSoft()
             val b = self.parseExpr()
-            val n = self.ast.add(NodeKind.Ternary, "?:", self.line(), self.col())
+            val n = self.ast.add(NodeKind.Ternary, op, self.line(), self.col())
             self.ast.addChild(n, cond)
             if b >= 0 { self.ast.addChild(n, b) }
             ret n
@@ -1340,7 +1875,7 @@ pub class Parser {
         if op == "<<" || op == ">>" { ret 9 }
         if op == "+" || op == "-" { ret 10 }
         if op == "*" || op == "/" || op == "%" { ret 11 }
-        if op == ".." || op == "..<" { ret 12 }
+        if op == ".." || op == "..<" || op == "..=" { ret 12 }
         ret 0
     }
 
@@ -1362,7 +1897,7 @@ pub class Parser {
             }
             self.skipSoft()
             val right = self.parseBinary(p + 1)
-            val kind = (op == ".." || op == "..<") ? NodeKind.Range : NodeKind.Binary
+            val kind = (op == ".." || op == "..<" || op == "..=") ? NodeKind.Range : NodeKind.Binary
             val n = self.ast.add(kind, op, self.line(), self.col())
             self.ast.addChild(n, left)
             if right >= 0 { self.ast.addChild(n, right) }
@@ -1457,10 +1992,31 @@ pub class Parser {
                 self.advance()
                 val name = self.txt()
                 if self.cur() == TokenKind.Ident { self.advance() }
+                if self.ast.kind(expr) == NodeKind.IdentExpr && self.use_aliases.indexOf(self.ast.text(expr)) >= 0 {
+                    expr = self.ast.add(NodeKind.IdentExpr, name, self.line(), self.col())
+                    continue
+                }
                 val n = self.ast.add(NodeKind.Member, name, self.line(), self.col())
                 if dot == "?." { self.ast.setAux(n, "?.") }
                 self.ast.addChild(n, expr)
                 expr = n
+                continue
+            }
+            if self.atText("::") {
+                self.advance()
+                var name = ""
+                if self.cur() == TokenKind.Ident { name = self.txt(); self.advance() }
+                val base = self.ast.kind(expr) == NodeKind.IdentExpr ? self.ast.text(expr) : ""
+                val lam = self.ast.add(NodeKind.Lambda, "", self.line(), self.col())
+                self.ast.setAux(lam, "void")
+                val p = self.ast.add(NodeKind.Param, "p", self.line(), self.col())
+                self.ast.setAux(p, base)
+                self.ast.addChild(lam, p)
+                val pv = self.ast.add(NodeKind.IdentExpr, "p", self.line(), self.col())
+                var body = self.ast.add(NodeKind.Member, name, self.line(), self.col())
+                self.ast.addChild(body, pv)
+                self.ast.addChild(lam, body)
+                expr = lam
                 continue
             }
             if self.atText("[") {
@@ -1494,7 +2050,20 @@ pub class Parser {
             if self.suppresslam == 0 && self.atText("{") && (self.ast.kind(expr) == NodeKind.IdentExpr || self.ast.kind(expr) == NodeKind.Member) {
                 val lam = self.ast.add(NodeKind.Lambda, "", self.line(), self.col())
                 self.ast.setAux(lam, "void")
-                self.ast.addChild(lam, self.parseBlock())
+                val body = self.parseBlock()
+                var inner = body
+                val usesIt = self.usesIdent(body, "it")
+                val isRun = self.ast.kind(expr) == NodeKind.IdentExpr && self.ast.text(expr) == "run"
+                if ((usesIt || isRun) && self.ast.kind(body) == NodeKind.Block && self.ast.size(body) == 1) {
+                    val only = self.ast.child(body, 0)
+                    if self.ast.kind(only) == NodeKind.ExprStmt && self.ast.size(only) == 1 { inner = self.ast.child(only, 0) }
+                }
+                if usesIt {
+                    val p = self.ast.add(NodeKind.Param, "it", self.line(), self.col())
+                    self.ast.setAux(p, "i64")
+                    self.ast.addChild(lam, p)
+                }
+                self.ast.addChild(lam, inner)
                 val n = self.ast.add(NodeKind.Call, "", self.line(), self.col())
                 self.ast.addChild(n, expr)
                 self.ast.addChild(n, lam)
@@ -1506,13 +2075,59 @@ pub class Parser {
         ret expr
     }
 
+    fun usesIdent(n: i64, name: str): bool {
+        if self.ast.kind(n) == NodeKind.IdentExpr && self.ast.text(n) == name { ret true }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.usesIdent(self.ast.child(n, i), name) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
     fun parseInnerExpr(src: str): i64 {
         val toks = Tokens()
         Lexer(src).tokenize(toks, self.diags)
         ret Parser(toks, self.ast, self.diags).parseExpr()
     }
 
-    fun templateNode(raw: str, line: i64, col: i64): i64 {
+    fun formatSpecOk(spec: str): bool {
+        var i: i64 = 0
+        while i < spec.length() {
+            val c = spec.at(i)
+            val ok = ((c >= 48 && c <= 57) || c == 46 || c == 102 || c == 100 || c == 101 || c == 103 || c == 120 || c == 88 || c == 111 || c == 98 || c == 115 || c == 43 || c == 45 || c == 32 || c == 44 || c == 37)
+            if !ok { ret false }
+            i = i + 1
+        }
+        ret true
+    }
+
+    /// Split `${expr:spec}` at the first top-level ':'.
+    fun formatNode(inner: str, line: i64, col: i64, allowSpec: bool): i64 {
+        var split: i64 = -1
+        var depth: i64 = 0
+        var sawQuestion: bool = false
+        var i: i64 = 0
+        while i < inner.length() {
+            val c = inner.at(i)
+            if c == 40 || c == 91 || c == 123 { depth = depth + 1 }
+            else if c == 41 || c == 93 || c == 125 { depth = depth - 1 }
+            else if c == 63 && depth == 0 { sawQuestion = true }
+            else if c == 58 && depth == 0 && !sawQuestion { split = i; i = inner.length() }
+            i = i + 1
+        }
+        if split < 0 || !allowSpec { ret self.parseInnerExpr(inner) }
+        val exprText = inner.substring(0, split)
+        val spec = inner.substring(split + 1, inner.length())
+        if !self.formatSpecOk(spec) {
+            self.diags.add(line, col, "[E_FMT_SPEC] invalid format spec '" + spec + "'")
+        }
+        val n = self.ast.add(NodeKind.Format, spec, line, col)
+        self.ast.addChild(n, self.parseInnerExpr(exprText))
+        ret n
+    }
+
+    fun templateNode(raw: str, line: i64, col: i64, allowSpec: bool): i64 {
         val n = self.ast.add(NodeKind.StringTemplate, "", line, col)
         var start: i64 = 0
         var i: i64 = 0
@@ -1530,7 +2145,7 @@ pub class Parser {
                     j = j + 1
                 }
                 val inner = raw.substring(i + 2, j - 1)
-                self.ast.addChild(n, self.parseInnerExpr(inner))
+                self.ast.addChild(n, self.formatNode(inner, line, col, allowSpec))
                 i = j
                 start = j
             } else {
@@ -1542,6 +2157,21 @@ pub class Parser {
             self.ast.addChild(n, lit)
         }
         ret n
+    }
+
+    fun parseStringLiteral(forceTemplate: bool): i64 {
+        val raw = self.txt()
+        val ln = self.line()
+        val cl = self.col()
+        self.advance()
+        var has: bool = forceTemplate
+        var k: i64 = 0
+        while k + 1 < raw.length() {
+            if raw.at(k) == 36 && raw.at(k + 1) == 123 { has = true; break }
+            k = k + 1
+        }
+        if has { ret self.templateNode(raw, ln, cl, forceTemplate) }
+        ret self.ast.add(NodeKind.StringLit, raw, ln, cl)
     }
 
     fun parseLambda(): i64 {
@@ -1562,6 +2192,17 @@ pub class Parser {
 
     fun parsePrimary(): i64 {
         self.skipSoft()
+        if self.atText("@") {
+            self.advance()
+            if self.cur() == TokenKind.Ident {
+                val id = self.ast.add(NodeKind.IdentExpr, self.txt(), self.line(), self.col())
+                self.advance()
+                val n = self.ast.add(NodeKind.Unary, "*", self.line(), self.col())
+                self.ast.addChild(n, id)
+                self.ast.addAnnotation(n, "unimplemented|pointer deref sugar @p")
+                ret n
+            }
+        }
         if self.cur() == TokenKind.Integer {
             val n = self.ast.add(NodeKind.IntLit, self.txt(), self.line(), self.col())
             self.advance()
@@ -1573,18 +2214,7 @@ pub class Parser {
             ret n
         }
         if self.cur() == TokenKind.String {
-            val raw = self.txt()
-            val ln = self.line()
-            val cl = self.col()
-            self.advance()
-            var has: bool = false
-            var k: i64 = 0
-            while k + 1 < raw.length() {
-                if raw.at(k) == 36 && raw.at(k + 1) == 123 { has = true; break }
-                k = k + 1
-            }
-            if has { ret self.templateNode(raw, ln, cl) }
-            ret self.ast.add(NodeKind.StringLit, raw, ln, cl)
+            ret self.parseStringLiteral(false)
         }
         if self.cur() == TokenKind.Char {
             val n = self.ast.add(NodeKind.CharLit, self.txt(), self.line(), self.col())
@@ -1594,6 +2224,21 @@ pub class Parser {
         if self.cur() == TokenKind.Embed {
             self.advance()
             ret self.ast.add(NodeKind.Unknown, "embed", self.line(), self.col())
+        }
+        // `f"..."` / `fmt"..."`: format-checked interpolation.  The formatter
+        // shares the `${expr:spec}` template path with ordinary strings.
+        if self.cur() == TokenKind.Ident && (self.toks.textIs(self.pos, "f") || self.toks.textIs(self.pos, "fmt")) && self.toks.kind(self.pos + 1) == TokenKind.String {
+            self.advance()
+            ret self.parseStringLiteral(true)
+        }
+        if self.atText("::") {
+            self.advance()
+            var name = ""
+            if self.cur() == TokenKind.Ident { name = self.txt(); self.advance() }
+            val id = self.ast.add(NodeKind.IdentExpr, name, self.line(), self.col())
+            val n = self.ast.add(NodeKind.Unary, "&", self.line(), self.col())
+            self.ast.addChild(n, id)
+            ret n
         }
         if self.cur() == TokenKind.Ident {
             val w = self.txt()
@@ -1617,7 +2262,12 @@ pub class Parser {
                 ret self.parseLambda()
             }
             if w == "if" { ret self.parseIf() }
-            if w == "when" { ret self.parseWhen() }
+            if w == "try" { ret self.parseTry() }
+            if w == "when" || (w == "match" && self.peekIs(1, "(")) {
+                val n = self.parseWhen()
+                if w == "match" { self.ast.setName(n, "match") }
+                ret n
+            }
             val n = self.ast.add(NodeKind.IdentExpr, w, self.line(), self.col())
             self.advance()
             ret n

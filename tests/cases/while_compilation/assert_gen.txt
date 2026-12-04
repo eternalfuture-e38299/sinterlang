@@ -1,0 +1,3 @@
+# the loop must be expanded before codegen
+==0|while ((v_i < 3))
+>=3|printf("lane_

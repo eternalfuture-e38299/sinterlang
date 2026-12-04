@@ -1,0 +1,22 @@
+module deprecated
+import std
+
+@deprecated("use modern instead")
+fun oldApi(): i64 => 1
+
+fun modern(): i64 => 2
+
+@must_use
+fun important(): i64 => 3
+
+@allow_deprecated {
+    fun quiet(): i64 => oldApi()
+}
+
+fun main(): void {
+    println(modern())
+    println(quiet())
+    important()
+    val n = oldApi()
+    println(n)
+}

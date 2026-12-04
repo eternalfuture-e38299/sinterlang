@@ -1,0 +1,18 @@
+module with_block_demo
+import std
+
+data class Config(var timeout: i64, var retries: i64) {
+    fun validate(): i64 => self.timeout + self.retries
+}
+
+fun main(): i64 {
+    val c = Config(10, 2)
+    with (c) {
+        timeout = 30
+        retries = retries + 1
+        println(validate())
+    }
+    println(c.timeout)
+    println(c.retries)
+    ret 0
+}

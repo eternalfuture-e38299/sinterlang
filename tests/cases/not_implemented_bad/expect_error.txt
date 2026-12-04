@@ -1,0 +1,11 @@
+E_NOT_IMPLEMENTED
+@tailcall
+@stack
+@arena
+inline fun is not implemented
+break value is not implemented
+delegated properties is not implemented
+extension properties is not implemented
+union types is not implemented
+pointer sugar `addrOf` is not implemented
+pointer deref sugar @p is not implemented

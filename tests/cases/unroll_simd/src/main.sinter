@@ -1,0 +1,17 @@
+module unroll_simd
+import std
+
+fun main(): void {
+    var total = 0
+    @unroll(4)
+    for (i in 0..3) {
+        total = total + i
+    }
+    println(total)
+    var xs: i64[4]
+    @simd
+    for (i in 0..3) {
+        xs[i] = i * 2
+    }
+    println(xs[3])
+}

@@ -1,0 +1,6 @@
+module compile_error_bad
+import std
+
+fun main(): void {
+    @compile_error("this build is intentionally rejected")
+}

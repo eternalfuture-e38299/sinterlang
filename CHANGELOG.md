@@ -36,6 +36,10 @@
   `@rt_only` CTFE 报 `E_CT_IMPURE`、`@unroll` 常量校验、MSVC `@simd` 守卫、
   f-string `E_FMT` 分界、命名参数重复/未知诊断、函数内 `embed C` 局部变量映射。
   `inline fun`、`break value`、委托属性、扩展属性、联合类型与指针糖仍待后续。
+- **P1 补洞**：`@unroll(N)` 支持 `@const` 全局常量与 `@comptime` 调用
+  （运行时变量仍报 `E_CT_COND`）；`inline fun`、`break value`、委托属性、
+  扩展属性、联合类型与指针糖现在会解析后报 `E_NOT_IMPLEMENTED` 并附特性名；
+  契约文档注明 Debug/Release 都生成检查且 `@check(always)` 按 `W_IGNORED` 处理。
 - **v3 验证结果**：`tests/check.sh` **94/94 PASS**；`tests/check_sinter.sh` **19/19 PASS**
   （stage2/stage3 生成 C 逐字节一致）；`tests/check_sinter_lsp.sh` PASS；
   `langfix` / `modern` / `sugar` 新旧编译器生成 C 一致（仅 `compile-cache.txt` 元数据不同）。
@@ -329,6 +333,11 @@
   unknown diagnostics, and function-level `embed C` local mapping.
   `inline fun`, `break value`, delegated/extension properties, union types, and
   pointer sugar remain future work.
+- **P1 gaps**: `@unroll(N)` now accepts `@const` globals and `@comptime`
+  calls (runtime variables still report `E_CT_COND`); `inline fun`,
+  `break value`, delegated/extension properties, union types, and pointer
+  sugar now parse and report `E_NOT_IMPLEMENTED` with the feature name.
+  Contract docs note checks in Debug/Release and `@check(always)` as `W_IGNORED`.
 
 ### [1.1.0] - 2026-11-29
 

@@ -161,6 +161,7 @@ sh tool/build_release.sh
 | 文档 | 内容 |
 | --- | --- |
 | [`docs/LANGUAGE.md`](docs/LANGUAGE.md) | 语言特性、语法边界与可运行示例 |
+| [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md) | 条件编译、注解、`defer`、`match`、f-string 等语法扩展 |
 | [`docs/SELFHOST.md`](docs/SELFHOST.md) | 自编译固定点、编译器分层与工具服务 |
 | [`docs/SELFHOST_PACKAGES.md`](docs/SELFHOST_PACKAGES.md) | `sinter.toml`、相对依赖、可移植 CMake、交叉构建与排错 |
 
@@ -337,6 +338,7 @@ See the “Release bundles for all platforms” section in
 | Document | Contents |
 | --- | --- |
 | [`docs/LANGUAGE.md`](docs/LANGUAGE.md) | language features, syntax boundaries and examples |
+| [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md) | conditional compilation, annotations, `defer`, `match`, f-strings |
 | [`docs/SELFHOST.md`](docs/SELFHOST.md) | self-compilation fixpoint, compiler layers and tool services |
 | [`docs/SELFHOST_PACKAGES.md`](docs/SELFHOST_PACKAGES.md) | `sinter.toml`, relative deps, portable CMake, cross builds, troubleshooting |
 

@@ -1,0 +1,10 @@
+module reverse_bad
+import std
+
+fun main(): void {
+    @reverse {
+        val b = 2
+        val a = b + 1
+        println(a)
+    }
+}

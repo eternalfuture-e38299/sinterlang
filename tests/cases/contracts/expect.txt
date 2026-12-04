@@ -1,0 +1,5 @@
+5
+4
+pre caught
+post caught
+invariant caught

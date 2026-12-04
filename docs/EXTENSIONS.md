@@ -37,7 +37,8 @@
   `when::compilation`、`while::compilation` + `emit`。
 - 控制流/表达式：`defer` / `errdefer`、标签 `break` / `continue`、`match`、
   `f"..."` / `fmt"..."`、`??` / `??=`、`..=`。
-- 契约：`@pre`、`@post`、`@invariant`（Debug/Release 目前都生成检查）。
+- 契约：`@pre`、`@post`、`@invariant`（Debug/Release 目前都生成检查；
+  `@check(always)` 尚未实现，按 `W_IGNORED` 处理）。
 - 代码生成注解：`@inline`、`@noinline`、`@must_use`、`@export`、`@link_name`、
   `@packed`、`@align`、`@threadlocal`、`@atomic`、`@section`、`@used`、`@weak`、
   `@constructor`、`@destructor`、`@unroll`、`@simd`。
@@ -62,9 +63,12 @@
 
 ### v3 尚未实现
 
-以下项当前不会静默生效：`inline fun` 尚无内联展开，`break value`、
-委托属性、扩展属性、联合类型与指针糖（`@p`、`addrOf` 等）仍未实现。
-`@unroll` 目前只接受字面量整数常量，不解析 `@const` 全局名或 `@comptime` 调用。
+以下语法当前可以解析，但会明确报 `E_NOT_IMPLEMENTED` 并附特性名，不会静默生效：
+`inline fun` 内联展开、`break value`、委托属性、扩展属性、联合类型，
+以及指针糖（`@p`、`addrOf`、`ptrOf`、`ptrAdd`、`ptrSub`、`ptrDiff`）。
+
+`@unroll` 支持字面量整数、`@const` 全局常量与 `@comptime` 调用；
+运行时变量仍报 `E_CT_COND`。
 
 ### 语义受限（已生效但见边界）
 

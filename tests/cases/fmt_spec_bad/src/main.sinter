@@ -1,0 +1,7 @@
+module fmt_spec_bad
+import std
+
+fun main(): void {
+    val x = 1
+    println(f"x=${x:@bad}")
+}

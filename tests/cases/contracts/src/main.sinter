@@ -1,0 +1,37 @@
+module contracts
+import std
+
+@pre(b != 0)
+@post(result: i64 => result * 2 == 10)
+fun half(a: i64, b: i64): i64 => a / b
+
+@invariant(self.size >= 0)
+class Box {
+    var size: i64
+    Box(n: i64) { self.size = n }
+    fun grow(): void { self.size = self.size + 1 }
+    fun breakIt(): void { self.size = -1 }
+}
+
+fun main(): void {
+    println(half(10, 2))
+    val b = Box(3)
+    b.grow()
+    println(b.size)
+    try {
+        println(half(1, 0))
+    } catch (e: str) {
+        println("pre caught")
+    }
+    try {
+        println(half(9, 2))
+    } catch (e: str) {
+        println("post caught")
+    }
+    try {
+        b.breakIt()
+    } catch (e: str) {
+        println("invariant caught")
+        b.size = 0
+    }
+}

@@ -1,0 +1,83 @@
+module features
+import std
+
+class Box { var v: i64; Box(x: i64) { self.v = x } }
+
+@deprecated("use current instead")
+fun legacy(): i64 => 1
+
+@allow_deprecated {
+    fun useLegacy(): i64 => legacy()
+}
+
+@reverse fun setup(): void {
+    println("setup-1")
+    println("setup-2")
+}
+
+@inline
+fun add(a: i64, b: i64): i64 => a + b
+
+@export("features_exported")
+fun exported(): i64 => 11
+
+@static_assert(1 + 1 == 2, "basic arithmetic")
+
+@packed
+data class P(val a: i64, val b: i64)
+
+fun main(): void {
+    setup()
+    @reverse {
+        println("a")
+        println("b")
+        println("c")
+    }
+    if::not (false) { println("not") }
+    if::compilation (os() == "definitely-not-a-target") {
+        println("DEAD-BRANCH-MARKER")
+    } else {
+        println("compiled-else")
+    }
+    if::not::compilation (os() == "definitely-not-a-target") {
+        println("not-compiled")
+    } else {
+        println("unreachable-branch")
+    }
+    when::compilation (arch()) {
+        "x86_64" => { println("arch") }
+        "aarch64" => { println("arch") }
+        else => { println("arch") }
+    }
+    outer: for (i in 0..2) {
+        for (j in 0..2) {
+            if j == 1 { continue outer }
+            if i == 2 { break outer }
+            println("${i}-${j}")
+        }
+    }
+    match (5) {
+        0..=4 => println("small")
+        5 => println("five")
+        _ => println("big")
+    }
+    val x = 5
+    println(f"x=${x}")
+    println("tern=${x > 0 ? 7 : 8}")
+    val c: Box? = null
+    println((c ?? Box(9)).v)
+    var b: Box? = null
+    b ??= Box(7)
+    println(b!!.v)
+    defer println("d1")
+    defer println("d2")
+    try {
+        errdefer println("err")
+        throw "boom"
+    } catch (e: str) {
+        println("caught")
+    }
+    println(useLegacy())
+    println(add(2, 3))
+    println(exported())
+}

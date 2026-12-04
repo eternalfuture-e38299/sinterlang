@@ -1,0 +1,13 @@
+module cfg_attr_demo
+import std
+
+@cfg(target_os = "linux")
+fun linuxOnly(): i64 => 7
+
+@cfg(target_os = "windows")
+fun windowsOnly(): i64 => 99
+
+fun main(): i64 {
+    println(linuxOnly())
+    ret 0
+}

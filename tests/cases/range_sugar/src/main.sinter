@@ -1,0 +1,17 @@
+module range_sugar
+import std
+
+fun main(): i64 {
+    var down = 0
+    for (i in 3 downTo 0) {
+        down = down * 10 + i
+    }
+    println(down)
+
+    var stepped = 0
+    for (i in 0..6 step 2) {
+        stepped = stepped + i
+    }
+    println(stepped)
+    ret 0
+}

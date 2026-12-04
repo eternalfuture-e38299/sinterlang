@@ -1,0 +1,5 @@
+module static_assert_bad
+import std
+
+@static_assert(1 == 2, "layout changed")
+fun main(): void {}

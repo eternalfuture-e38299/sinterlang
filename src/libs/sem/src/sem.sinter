@@ -8,9 +8,17 @@ module sem
 
 import std
 import std.list
+import std.string
+import std.platform
+import std.env
 import syntax
 
 const F_EXTERN: i64 = 4096
+
+fun hasFlag(flags: i64, want: i64): bool {
+    if want == 0 { ret false }
+    ret (flags / want) % 2 == 1
+}
 
 pub class SemanticModel {
     var diagnostics: i64
@@ -27,6 +35,9 @@ class Qualifier {
     var decl_mods: List<str>
     var decl_names: List<str>
     var decl_quals: List<str>
+    var alias_mods: List<str>
+    var alias_names: List<str>
+    var alias_types: List<str>
 
     Qualifier(tree: Ast, program: i64, entry_mod: str) {
         self.ast = tree
@@ -35,6 +46,9 @@ class Qualifier {
         self.decl_mods = List<str>()
         self.decl_names = List<str>()
         self.decl_quals = List<str>()
+        self.alias_mods = List<str>()
+        self.alias_names = List<str>()
+        self.alias_types = List<str>()
     }
 
     fun isDecl(n: i64): bool {
@@ -68,6 +82,10 @@ class Qualifier {
                 self.decl_mods.add(m)
                 self.decl_names.add(name)
                 self.decl_quals.add(q)
+            } else if self.ast.kind(n) == NodeKind.TypeAlias {
+                self.alias_mods.add(self.ast.moduleOf(n))
+                self.alias_names.add(self.ast.text(n))
+                self.alias_types.add(self.ast.auxText(n))
             }
             i = i + 1
         }
@@ -87,7 +105,23 @@ class Qualifier {
         ret ""
     }
 
-    fun qualifyType(t: str, mod: str): str {
+    fun aliasFor(mod: str, name: str): str {
+        var i: i64 = 0
+        while i < self.alias_names.size() {
+            if self.alias_names.get(i) == name && self.alias_mods.get(i) == mod { ret self.alias_types.get(i) }
+            i = i + 1
+        }
+        i = 0
+        while i < self.alias_names.size() {
+            if self.alias_names.get(i) == name { ret self.alias_types.get(i) }
+            i = i + 1
+        }
+        ret ""
+    }
+
+    fun qualifyType(t: str, mod: str): str => self.qualifyTypeD(t, mod, 0)
+
+    fun qualifyTypeD(t: str, mod: str, depth: i64): str {
         var out = ""
         var i: i64 = 0
         while i < t.length() {
@@ -100,8 +134,13 @@ class Qualifier {
                     i = i + 1
                 }
                 val word = t.substring(start, i)
-                val q = self.lookup(mod, word)
-                if q.length() > 0 { out = out + q } else { out = out + word }
+                val al = self.aliasFor(mod, word)
+                if al.length() > 0 && depth < 8 {
+                    out = out + self.qualifyTypeD(al, mod, depth + 1)
+                } else {
+                    val q = self.lookup(mod, word)
+                    if q.length() > 0 { out = out + q } else { out = out + word }
+                }
             } else {
                 out = out + t.substring(i, i + 1)
                 i = i + 1
@@ -153,6 +192,10 @@ class Qualifier {
             self.ast.setName(n, self.qualifyType(self.ast.text(n), mod))
             if self.ast.size(n) > 0 { self.qualifyNode(self.ast.child(n, 0), locals) }
             ret
+        }
+        if k == NodeKind.Contract {
+            val t = self.ast.extOf(n)
+            if t.length() > 0 { self.ast.setExt(n, self.qualifyType(t, mod)) }
         }
         if k == NodeKind.Call {
             val ta = self.ast.text(n)
@@ -217,6 +260,1150 @@ class Qualifier {
             i = i + 1
         }
     }
+}
+
+/// Small compile-time evaluator used by `if::compilation`, `when::compilation`,
+/// `@static_assert` and `while::compilation`.  It deliberately covers only the
+/// values CTFE can produce without executing arbitrary user code: scalar
+/// literals, arithmetic/logic, `os()` / `arch()` / `target()` / `hasFeature`,
+/// and `SINTER_TARGET`.
+pub class Ctfe {
+    var ast: Ast
+    var diags: Diagnostics
+    var limit: i64
+    var steps: i64
+    var env_names: List<str>
+    var env_vals: List<i64>
+    var rt_only: List<str>
+
+    Ctfe(tree: Ast, errors: Diagnostics) {
+        self.ast = tree
+        self.diags = errors
+        self.limit = 1000000
+        self.steps = 0
+        self.env_names = List<str>()
+        self.env_vals = List<i64>()
+        self.rt_only = List<str>()
+    }
+
+    pub fun setEnv(names: List<str>, vals: List<i64>): void {
+        self.env_names = names
+        self.env_vals = vals
+    }
+
+    fun envGet(name: str): i64 {
+        val i = self.env_names.indexOf(name)
+        if i >= 0 { ret self.env_vals.get(i) }
+        ret -1
+    }
+
+    fun step(): void {
+        self.steps = self.steps + 1
+        if self.steps > self.limit {
+            // One diagnostic is enough; subsequent calls stay over the limit.
+            self.limit = self.limit * 2
+        }
+    }
+
+    fun isStringy(n: i64): bool {
+        val k = self.ast.kind(n)
+        if k == NodeKind.StringLit || k == NodeKind.StringTemplate || k == NodeKind.Format { ret true }
+        if k == NodeKind.IdentExpr {
+            val t = self.ast.text(n)
+            if t == "SINTER_TARGET" { ret true }
+        }
+        if k == NodeKind.Call && self.ast.size(n) > 0 && self.ast.kind(self.ast.child(n, 0)) == NodeKind.IdentExpr {
+            val f = self.ast.text(self.ast.child(n, 0))
+            ret f == "os" || f == "arch" || f == "target" || f == "std_platform_os" || f == "std_platform_arch" || f == "std_platform_target"
+        }
+        ret false
+    }
+
+    fun stripSuffix(s0: str): str {
+        var s = cloneText(s0)
+        var i: i64 = 0
+        while i < s.length() {
+            val c = s.at(i)
+            if c == 46 || c == 95 { } // '.' / '_'
+            i = i + 1
+        }
+        var e = s.length()
+        while e > 0 {
+            val c = s.at(e - 1)
+            if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) { e = e - 1 } else { break }
+        }
+        if e < s.length() && e > 0 {
+            val c = s.at(e - 1)
+            if c == 95 || (c >= 48 && c <= 57) { s = s.substring(0, e) }
+        }
+        ret s
+    }
+
+    fun digit(c: i64): i64 {
+        if c >= 48 && c <= 57 { ret c - 48 }
+        if c >= 65 && c <= 70 { ret c - 55 }
+        if c >= 97 && c <= 102 { ret c - 87 }
+        ret 0
+    }
+
+    fun parseIntText(s0: str): i64 {
+        var s = self.stripSuffix(s0)
+        var base: i64 = 10
+        var start: i64 = 0
+        if s.length() > 2 && s.at(0) == 48 && (s.at(1) == 120 || s.at(1) == 88) { base = 16; start = 2 }
+        else if s.length() > 2 && s.at(0) == 48 && (s.at(1) == 98 || s.at(1) == 66) { base = 2; start = 2 }
+        else if s.length() > 2 && s.at(0) == 48 && (s.at(1) == 111 || s.at(1) == 79) { base = 8; start = 2 }
+        var v: i64 = 0
+        var i = start
+        while i < s.length() {
+            val c = s.at(i)
+            if c != 95 { v = v * base + self.digit(c) }
+            i = i + 1
+        }
+        ret v
+    }
+
+    fun hostOs(): str => std.platform.os()
+    fun hostArch(): str => std.platform.arch()
+
+    fun checkRtOnly(n: i64, f: str): bool {
+        var i = 0
+        while i < self.rt_only.size() {
+            val r = self.rt_only.get(i)
+            if f == r || f.endsWith("_" + r) || r.endsWith("_" + f) {
+                self.diags.add(self.ast.line(n), self.ast.col(n), "[E_CT_IMPURE] @rt_only function " + r + " cannot be called at compile time")
+                ret true
+            }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun evalStr(n: i64): str {
+        self.step()
+        val k = self.ast.kind(n)
+        if k == NodeKind.StringLit { ret self.ast.text(n) }
+        if k == NodeKind.Format {
+            if self.ast.size(n) > 0 { ret self.evalStr(self.ast.child(n, 0)) }
+            ret ""
+        }
+        if k == NodeKind.StringTemplate {
+            var out = ""
+            var i: i64 = 0
+            while i < self.ast.size(n) {
+                out = out + self.evalStr(self.ast.child(n, i))
+                i = i + 1
+            }
+            ret out
+        }
+        if k == NodeKind.IdentExpr {
+            val t = self.ast.text(n)
+            if t == "SINTER_TARGET" { ret std.platform.target().length() > 0 ? std.platform.target() : self.hostOs() }
+            if self.envGet(t) >= 0 { ret fromInt(self.envGet(t)) }
+        }
+        if k == NodeKind.Call && self.ast.size(n) > 0 && self.ast.kind(self.ast.child(n, 0)) == NodeKind.IdentExpr {
+            val f = self.ast.text(self.ast.child(n, 0))
+            if self.checkRtOnly(n, f) { ret "" }
+            if f == "os" || f == "std_platform_os" { ret self.hostOs() }
+            if f == "arch" || f == "std_platform_arch" { ret self.hostArch() }
+            if f == "target" || f == "std_platform_target" {
+                val t = std.platform.target()
+                ret t.length() > 0 ? t : self.hostOs()
+            }
+            if f == "hasFeature" || f == "std_platform_hasFeature" {
+                val feat = self.ast.size(n) > 1 ? self.evalStr(self.ast.child(n, 1)) : ""
+                if feat.startsWith("std.") { ret "1" }
+                if feat == "simd" { ret "1" }
+                if feat == "threads" { ret "1" }
+                ret ""
+            }
+        }
+        if k == NodeKind.Binary && self.ast.text(n) == "+" {
+            ret self.evalStr(self.ast.child(n, 0)) + self.evalStr(self.ast.child(n, 1))
+        }
+        if k == NodeKind.Group && self.ast.size(n) > 0 { ret self.evalStr(self.ast.child(n, 0)) }
+        if k == NodeKind.Ternary && self.ast.size(n) > 2 {
+            if self.evalInt(self.ast.child(n, 0)) != 0 { ret self.evalStr(self.ast.child(n, 1)) }
+            ret self.evalStr(self.ast.child(n, 2))
+        }
+        ret ""
+    }
+
+    fun evalInt(n: i64): i64 {
+        self.step()
+        val k = self.ast.kind(n)
+        if k == NodeKind.Block {
+            if self.ast.size(n) > 0 { ret self.evalInt(self.ast.child(n, self.ast.size(n) - 1)) }
+            ret 0
+        }
+        if k == NodeKind.Ret || k == NodeKind.ExprStmt {
+            if self.ast.size(n) > 0 { ret self.evalInt(self.ast.child(n, 0)) }
+            ret 0
+        }
+        if k == NodeKind.IntLit { ret self.parseIntText(self.ast.text(n)) }
+        if k == NodeKind.CharLit {
+            val t = self.ast.text(n)
+            if t.length() == 0 { ret 0 }
+            ret t.at(0)
+        }
+        if k == NodeKind.BoolLit { ret self.ast.text(n) == "true" ? 1 : 0 }
+        if k == NodeKind.NullLit { ret 0 }
+        if k == NodeKind.Call && self.ast.size(n) > 0 && self.ast.kind(self.ast.child(n, 0)) == NodeKind.IdentExpr {
+            val f = self.ast.text(self.ast.child(n, 0))
+            if self.checkRtOnly(n, f) { ret 0 }
+            if f == "hasFeature" || f == "std_platform_hasFeature" {
+                ret self.evalStr(n).length() > 0 ? 1 : 0
+            }
+        }
+        if k == NodeKind.IdentExpr {
+            val t = self.ast.text(n)
+            val v = self.envGet(t)
+            if v >= 0 { ret v }
+        }
+        if k == NodeKind.Group {
+            if self.ast.size(n) > 0 { ret self.evalInt(self.ast.child(n, 0)) }
+            ret 0
+        }
+        if k == NodeKind.Cast {
+            if self.ast.size(n) > 0 { ret self.evalInt(self.ast.child(n, 0)) }
+            ret 0
+        }
+        if k == NodeKind.Unary {
+            val op = self.ast.text(n)
+            val v = self.ast.size(n) > 0 ? self.evalInt(self.ast.child(n, 0)) : 0
+            if op == "-" { ret -v }
+            if op == "!" { ret v == 0 ? 1 : 0 }
+            if op == "~" { ret -v - 1 }
+            if op == "+" { ret v }
+            ret v
+        }
+        if k == NodeKind.Binary {
+            val op = self.ast.text(n)
+            val a = self.ast.child(n, 0)
+            val b = self.ast.child(n, 1)
+            if op == "&&" { ret (self.evalInt(a) != 0 && self.evalInt(b) != 0) ? 1 : 0 }
+            if op == "||" { ret (self.evalInt(a) != 0 || self.evalInt(b) != 0) ? 1 : 0 }
+            if ((op == "==" || op == "!=") && (self.isStringy(a) || self.isStringy(b))) {
+                val eq = self.evalStr(a) == self.evalStr(b)
+                ret (op == "==" ? eq : !eq) ? 1 : 0
+            }
+            if op == "is" { ret 0 }
+            val x = self.evalInt(a)
+            val y = self.evalInt(b)
+            if op == "+" { ret x + y }
+            if op == "-" { ret x - y }
+            if op == "*" { ret x * y }
+            if op == "/" { if y == 0 { ret 0 }; ret x / y }
+            if op == "%" { if y == 0 { ret 0 }; ret x % y }
+            if op == "&" { ret x & y }
+            if op == "|" { ret x | y }
+            if op == "^" { ret x ^ y }
+            if op == "<<" {
+                var r: i64 = 1
+                var k: i64 = 0
+                while k < y { r = r * 2; k = k + 1 }
+                ret x * r
+            }
+            if op == ">>" {
+                var r: i64 = 1
+                var k: i64 = 0
+                while k < y { r = r * 2; k = k + 1 }
+                ret x / r
+            }
+            if op == "==" { ret x == y ? 1 : 0 }
+            if op == "!=" { ret x != y ? 1 : 0 }
+            if op == "<" { ret x < y ? 1 : 0 }
+            if op == "<=" { ret x <= y ? 1 : 0 }
+            if op == ">" { ret x > y ? 1 : 0 }
+            if op == ">=" { ret x >= y ? 1 : 0 }
+            ret 0
+        }
+        if k == NodeKind.Ternary && self.ast.size(n) > 2 {
+            if self.evalInt(self.ast.child(n, 0)) != 0 { ret self.evalInt(self.ast.child(n, 1)) }
+            ret self.evalInt(self.ast.child(n, 2))
+        }
+        ret 0
+    }
+
+    pub fun evalBool(n: i64): bool => self.evalInt(n) != 0
+}
+
+/// AST transforms that must run after qualification and before codegen:
+/// compile-time pruning/unrolling, `@reverse`, and deprecation diagnostics.
+class Transform {
+    var ast: Ast
+    var root: i64
+    var entry: str
+    var diags: Diagnostics
+    var ctfe: Ctfe
+    var dep_names: List<str>
+    var dep_msgs: List<str>
+    var dep_shorts: List<str>
+    var dep_fields: List<str>
+    var dep_field_msgs: List<str>
+    var done_reverse: List<i64>
+    var unroll_limit: i64
+    var const_names: List<str>
+    var const_vals: List<i64>
+    var comp_names: List<str>
+    var comp_params: List<str>
+    var comp_bodies: List<i64>
+    var unroll_ok: bool
+
+    Transform(tree: Ast, program: i64, entry_mod: str, errors: Diagnostics) {
+        self.ast = tree
+        self.root = program
+        self.entry = entry_mod
+        self.diags = errors
+        self.ctfe = Ctfe(tree, errors)
+        self.dep_names = List<str>()
+        self.dep_msgs = List<str>()
+        self.dep_shorts = List<str>()
+        self.dep_fields = List<str>()
+        self.dep_field_msgs = List<str>()
+        self.done_reverse = List<i64>()
+        self.unroll_limit = 65536
+        self.const_names = List<str>()
+        self.const_vals = List<i64>()
+        self.comp_names = List<str>()
+        self.comp_params = List<str>()
+        self.comp_bodies = List<i64>()
+        self.unroll_ok = true
+    }
+
+    fun trim(s: str): str {
+        var a: i64 = 0
+        var b: i64 = s.length()
+        while a < b && s.at(a) == 32 { a = a + 1 }
+        while b > a && s.at(b - 1) == 32 { b = b - 1 }
+        ret s.substring(a, b)
+    }
+
+    fun isConstIntText(s0: str): bool {
+        val s = self.trim(s0)
+        if s.length() == 0 { ret false }
+        var i: i64 = 0
+        if s.at(0) == 43 || s.at(0) == 45 { i = 1; if s.length() == 1 { ret false } }
+        if i + 1 < s.length() && s.at(i) == 48 && (s.at(i + 1) == 120 || s.at(i + 1) == 88 || s.at(i + 1) == 98 || s.at(i + 1) == 66) { i = i + 2; if i >= s.length() { ret false } }
+        while i < s.length() {
+            val c = s.at(i)
+            if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70) || c == 95) { ret false }
+            i = i + 1
+        }
+        ret true
+    }
+
+    fun addConst(name: str, v: i64): void {
+        if name.length() == 0 || self.const_names.indexOf(name) >= 0 { ret }
+        self.const_names.add(cloneText(name))
+        self.const_vals.add(v)
+    }
+
+    fun addComp(name: str, param: str, body: i64): void {
+        if name.length() == 0 || self.comp_names.indexOf(name) >= 0 { ret }
+        self.comp_names.add(cloneText(name))
+        self.comp_params.add(cloneText(param))
+        self.comp_bodies.add(body)
+    }
+
+    fun collectComptime(): void {
+        var i: i64 = 0
+        while i < self.ast.size(self.root) {
+            val n = self.ast.child(self.root, i)
+            if self.ast.kind(n) == NodeKind.Fun && (self.ast.hasAnnotation(n, "comptime") || hasFlag(self.ast.flag(n), F_COMPTIME)) {
+                var param = ""
+                var p: i64 = 0
+                while p < self.ast.size(n) {
+                    val c = self.ast.child(n, p)
+                    if self.ast.kind(c) == NodeKind.Param { param = self.ast.text(c); break }
+                    p = p + 1
+                }
+                if self.ast.size(n) > 0 {
+                    val body = self.ast.child(n, self.ast.size(n) - 1)
+                    val name = self.ast.text(n)
+                    self.addComp(name, param, body)
+                    self.addComp(self.declShort(n, name), param, body)
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    fun collectConsts(): void {
+        var i: i64 = 0
+        while i < self.ast.size(self.root) {
+            val n = self.ast.child(self.root, i)
+            if self.ast.kind(n) == NodeKind.Field && hasFlag(self.ast.flag(n), F_CONST) && self.ast.size(n) > 0 {
+                val name = self.ast.text(n)
+                val v = self.ctfe.evalInt(self.ast.child(n, 0))
+                self.addConst(name, v)
+                self.addConst(self.declShort(n, name), v)
+            }
+            i = i + 1
+        }
+    }
+
+    fun copyStrs(src: List<str>): List<str> {
+        val out = List<str>()
+        var i: i64 = 0
+        while i < src.size() { out.add(src.get(i)); i = i + 1 }
+        ret out
+    }
+
+    fun copyInts(src: List<i64>): List<i64> {
+        val out = List<i64>()
+        var i: i64 = 0
+        while i < src.size() { out.add(src.get(i)); i = i + 1 }
+        ret out
+    }
+
+    fun evalUnrollText(s0: str): i64 {
+        val s = self.trim(s0)
+        if s.length() == 0 { self.unroll_ok = false; ret 0 }
+        if self.isConstIntText(s) { ret self.ctfe.parseIntText(s) }
+        val lp = s.indexOf("(")
+        if lp > 0 && s.endsWith(")") {
+            val nm = self.trim(s.substring(0, lp))
+            val arg = s.substring(lp + 1, s.length() - 1)
+            var ci = self.comp_names.indexOf(nm)
+            if ci < 0 {
+                var k: i64 = 0
+                while k < self.comp_names.size() {
+                    if self.comp_names.get(k).endsWith("_" + nm) { ci = k; break }
+                    k = k + 1
+                }
+            }
+            if ci >= 0 {
+                var av: i64 = 0
+                if self.trim(arg).length() > 0 {
+                    av = self.evalUnrollText(arg)
+                    if !self.unroll_ok { ret 0 }
+                }
+                val savedN = self.ctfe.env_names
+                val savedV = self.ctfe.env_vals
+                val nn = self.copyStrs(savedN)
+                val vv = self.copyInts(savedV)
+                nn.add(self.comp_params.get(ci))
+                vv.add(av)
+                self.ctfe.setEnv(nn, vv)
+                val r = self.ctfe.evalInt(self.comp_bodies.get(ci))
+                self.ctfe.setEnv(savedN, savedV)
+                ret r
+            }
+        }
+        var ci = self.const_names.indexOf(s)
+        if ci < 0 {
+            var k: i64 = 0
+            while k < self.const_names.size() {
+                if self.const_names.get(k).endsWith("_" + s) { ci = k; break }
+                k = k + 1
+            }
+        }
+        if ci >= 0 { ret self.const_vals.get(ci) }
+        self.unroll_ok = false
+        ret 0
+    }
+
+    fun rewriteAnnArg(n: i64, name: str, repl: str): void {
+        val all = self.ast.annotationText(n)
+        var out = ""
+        var start: i64 = 0
+        while start <= all.length() {
+            var end = self.ast.nextNewline(all, start)
+            if end < 0 { end = all.length() }
+            var line = all.substring(start, end)
+            if line.startsWith(name + "|") { line = name + "|" + repl }
+            out = out + line
+            if end < all.length() { out = out + "\n" }
+            start = end + 1
+        }
+        self.ast.setAnnotationText(n, out)
+    }
+
+    fun sanitizeMod(m: str): str {
+        var out = ""
+        var i: i64 = 0
+        while i < m.length() {
+            if m.at(i) == 46 { out = out + "_" } else { out = out + m.substring(i, i + 1) }
+            i = i + 1
+        }
+        ret out
+    }
+
+    fun declShort(n: i64, name: str): str {
+        val m = self.ast.moduleOf(n)
+        if m.length() > 0 {
+            val pre = self.sanitizeMod(m) + "_"
+            if name.startsWith(pre) { ret name.substring(pre.length(), name.length()) }
+        }
+        ret name
+    }
+
+    fun warning(n: i64, msg: str): void => self.diags.add(self.ast.line(n), self.ast.col(n), "warning[W_DEPRECATED]: " + msg)
+
+    fun warn(n: i64, code: str, msg: str): void => self.diags.add(self.ast.line(n), self.ast.col(n), "warning[" + code + "]: " + msg)
+
+    fun error(n: i64, code: str, msg: str): void => self.diags.add(self.ast.line(n), self.ast.col(n), "[" + code + "] " + msg)
+
+    fun deprecatedMsg(n: i64): str {
+        var msg = self.ast.annotationArg(n, "deprecated", 0)
+        // Keyword form: @deprecated(since = "1.2", msg = "...")
+        if msg.indexOf("msg=") >= 0 {
+            val at = msg.indexOf("msg=")
+            var v = msg.substring(at + 4, msg.length())
+            val bar = v.indexOf("|")
+            if bar >= 0 { v = v.substring(0, bar) }
+            msg = v
+        }
+        ret msg
+    }
+
+    fun recordDep(name: str, n: i64): void {
+        if name.length() == 0 { ret }
+        if self.dep_names.indexOf(name) >= 0 { ret }
+        self.dep_names.add(cloneText(name))
+        self.dep_msgs.add(self.deprecatedMsg(n))
+        self.dep_shorts.add(self.declShort(n, name))
+    }
+
+    fun recordDepField(name: str, n: i64): void {
+        if name.length() == 0 { ret }
+        if self.dep_fields.indexOf(name) >= 0 { ret }
+        self.dep_fields.add(cloneText(name))
+        self.dep_field_msgs.add(self.deprecatedMsg(n))
+    }
+
+    fun collectDeprecated(): void {
+        var i: i64 = 0
+        while i < self.ast.size(self.root) {
+            val n = self.ast.child(self.root, i)
+            val k = self.ast.kind(n)
+            if self.ast.hasAnnotation(n, "deprecated") {
+                if k == NodeKind.Fun || k == NodeKind.Class || k == NodeKind.Enum { self.recordDep(self.ast.text(n), n) }
+                if k == NodeKind.Field { self.recordDepField(self.ast.text(n), n) }
+            }
+            if k == NodeKind.Class || k == NodeKind.Enum {
+                var c: i64 = 0
+                while c < self.ast.size(n) {
+                    val m = self.ast.child(n, c)
+                    if self.ast.hasAnnotation(m, "deprecated") {
+                        if self.ast.kind(m) == NodeKind.Fun { self.recordDep(self.ast.text(m), m) }
+                        if self.ast.kind(m) == NodeKind.Field { self.recordDepField(self.ast.text(m), m) }
+                    }
+                    c = c + 1
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    fun depMessage(name: str): str {
+        val i = self.dep_names.indexOf(name)
+        if i >= 0 { ret self.dep_msgs.get(i) }
+        ret ""
+    }
+
+    fun depShort(name: str): str {
+        val i = self.dep_names.indexOf(name)
+        if i >= 0 && i < self.dep_shorts.size() { ret self.dep_shorts.get(i) }
+        ret name
+    }
+
+    fun depFieldMessage(name: str): str {
+        val i = self.dep_fields.indexOf(name)
+        if i >= 0 { ret self.dep_field_msgs.get(i) }
+        ret ""
+    }
+
+    fun scanDeprecated(n: i64, hidden: bool): void {
+        if hidden { ret }
+        if hasFlag(self.ast.flag(n), F_ALLOW_DEPRECATED) { ret }
+        if self.ast.hasAnnotation(n, "allow_deprecated") { ret }
+        val k = self.ast.kind(n)
+        if k == NodeKind.If && hasFlag(self.ast.flag(n), F_COMPILE) {
+            if self.ast.auxText(n) == "false" {
+                if self.ast.size(n) > 2 { self.scanDeprecated(self.ast.child(n, 2), false) }
+            } else if self.ast.size(n) > 1 { self.scanDeprecated(self.ast.child(n, 1), false) }
+            ret
+        }
+        if k == NodeKind.When && hasFlag(self.ast.flag(n), F_COMPILE) {
+            val sel = self.ast.auxText(n)
+            if sel.startsWith("sel:") {
+                val idx = self.astParse(sel.substring(4, sel.length()))
+                if idx > 0 && idx < self.ast.size(n) { self.scanDeprecated(self.ast.child(n, idx), false) }
+            }
+            ret
+        }
+        if k == NodeKind.Call && self.ast.size(n) > 0 {
+            val callee = self.ast.child(n, 0)
+            if self.ast.kind(callee) == NodeKind.IdentExpr {
+                val nm = self.ast.text(callee)
+                val m = self.depMessage(nm)
+                if m.length() > 0 {
+                    self.warning(n, "`" + self.depShort(nm) + "` is deprecated" + (m.length() > 0 ? ": " + m : ""))
+                }
+            }
+            if self.ast.kind(callee) == NodeKind.Member {
+                val nm = self.ast.text(callee)
+                val m = self.depMessage(nm)
+                if m.length() > 0 { self.warning(n, "`" + self.depShort(nm) + "` is deprecated" + (m.length() > 0 ? ": " + m : "")) }
+            }
+        }
+        if k == NodeKind.Member {
+            val nm = self.ast.text(n)
+            val m = self.depFieldMessage(nm)
+            if m.length() > 0 {
+                val parent = self.ast.size(n) > 0 ? self.ast.child(n, 0) : -1
+                var isCall = false
+                if parent >= 0 { isCall = false }
+                self.warning(n, "field `" + nm + "` is deprecated" + (m.length() > 0 ? ": " + m : ""))
+            }
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.scanDeprecated(self.ast.child(n, i), false)
+            i = i + 1
+        }
+    }
+
+    fun branchHidden(n: i64, which: i64): bool {
+        // which: 1 = then branch, 2 = else branch.
+        val aux = self.ast.auxText(n)
+        if aux == "false" { ret which == 1 }
+        if aux == "true" { ret which == 2 }
+        ret false
+    }
+
+    fun processCompile(n: i64, hidden: bool): void {
+        if hidden { ret }
+        val k = self.ast.kind(n)
+        val fl = self.ast.flag(n)
+        if k == NodeKind.If && hasFlag(fl, F_COMPILE) {
+            val ok = self.ast.size(n) > 0 ? self.ctfe.evalBool(self.ast.child(n, 0)) : false
+            self.ast.setAux(n, ok ? "true" : "false")
+            if self.ast.size(n) > 1 && !self.branchHidden(n, 1) { self.processCompile(self.ast.child(n, 1), false) }
+            if self.ast.size(n) > 2 && !self.branchHidden(n, 2) { self.processCompile(self.ast.child(n, 2), false) }
+            ret
+        }
+        if k == NodeKind.When && hasFlag(fl, F_COMPILE) {
+            val subj = self.ast.size(n) > 0 ? self.ctfe.evalStr(self.ast.child(n, 0)) : ""
+            var sel: i64 = -1
+            var i: i64 = 1
+            while i < self.ast.size(n) {
+                val br = self.ast.child(n, i)
+                if self.ast.text(br) == "else" { if sel < 0 { sel = i } }
+                else {
+                    var p: i64 = 0
+                    while p < self.ast.flag(br) {
+                        val pat = self.ast.child(br, p)
+                        if self.ast.kind(pat) == NodeKind.StringLit || self.ast.kind(pat) == NodeKind.StringTemplate || self.ast.kind(pat) == NodeKind.Format {
+                            if self.ctfe.evalStr(pat) == subj && sel < 0 { sel = i }
+                        } else if self.ast.kind(pat) == NodeKind.IdentExpr {
+                            if self.ast.text(pat) == subj && sel < 0 { sel = i }
+                        }
+                        p = p + 1
+                    }
+                }
+                i = i + 1
+            }
+            if sel < 0 {
+                self.error(n, "E_CT_COND", "when::compilation has no branch for '" + subj + "'")
+                self.ast.setAux(n, "sel:0")
+                ret
+            }
+            self.ast.setAux(n, "sel:" + fromInt(sel))
+            val br = self.ast.child(n, sel)
+            val gidx = self.ast.auxText(br).length() > 0 ? 0 : 0
+            val count = self.ast.flag(br)
+            if count < self.ast.size(br) { self.processCompile(self.ast.child(br, count), false) }
+            ret
+        }
+        if k == NodeKind.StaticAssert {
+            if self.ast.size(n) > 0 && !self.ctfe.evalBool(self.ast.child(n, 0)) {
+                self.error(n, "E_STATIC_ASSERT", "static assertion failed: " + self.ast.auxText(n))
+            }
+            ret
+        }
+        if k == NodeKind.CompileError {
+            self.error(n, "E_COMPILE_ERROR", self.ast.text(n))
+            ret
+        }
+        if self.ast.hasAnnotation(n, "unroll") {
+            val u = self.ast.annotationArg(n, "unroll", 0)
+            if u.length() > 0 && !self.isConstIntText(u) {
+                self.unroll_ok = true
+                val v = self.evalUnrollText(u)
+                if self.unroll_ok {
+                    self.rewriteAnnArg(n, "unroll", fromInt(v))
+                } else {
+                    self.error(n, "E_CT_COND", "@unroll(" + u + ") requires a compile-time integer constant")
+                }
+            }
+        }
+        if self.ast.hasAnnotation(n, "tailcall") { self.error(n, "E_NOT_IMPLEMENTED", "@tailcall is not implemented (no TCO analysis)") }
+        if self.ast.hasAnnotation(n, "stack") { self.error(n, "E_NOT_IMPLEMENTED", "@stack is not implemented (no escape analysis)") }
+        if self.ast.hasAnnotation(n, "arena") { self.error(n, "E_NOT_IMPLEMENTED", "@arena is not implemented (no allocator abstraction)") }
+        if (self.ast.hasAnnotation(n, "sync") || self.ast.hasAnnotation(n, "nosync") ||
+           self.ast.hasAnnotation(n, "no_bounds") || self.ast.hasAnnotation(n, "bounds") || self.ast.hasAnnotation(n, "check") ||
+           self.ast.hasAnnotation(n, "reflect") || self.ast.hasAnnotation(n, "no_reflect")) {
+            self.warn(n, "W_IGNORED", "annotation is parsed but not enforced")
+        }
+        if k == NodeKind.Fun && (self.ast.hasAnnotation(n, "comptime") || hasFlag(self.ast.flag(n), F_COMPTIME)) {
+            self.warn(n, "W_COMPTIME_RUNTIME", "@comptime function is lowered to a normal runtime function")
+        }
+        if self.ast.hasAnnotation(n, "derive") {
+            if k != NodeKind.Class {
+                self.warn(n, "W_IGNORED", "@derive is only meaningful on a class")
+            } else {
+                var di: i64 = 0
+                while di < 16 {
+                    val item = self.ast.annotationArg(n, "derive", di)
+                    if item.length() == 0 { break }
+                    val it = self.trim(item)
+                    if it != "Eq" && it != "Clone" && it != "Debug" && it != "Hash" && it != "Ord" {
+                        self.warn(n, "W_DERIVE_IGNORED", "@derive(" + it + ") is not implemented")
+                    }
+                    di = di + 1
+                }
+            }
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.processCompile(self.ast.child(n, i), false)
+            i = i + 1
+        }
+    }
+
+    /// Hoist declarations out of a top-level `if::compilation` so codegen sees
+    /// only the live branch.  Nested compile-ifs are handled by codegen.
+    fun hoistTopLevel(): void {
+        val order = List<i64>()
+        var i: i64 = 0
+        while i < self.ast.size(self.root) {
+            val n = self.ast.child(self.root, i)
+            if self.ast.kind(n) == NodeKind.If && hasFlag(self.ast.flag(n), F_COMPILE) {
+                var br: i64 = -1
+                if self.ast.auxText(n) == "false" {
+                    if self.ast.size(n) > 2 { br = self.ast.child(n, 2) }
+                } else {
+                    if self.ast.size(n) > 1 { br = self.ast.child(n, 1) }
+                }
+                if br >= 0 {
+                    if self.ast.kind(br) == NodeKind.Block {
+                        var c: i64 = 0
+                        while c < self.ast.size(br) { order.add(self.ast.child(br, c)); c = c + 1 }
+                    } else {
+                        order.add(br)
+                    }
+                }
+            } else if self.ast.kind(n) == NodeKind.When && hasFlag(self.ast.flag(n), F_COMPILE) {
+                val aux = self.ast.auxText(n)
+                if aux.startsWith("sel:") {
+                    val idx = self.astParse(aux.substring(4, aux.length()))
+                    if idx > 0 && idx < self.ast.size(n) {
+                        val br = self.ast.child(n, idx)
+                        val count = self.ast.flag(br)
+                        if count < self.ast.size(br) {
+                            val body = self.ast.child(br, count)
+                            if self.ast.kind(body) == NodeKind.Block {
+                                var c: i64 = 0
+                                while c < self.ast.size(body) { order.add(self.ast.child(body, c)); c = c + 1 }
+                            } else { order.add(body) }
+                        }
+                    }
+                }
+            } else {
+                order.add(n)
+            }
+            i = i + 1
+        }
+        self.ast.reorder(self.root, order)
+    }
+
+    fun astParse(s: str): i64 {
+        var v: i64 = 0
+        var i: i64 = 0
+        while i < s.length() { v = v * 10 + (s.at(i) - 48); i = i + 1 }
+        ret v
+    }
+
+    fun reverseStmt(n: i64): void {
+        if n < 0 { ret }
+        val k = self.ast.kind(n)
+        if k == NodeKind.Block {
+            self.reverseBlock(n, false)
+            return
+        }
+        if k == NodeKind.If || k == NodeKind.While || k == NodeKind.For || k == NodeKind.DoWhile {
+            var i: i64 = 0
+            while i < self.ast.size(n) {
+                self.reverseStmt(self.ast.child(n, i))
+                i = i + 1
+            }
+        }
+    }
+
+    fun scanUses(n: i64, all: List<str>, declared: List<str>, block: i64): void {
+        val k = self.ast.kind(n)
+        if k == NodeKind.IdentExpr {
+            val nm = self.ast.text(n)
+            if all.indexOf(nm) >= 0 && declared.indexOf(nm) < 0 {
+                self.error(n, "E_REVERSE_ORDER", "`" + nm + "` is used before its declaration after @reverse; hoist the declaration or use @reverse(recursive)")
+            }
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.scanUses(self.ast.child(n, i), all, declared, block)
+            i = i + 1
+        }
+    }
+
+    fun checkReverseOrder(block: i64): void {
+        val all = List<str>()
+        var i: i64 = 0
+        while i < self.ast.size(block) {
+            val c = self.ast.child(block, i)
+            if self.ast.kind(c) == NodeKind.Var && all.indexOf(self.ast.text(c)) < 0 { all.add(self.ast.text(c)) }
+            i = i + 1
+        }
+        val declared = List<str>()
+        i = 0
+        while i < self.ast.size(block) {
+            val c = self.ast.child(block, i)
+            self.scanUses(c, all, declared, block)
+            if self.ast.kind(c) == NodeKind.Var { declared.add(self.ast.text(c)) }
+            i = i + 1
+        }
+    }
+
+    fun reverseBlock(block: i64, recursive: bool): void {
+        var ci: i64 = 0
+        while ci < self.ast.size(block) {
+            val c = self.ast.child(block, ci)
+            if self.ast.hasAnnotation(c, "unroll") || self.ast.hasAnnotation(c, "simd") {
+                self.error(c, "E_MOD_CONFLICT", "@reverse cannot be combined with @unroll or @simd in the same block")
+            }
+            ci = ci + 1
+        }
+        val order = self.ast.childList(block)
+        val rev = List<i64>()
+        var i = order.size() - 1
+        while i >= 0 { rev.add(order.get(i)); i = i - 1 }
+        self.ast.reorder(block, rev)
+        self.checkReverseOrder(block)
+        if recursive {
+            var j: i64 = 0
+            while j < self.ast.size(block) {
+                self.reverseStmt(self.ast.child(block, j))
+                j = j + 1
+            }
+        }
+    }
+
+    fun reverseTree(n: i64): void {
+        val k = self.ast.kind(n)
+        if self.done_reverse.indexOf(n) < 0 {
+            if k == NodeKind.Reverse {
+                self.done_reverse.add(n)
+                if self.ast.hasAnnotation(n, "unroll") || self.ast.hasAnnotation(n, "simd") {
+                    self.error(n, "E_MOD_CONFLICT", "@reverse cannot be combined with @unroll or @simd")
+                }
+                if self.ast.size(n) > 0 {
+                    val b = self.ast.child(n, 0)
+                    if self.ast.kind(b) == NodeKind.Block { self.reverseBlock(b, self.ast.auxText(n) == "recursive") }
+                }
+            } else if k == NodeKind.Fun && self.ast.hasAnnotation(n, "reverse") {
+                self.done_reverse.add(n)
+                if self.ast.hasAnnotation(n, "unroll") || self.ast.hasAnnotation(n, "simd") {
+                    self.error(n, "E_MOD_CONFLICT", "@reverse cannot be combined with @unroll or @simd")
+                }
+                var i: i64 = 0
+                while i < self.ast.size(n) {
+                    val b = self.ast.child(n, i)
+                    if self.ast.kind(b) == NodeKind.Block { self.reverseBlock(b, self.ast.annotationArg(n, "reverse", 0) == "recursive") }
+                    i = i + 1
+                }
+            }
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.reverseTree(self.ast.child(n, i))
+            i = i + 1
+        }
+    }
+
+    fun setEnvVal(names: List<str>, vals: List<i64>, name: str, v: i64): void {
+        val i = names.indexOf(name)
+        if i >= 0 { vals.set(i, v) }
+        else { names.add(cloneText(name)); vals.add(v) }
+    }
+
+    fun unescape(s: str): str {
+        var out = ""
+        var i: i64 = 0
+        while i < s.length() {
+            if s.at(i) == 92 && i + 1 < s.length() {
+                val c = s.at(i + 1)
+                if c == 110 { out = out + "\n" }
+                else if c == 116 { out = out + "\t" }
+                else if c == 114 { out = out + "\r" }
+                else { out = out + s.substring(i + 1, i + 2) }
+                i = i + 2
+            } else {
+                out = out + s.substring(i, i + 1)
+                i = i + 1
+            }
+        }
+        ret out
+    }
+
+    fun cloneSubst(src: i64, names: List<str>, vals: List<i64>): i64 {
+        val k = self.ast.kind(src)
+        if k == NodeKind.ExprStmt && self.ast.size(src) > 0 {
+            val e = self.ast.child(src, 0)
+            if self.ast.kind(e) == NodeKind.Call && self.ast.size(e) > 1 && self.ast.kind(self.ast.child(e, 0)) == NodeKind.IdentExpr && self.ast.text(self.ast.child(e, 0)) == "emit" {
+                self.ctfe.setEnv(names, vals)
+                val txt = self.ctfe.evalStr(self.ast.child(e, 1))
+                val n = self.ast.add(NodeKind.EmbedC, "", self.ast.line(src), self.ast.col(src))
+                self.ast.setAux(n, self.unescape(txt))
+                ret n
+            }
+            if self.ast.kind(e) == NodeKind.Assign && self.ast.size(e) > 1 && self.ast.kind(self.ast.child(e, 0)) == NodeKind.IdentExpr {
+                if names.indexOf(self.ast.text(self.ast.child(e, 0))) >= 0 {
+                    ret self.ast.add(NodeKind.ExprStmt, "", self.ast.line(src), self.ast.col(src))
+                }
+            }
+        }
+        if k == NodeKind.Assign && self.ast.size(src) > 1 && self.ast.kind(self.ast.child(src, 0)) == NodeKind.IdentExpr {
+            if names.indexOf(self.ast.text(self.ast.child(src, 0))) >= 0 {
+                ret self.ast.add(NodeKind.ExprStmt, "", self.ast.line(src), self.ast.col(src))
+            }
+        }
+        if k == NodeKind.IdentExpr {
+            val i = names.indexOf(self.ast.text(src))
+            if i >= 0 { ret self.ast.add(NodeKind.IntLit, fromInt(vals.get(i)), self.ast.line(src), self.ast.col(src)) }
+        }
+        if k == NodeKind.Call && self.ast.size(src) > 1 && self.ast.kind(self.ast.child(src, 0)) == NodeKind.IdentExpr && self.ast.text(self.ast.child(src, 0)) == "emit" {
+            self.ctfe.setEnv(names, vals)
+            val txt = self.ctfe.evalStr(self.ast.child(src, 1))
+            val n = self.ast.add(NodeKind.EmbedC, "", self.ast.line(src), self.ast.col(src))
+            self.ast.setAux(n, self.unescape(txt))
+            ret n
+        }
+        val n = self.ast.add(k, self.ast.text(src), self.ast.line(src), self.ast.col(src))
+        self.ast.setFlags(n, self.ast.flag(src))
+        self.ast.setAux(n, self.ast.auxText(src))
+        self.ast.setExt(n, self.ast.extOf(src))
+        self.ast.setAlias(n, self.ast.aliasOf(src))
+        val at = self.ast.annotationText(src)
+        if at.length() > 0 { self.ast.addAnnotation(n, at) }
+        var i: i64 = 0
+        while i < self.ast.size(src) {
+            self.ast.addChild(n, self.cloneSubst(self.ast.child(src, i), names, vals))
+            i = i + 1
+        }
+        ret n
+    }
+
+    fun updateLoopEnv(body: i64, names: List<str>, vals: List<i64>): void {
+        if body < 0 { ret }
+        val stmts = self.ast.kind(body) == NodeKind.Block ? self.ast.childList(body) : List<i64>()
+        if stmts.size() == 0 { return }
+        self.ctfe.setEnv(names, vals)
+        var i: i64 = 0
+        while i < stmts.size() {
+            val s = stmts.get(i)
+            var a = s
+            if self.ast.kind(s) == NodeKind.ExprStmt && self.ast.size(s) > 0 { a = self.ast.child(s, 0) }
+            if self.ast.kind(a) == NodeKind.Assign && self.ast.size(a) > 1 && self.ast.kind(self.ast.child(a, 0)) == NodeKind.IdentExpr {
+                val nm = self.ast.text(self.ast.child(a, 0))
+                if names.indexOf(nm) >= 0 {
+                    self.setEnvVal(names, vals, nm, self.ctfe.evalInt(self.ast.child(a, 1)))
+                }
+            }
+            if self.ast.kind(a) == NodeKind.Unary && self.ast.size(a) > 0 && self.ast.kind(self.ast.child(a, 0)) == NodeKind.IdentExpr {
+                val nm = self.ast.text(self.ast.child(a, 0))
+                val d = self.ast.text(a) == "++" ? 1 : (self.ast.text(a) == "--" ? -1 : 0)
+                if d != 0 && names.indexOf(nm) >= 0 { self.setEnvVal(names, vals, nm, vals.get(names.indexOf(nm)) + d) }
+            }
+            i = i + 1
+        }
+    }
+
+    fun collectCondNames(n: i64, out: List<str>): void {
+        if self.ast.kind(n) == NodeKind.While && hasFlag(self.ast.flag(n), F_COMPILE) && self.ast.size(n) > 0 {
+            self.collectIdents(self.ast.child(n, 0), out)
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.collectCondNames(self.ast.child(n, i), out)
+            i = i + 1
+        }
+    }
+
+    fun collectIdents(n: i64, out: List<str>): void {
+        if self.ast.kind(n) == NodeKind.IdentExpr {
+            if out.indexOf(self.ast.text(n)) < 0 { out.add(self.ast.text(n)) }
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.collectIdents(self.ast.child(n, i), out)
+            i = i + 1
+        }
+    }
+
+    fun expandCompileLoops(n: i64, outerNames: List<str>, outerVals: List<i64>, condNames: List<str>): void {
+        val k = self.ast.kind(n)
+        if k != NodeKind.Block {
+            var i: i64 = 0
+            while i < self.ast.size(n) {
+                self.expandCompileLoops(self.ast.child(n, i), outerNames, outerVals, condNames)
+                i = i + 1
+            }
+            ret
+        }
+        val names = List<str>()
+        val vals = List<i64>()
+        var ni: i64 = 0
+        while ni < outerNames.size() { names.add(outerNames.get(ni)); vals.add(outerVals.get(ni)); ni = ni + 1 }
+        val order = List<i64>()
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            val ch = self.ast.child(n, i)
+            if self.ast.kind(ch) == NodeKind.Var && self.ast.size(ch) > 0 && condNames.indexOf(self.ast.text(ch)) >= 0 {
+                self.ctfe.setEnv(names, vals)
+                self.setEnvVal(names, vals, self.ast.text(ch), self.ctfe.evalInt(self.ast.child(ch, 0)))
+            }
+            if self.ast.kind(ch) == NodeKind.While && hasFlag(self.ast.flag(ch), F_COMPILE) && self.ast.size(ch) > 1 {
+                val cond = self.ast.child(ch, 0)
+                val body = self.ast.child(ch, 1)
+                var iter: i64 = 0
+                self.ctfe.setEnv(names, vals)
+                while iter < self.unroll_limit && self.ctfe.evalBool(cond) {
+                    order.add(self.cloneSubst(body, names, vals))
+                    self.updateLoopEnv(body, names, vals)
+                    self.ctfe.setEnv(names, vals)
+                    iter = iter + 1
+                }
+                if iter >= self.unroll_limit {
+                    self.ctfe.setEnv(names, vals)
+                    if self.ctfe.evalBool(cond) { self.error(ch, "E_CT_LIMIT", "while::compilation exceeded " + fromInt(self.unroll_limit) + " iterations") }
+                }
+            } else {
+                self.expandCompileLoops(ch, names, vals, condNames)
+                order.add(ch)
+            }
+            i = i + 1
+        }
+        self.ast.reorder(n, order)
+    }
+
+    fun collectRtOnly(): void {
+        var i: i64 = 0
+        while i < self.ast.size(self.root) {
+            val n = self.ast.child(self.root, i)
+            if self.ast.kind(n) == NodeKind.Fun && self.ast.hasAnnotation(n, "rt_only") {
+                self.ctfe.rt_only.add(self.ast.text(n))
+            }
+            i = i + 1
+        }
+    }
+
+    fun cfgValue(key: str): str {
+        if key == "target_os" || key == "os" { ret std.platform.os() }
+        if key == "arch" { ret std.platform.arch() }
+        if key == "target" {
+            val t = std.platform.target()
+            ret t.length() > 0 ? t : std.platform.os()
+        }
+        ret ""
+    }
+
+    fun cfgMatch(n: i64): bool {
+        var i: i64 = 0
+        while i < 16 {
+            val a = self.ast.annotationArg(n, "cfg", i)
+            if a.length() == 0 { break }
+            val eq = a.indexOf("=")
+            if eq > 0 {
+                val key = self.trim(a.substring(0, eq))
+                var want = self.trim(a.substring(eq + 1, a.length()))
+                if want.length() >= 2 && (want.startsWith("\"") || want.startsWith("'")) {
+                    want = want.substring(1, want.length() - 1)
+                }
+                if key == "feature" {
+                    if want != "simd" && want != "threads" && !want.startsWith("std.") {
+                        self.warn(n, "W_IGNORED", "@cfg feature '" + want + "' is not known")
+                        ret true
+                    }
+                } else {
+                    val got = self.cfgValue(key)
+                    if got.length() == 0 {
+                        self.warn(n, "W_IGNORED", "@cfg key '" + key + "' is not known")
+                    } else if got != want {
+                        ret false
+                    }
+                }
+            }
+            i = i + 1
+        }
+        ret true
+    }
+
+    fun pruneCfg(parent: i64): void {
+        val keep = List<i64>()
+        var i: i64 = 0
+        while i < self.ast.size(parent) {
+            val c = self.ast.child(parent, i)
+            if self.ast.hasAnnotation(c, "cfg") && !self.cfgMatch(c) {
+                // compiled out
+            } else {
+                self.pruneCfg(c)
+                keep.add(c)
+            }
+            i = i + 1
+        }
+        self.ast.reorder(parent, keep)
+    }
+
+    fun scanUnimplemented(n: i64): void {
+        if self.ast.hasAnnotation(n, "unimplemented") {
+            val f = self.ast.annotationArg(n, "unimplemented", 0)
+            self.error(n, "E_NOT_IMPLEMENTED", f + " is not implemented")
+        }
+        if self.ast.kind(n) == NodeKind.Call && self.ast.size(n) > 0 && self.ast.kind(self.ast.child(n, 0)) == NodeKind.IdentExpr {
+            val nm = self.ast.text(self.ast.child(n, 0))
+            if nm == "addrOf" || nm == "ptrOf" || nm == "ptrAdd" || nm == "ptrSub" || nm == "ptrDiff" {
+                self.error(n, "E_NOT_IMPLEMENTED", "pointer sugar `" + nm + "` is not implemented")
+            }
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.scanUnimplemented(self.ast.child(n, i))
+            i = i + 1
+        }
+    }
+
+    fun run(): void {
+        val condNames = List<str>()
+        self.collectCondNames(self.root, condNames)
+        self.expandCompileLoops(self.root, List<str>(), List<i64>(), condNames)
+        self.pruneCfg(self.root)
+        self.collectRtOnly()
+        self.collectComptime()
+        self.collectConsts()
+        self.scanUnimplemented(self.root)
+        self.processCompile(self.root, false)
+        self.hoistTopLevel()
+        self.collectDeprecated()
+        self.scanDeprecated(self.root, false)
+        self.reverseTree(self.root)
+    }
+}
+
+pub fun transformProgram(ast: Ast, root: i64, entry: str, diags: Diagnostics): void {
+    val t = Transform(ast, root, entry, diags)
+    t.run()
 }
 
 pub fun qualifyModules(ast: Ast, root: i64, entry: str): void {

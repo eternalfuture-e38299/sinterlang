@@ -1,0 +1,8 @@
+module embed_c_decl_bad
+import std
+
+fun main(): void {
+    embed C {
+        int helper(void) { return 1; }
+    }
+}

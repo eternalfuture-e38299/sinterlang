@@ -1,0 +1,29 @@
+module apply_also_demo
+import std
+
+data class Point(var x: i64, var y: i64)
+
+fun compute(): i64 => 21
+
+fun main(): i64 {
+    val p = Point(0, 0).apply {
+        x = 3
+        y = 4
+    }
+    println(p.x)
+    println(p.y)
+
+    val a = compute().also {
+        println(it)
+    }
+    println(a)
+
+    val r = run { 40 + 2 }
+    println(r)
+
+    val v = 5
+    println(v.let { it * 2 })
+    println(v.takeIf { it > 0 })
+    println(v.takeUnless { it > 0 })
+    ret 0
+}

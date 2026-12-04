@@ -1,0 +1,10 @@
+module unroll_var_bad
+import std
+
+fun main(): void {
+    val n = 4
+    @unroll(n)
+    for (i in 0..3) {
+        println(i)
+    }
+}

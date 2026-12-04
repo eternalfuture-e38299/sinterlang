@@ -69,7 +69,27 @@ pub enum NodeKind {
     StringTemplate,
     EmbedC,
     WhenBranch,
-    ExternStruct
+    ExternStruct,
+    /// `defer expr` / `errdefer expr`.  `auxText` is "defer" or "errdefer".
+    Defer,
+    /// `name: stmt`; `text` is the label name, the single child is the body.
+    Label,
+    /// `@static_assert(cond, "msg")` / `@compile_error("msg")` statement.
+    StaticAssert,
+    CompileError,
+    /// `f"${x:6.2f}"`: `text` is the format spec, the child is the value.
+    Format,
+    /// `@reverse { ... }` block wrapper; the child is the block.
+    Reverse,
+    /// `@pre` / `@post` / `@invariant` attached to a function or class.
+    /// `text` is the kind, `auxText` holds the raw argument text and the
+    /// single child is the parsed expression.
+    Contract,
+    /// `let Point(x, y) = expr` / `let (a, b) = expr` / `let {a, b} = expr`.
+    /// Children are `IdentExpr` pattern names followed by the source expression.
+    LetDestructure,
+    /// `typealias Name = Type`: `text` is the alias, `auxText` the target type.
+    TypeAlias
 }
 
 /// Token pool. Keywords stay TK_IDENT; the parser compares their text.
@@ -157,6 +177,25 @@ pub const F_SINTERLIB: i64 = 262144
 /// implements the named C symbol with Sinter-generated code.
 pub const F_BODY: i64 = 524288
 
+/// `if::not` / `while::not`: the parsed condition is inverted.
+pub const F_NOT: i64 = 1048576
+/// `if::compilation` / `while::compilation` / `when::compilation`: the
+/// condition is evaluated by CTFE and the node is pruned or expanded before
+/// code generation.
+pub const F_COMPILE: i64 = 2097152
+/// A `comptime var` binding (used by compile-time loops).
+pub const F_COMPTIME: i64 = 4194304
+/// Inside an `@allow_deprecated { ... }` block.
+pub const F_ALLOW_DEPRECATED: i64 = 8388608
+/// Marked by an annotation whose codegen is fully handled by a pass.
+pub const F_INLINE: i64 = 16777216
+pub const F_NOINLINE: i64 = 33554432
+pub const F_PURE: i64 = 67108864
+pub const F_MUST_USE: i64 = 134217728
+pub const F_THREADLOCAL: i64 = 268435456
+/// Declared with `const`; usable by CTFE as a compile-time integer.
+pub const F_CONST: i64 = 536870912
+
 /// Flat AST: nodes are integer indices into parallel lists.
 pub class Ast {
     var kinds: List<i64>
@@ -173,6 +212,10 @@ pub class Ast {
     var curmod: str
     var exts: List<str>
     var aliases: List<str>
+    /// Raw annotation records, one per node, encoded as
+    /// `name|arg0|arg1|...`.  Empty when the node has no annotation.
+    var anns: List<str>
+    var suppress_anns: i64
 
     Ast() {
         self.kinds = List<i64>()
@@ -189,6 +232,8 @@ pub class Ast {
         self.curmod = ""
         self.exts = List<str>()
         self.aliases = List<str>()
+        self.anns = List<str>()
+        self.suppress_anns = 0
     }
 
     pub fun add(kind: NodeKind, text: str, line: i64, col: i64): i64 {
@@ -208,6 +253,7 @@ pub class Ast {
         self.mods.add(self.curmod)
         self.exts.addRaw("")
         self.aliases.addRaw("")
+        self.anns.addRaw("")
         ret n
     }
 
@@ -250,6 +296,109 @@ pub class Ast {
     pub fun extOf(node: i64): str => self.exts.get(node)
     pub fun setAlias(node: i64, r: str): void => self.aliases.set(node, r)
     pub fun aliasOf(node: i64): str => self.aliases.get(node)
+    /// Append an annotation record (`name|arg|...`) to a node.
+    pub fun addAnnotation(node: i64, rec: str): void {
+        if node < 0 || node >= self.anns.size() { ret }
+        val old = self.anns.get(node)
+        if old.length() == 0 { self.anns.set(node, rec) }
+        else { self.anns.set(node, old + "\n" + rec) }
+    }
+    pub fun annotationText(node: i64): str {
+        if node < 0 || node >= self.anns.size() { ret "" }
+        ret self.anns.get(node)
+    }
+    pub fun setAnnotationText(node: i64, rec: str): void {
+        if node >= 0 && node < self.anns.size() { self.anns.set(node, rec) }
+    }
+    /// Index of the next newline at/after `start`, or -1.
+    pub fun nextNewline(s: str, start: i64): i64 {
+        if start == 0 { ret s.indexOf("\n") }
+        ret s.indexOfFrom("\n", start)
+    }
+    /// True when the node carries `@name` (with or without arguments).
+    pub fun hasAnnotation(node: i64, name: str): bool {
+        val all = self.annotationText(node)
+        if all.length() == 0 { ret false }
+        var start: i64 = 0
+        while start <= all.length() {
+            var end = self.nextNewline(all, start)
+            if end < 0 { end = all.length() }
+            val rec = all.substring(start, end)
+            val bar = rec.indexOf("|")
+            val nm = bar < 0 ? rec : rec.substring(0, bar)
+            if nm == name { ret true }
+            start = end + 1
+        }
+        ret false
+    }
+    /// First argument of `@name(...)`, or "".
+    pub fun annotationArg(node: i64, name: str, idx: i64): str {
+        val all = self.annotationText(node)
+        if all.length() == 0 { ret "" }
+        var start: i64 = 0
+        while start <= all.length() {
+            var end = self.nextNewline(all, start)
+            if end < 0 { end = all.length() }
+            val rec = all.substring(start, end)
+            val bar = rec.indexOf("|")
+            val nm = bar < 0 ? rec : rec.substring(0, bar)
+            if nm == name && bar >= 0 {
+                var i: i64 = 0
+                var s = bar + 1
+                while s <= rec.length() {
+                    var e = rec.indexOfFrom("|", s)
+                    if e < 0 { e = rec.length() }
+                    if i == idx { ret rec.substring(s, e) }
+                    s = e + 1
+                    i = i + 1
+                }
+            }
+            start = end + 1
+        }
+        ret ""
+    }
+    /// Reorder the children of `parent` without creating new nodes.  Used by
+    /// the `@reverse` transform; it preserves line/column metadata.
+    pub fun reorder(parent: i64, order: List<i64>): void {
+        var i: i64 = 0
+        while i < order.size() {
+            if i == 0 { self.firstchild.set(parent, order.get(0)) }
+            else { self.nextsibling.set(order.get(i - 1), order.get(i)) }
+            i = i + 1
+        }
+        if order.size() == 0 {
+            self.firstchild.set(parent, -1)
+            self.lastchild.set(parent, -1)
+        } else {
+            self.nextsibling.set(order.get(order.size() - 1), -1)
+            self.lastchild.set(parent, order.get(order.size() - 1))
+        }
+        self.counts.set(parent, order.size())
+    }
+    pub fun childList(parent: i64): List<i64> {
+        val out = List<i64>()
+        var i: i64 = 0
+        while i < self.size(parent) { out.add(self.child(parent, i)); i = i + 1 }
+        ret out
+    }
+    /// Deep copy of a subtree.  `@reverse`, the compile-time loop unroller and
+    /// future macros all need to splice a body more than once.
+    pub fun cloneNode(src: i64): i64 {
+        val n = self.add(self.kind(src), self.text(src), self.line(src), self.col(src))
+        self.setFlags(n, self.flag(src))
+        self.setAux(n, self.auxText(src))
+        self.setExt(n, self.extOf(src))
+        self.setAlias(n, self.aliasOf(src))
+        val at = self.annotationText(src)
+        if at.length() > 0 { self.anns.set(n, at) }
+        var i: i64 = 0
+        while i < self.size(src) {
+            self.addChild(n, self.cloneNode(self.child(src, i)))
+            i = i + 1
+        }
+        ret n
+    }
+    pub fun setAux(node: i64, v: str): void => self.aux.set(node, v)
     pub fun size(node: i64): i64 => self.counts.get(node)
     pub fun total(): i64 => self.kinds.size()
     pub fun kind(node: i64): NodeKind => self.kinds.get(node) as NodeKind
@@ -257,7 +406,6 @@ pub class Ast {
     pub fun setName(node: i64, v: str): void => self.texts.set(node, v)
     pub fun auxText(node: i64): str => self.aux.get(node)
     pub fun flag(node: i64): i64 => self.flags.get(node)
-    pub fun setAux(node: i64, v: str): void => self.aux.set(node, v)
     pub fun setFlags(node: i64, v: i64): void => self.flags.set(node, v)
     pub fun line(node: i64): i64 => self.lines.get(node)
     pub fun col(node: i64): i64 => self.cols.get(node)

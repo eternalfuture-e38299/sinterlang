@@ -1,0 +1,11 @@
+module rt_only_ctfe
+import std
+
+@rt_only
+fun runtimeOnly(): i64 => 1
+
+@static_assert(runtimeOnly() == 1, "runtime only")
+
+fun main(): void {
+    println(runtimeOnly())
+}

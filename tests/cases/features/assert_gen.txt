@@ -1,0 +1,8 @@
+# the dead ::compilation branch must not reach codegen
+==0|DEAD-BRANCH-MARKER
+# @reverse emits later statements first
+>=1|sinter_string_from_literal("setup-2"
+# @inline reaches the C signature
+>=1|static inline int64_t sh_features_add
+# @export forces the C symbol name
+>=1|int64_t features_exported(void)

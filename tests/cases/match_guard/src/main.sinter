@@ -1,0 +1,24 @@
+module match_guard
+import std
+
+class Point(val x: i64, val y: i64) { }
+
+fun main(): void {
+    val p = Point(3, 4)
+    match (p) {
+        Point(a, b) if a > 0 => { println("${a}/${b}") }
+        _ => { println("other") }
+    }
+    val q = Point(-1, 2)
+    match (q) {
+        Point(a, b) if a > 0 => { println("positive") }
+        _ => { println("other") }
+    }
+    @reverse(recursive) {
+        if (true) {
+            println("inner-1")
+            println("inner-2")
+        }
+        println("outer")
+    }
+}

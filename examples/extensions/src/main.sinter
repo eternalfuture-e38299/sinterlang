@@ -1,0 +1,71 @@
+module extensions
+import std
+
+@deprecated("use parseValue instead")
+fun oldParse(text: str): i64 => text.toInt()
+
+fun parseValue(text: str): i64 => text.toInt()
+
+@inline
+fun clamp(v: i64, lo: i64, hi: i64): i64 {
+    if v < lo { ret lo }
+    if v > hi { ret hi }
+    ret v
+}
+
+@reverse fun banner(): void {
+    println("====================")
+    println(" compile-time sugar ")
+    println("====================")
+}
+
+class Point(val x: i64, val y: i64) { }
+
+fun classify(p: Point): str {
+    match (p) {
+        Point(x, y) if x > 0 && y > 0 => { ret "first quadrant" }
+        Point(x, y) if x < 0 || y < 0 => { ret "other quadrant" }
+        _ => { ret "origin" }
+    }
+}
+
+fun main(): void {
+    banner()
+
+    if::compilation (os() == "windows") {
+        println("target: windows")
+    } else if::compilation (os() == "linux") {
+        println("target: linux")
+    } else {
+        println("target: other")
+    }
+
+    @static_assert(1 + 1 == 2, "sanity")
+
+    val number = 42
+    println(f"number=${number}, clamped=${clamp(number, 0, 10)}")
+
+    val p = Point(3, 4)
+    println(classify(p))
+
+    outer: for (row in 0..3) {
+        for (col in 0..3) {
+            if row == 1 && col == 1 { continue outer }
+            if row == 2 { break outer }
+            if row == col { println("diag ${row}") }
+        }
+    }
+
+    var cached: Point? = null
+    cached ??= Point(1, 1)
+    println((cached ?? Point(9, 9)).x)
+
+    defer println("cleanup 1")
+    defer println("cleanup 2")
+
+    @allow_deprecated {
+        println(oldParse("7"))   // no warning inside this block
+    }
+
+    println(parseValue("8"))
+}

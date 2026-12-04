@@ -1,0 +1,2 @@
+E_COMPILE_ERROR
+this build is intentionally rejected

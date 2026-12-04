@@ -1,0 +1,16 @@
+module fn_ref_demo
+import std
+
+fun add(a: i64, b: i64): i64 => a + b
+
+data class Point(val x: i64, val y: i64)
+
+fun main(): i64 {
+    val f: (i64, i64) -> i64 = ::add
+    println(f(2, 3))
+    val getx: (Point) -> i64 = Point::x
+    println(getx(Point(7, 9)))
+    val slen: (str) -> i64 = str::len
+    println(slen("abcd"))
+    ret 0
+}

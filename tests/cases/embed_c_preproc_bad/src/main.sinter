@@ -1,0 +1,9 @@
+module embed_c_preproc_bad
+import std
+
+fun main(): void {
+    embed C {
+        #include <stdio.h>
+        printf("hi\n");
+    }
+}

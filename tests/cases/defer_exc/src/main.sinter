@@ -1,0 +1,18 @@
+module defer_exc
+import std
+
+fun main(): void {
+    try {
+        defer println("safe")
+        throw "boom"
+    } catch (e: str) {
+        println("caught")
+    }
+    try {
+        val local = "local"
+        defer println(local)
+        throw "boom"
+    } catch (e: str) {
+        println("caught2")
+    }
+}

@@ -1,0 +1,9 @@
+module trailing_lambda
+import std
+
+fun apply2(f: (i64) -> i64): i64 => f(5)
+
+fun main(): i64 {
+    println(apply2 { it * 2 })
+    ret 0
+}

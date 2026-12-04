@@ -1,0 +1,21 @@
+module post_return_forms
+import std
+
+@post(r: i64 => r > 0)
+fun pos(n: i64): i64 {
+    if (n > 0) { ret n }
+    ret 1
+}
+
+@post(r: i64 => r % 2 == 0)
+fun even(n: i64): i64 => n * 2
+
+@post(r: i64 => r >= 0)
+fun ternary(n: i64): i64 { ret n > 0 ? n : 0 }
+
+fun main(): void {
+    println(pos(-2))
+    println(pos(3))
+    println(even(4))
+    println(ternary(-1))
+}

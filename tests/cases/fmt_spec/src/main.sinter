@@ -1,0 +1,12 @@
+module fmt_spec
+import std
+
+fun main(): void {
+    val x = 3.14159
+    val n = 42
+    println(f"pi=${x:8.2f}")
+    println(f"n=${n:4d}")
+    println(f"h=${n:04x}")
+    println(f"s=${"hi":5s}")
+    println(f"bad=${n:6.2f}")
+}

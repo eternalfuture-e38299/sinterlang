@@ -1,0 +1,14 @@
+module derive
+import std
+
+@derive(Eq, Clone, Hash)
+class C { var x: i64; C(v: i64) { self.x = v } }
+
+fun main(): void {
+    val a = C(1)
+    val b = C(1)
+    println(a == b)
+    val c = a.copy()
+    println(c.x)
+    println(a.toString())
+}

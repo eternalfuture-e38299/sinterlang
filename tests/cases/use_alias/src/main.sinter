@@ -1,0 +1,13 @@
+module use_alias_demo
+import std
+import std.math
+import std.text
+use std.math as m
+use std.text.{split}
+use std.string.*
+
+fun main(): i64 {
+    println(m.sqrt(9.0))
+    println(split("a,b,c", ",").size())
+    ret 0
+}

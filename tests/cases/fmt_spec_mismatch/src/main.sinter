@@ -1,0 +1,7 @@
+module fmt_spec_mismatch
+import std
+
+fun main(): void {
+    val s = "hi"
+    println(f"s=${s:5d}")
+}

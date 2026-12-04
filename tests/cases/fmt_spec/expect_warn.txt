@@ -1,0 +1,2 @@
+W_FMT_SPEC_IGNORED
+6.2f

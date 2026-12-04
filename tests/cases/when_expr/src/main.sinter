@@ -1,0 +1,19 @@
+module when_expr
+import std
+
+fun label(x: i64): str {
+    ret when (x) {
+        0 => "zero"
+        1, 2 => "small"
+        in 3..9 => "medium"
+        else => "large"
+    }
+}
+
+fun main(): i64 {
+    println(label(0))
+    println(label(2))
+    println(label(5))
+    println(label(12))
+    ret 0
+}

@@ -1,0 +1,12 @@
+module if_expr
+import std
+
+fun main(): i64 {
+    val c = true
+    val parity = if (c) "even" else "odd"
+    println(parity)
+    val n = 7
+    val label = if (n % 2 == 0) "even" else if (n > 5) "big odd" else "small odd"
+    println(label)
+    ret 0
+}

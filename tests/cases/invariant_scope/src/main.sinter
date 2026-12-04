@@ -1,0 +1,27 @@
+module invariant_scope
+import std
+
+@invariant(self.n >= 0)
+class Box {
+    var n: i64
+    Box() { self.n = 0 }
+
+    private fun neg(): void { self.n = -1 }
+
+    fun run(): void {
+        try {
+            self.neg()
+        } catch (e: RuntimeException) {
+            println("private threw")
+        }
+        println("after private")
+    }
+}
+
+fun main(): void {
+    try {
+        Box().run()
+    } catch (e: RuntimeException) {
+        println("public caught")
+    }
+}

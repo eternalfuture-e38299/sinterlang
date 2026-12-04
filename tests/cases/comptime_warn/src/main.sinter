@@ -1,0 +1,9 @@
+module comptime_warn
+import std
+
+@comptime
+fun square(x: i64): i64 => x * x
+
+fun main(): void {
+    println(square(4))
+}

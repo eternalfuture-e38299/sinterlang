@@ -1,0 +1,14 @@
+module derive_hash_ord
+import std
+
+@derive(Hash, Ord)
+data class P(val a: i64, val b: str)
+
+fun main(): void {
+    val p1 = P(1, "b")
+    val p2 = P(2, "a")
+    println(p1 == p1)
+    println(p1 == p2)
+    println(p1.compare(p2) < 0)
+    println(p1.hash() != 0)
+}

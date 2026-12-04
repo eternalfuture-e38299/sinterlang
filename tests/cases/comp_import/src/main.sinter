@@ -1,0 +1,13 @@
+module comp_import
+import std
+
+if::compilation (os() == "definitely-not-a-target") {
+    import does.not.exist
+    fun dead(): void { println("dead") }
+} else {
+    fun live(): void { println("ok") }
+}
+
+fun main(): void {
+    live()
+}

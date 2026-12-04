@@ -315,8 +315,11 @@ pub class Lexer {
         if self.startsWith("::") { out.add(TokenKind.Punct, "::", ln, cl); self.advance(); self.advance(); ret }
         if self.startsWith("...") { out.add(TokenKind.Punct, "...", ln, cl); self.advance(); self.advance(); self.advance(); ret }
         if self.startsWith("..<") { out.add(TokenKind.Punct, "..<", ln, cl); self.advance(); self.advance(); self.advance(); ret }
+        if self.startsWith("..=") { out.add(TokenKind.Punct, "..=", ln, cl); self.advance(); self.advance(); self.advance(); ret }
         if self.startsWith("..") { out.add(TokenKind.Punct, "..", ln, cl); self.advance(); self.advance(); ret }
         if self.startsWith("?.") { out.add(TokenKind.Punct, "?.", ln, cl); self.advance(); self.advance(); ret }
+        if self.startsWith("?" + "?=") { val op = "?" + "?="; out.add(TokenKind.Punct, op, ln, cl); self.advance(); self.advance(); self.advance(); ret }
+        if self.startsWith("??") { out.add(TokenKind.Punct, "??", ln, cl); self.advance(); self.advance(); ret }
         if self.startsWith("?:") { out.add(TokenKind.Punct, "?:", ln, cl); self.advance(); self.advance(); ret }
         if self.startsWith("|>") { out.add(TokenKind.Punct, "|>", ln, cl); self.advance(); self.advance(); ret }
         val c = self.src.at(self.pos)

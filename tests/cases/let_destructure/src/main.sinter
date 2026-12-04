@@ -1,0 +1,21 @@
+module let_destructure
+import std
+
+data class Point(val x: i64, val y: i64)
+
+fun getPoint(): Point => Point(3, 4)
+
+fun main(): i64 {
+    let Point(x, y) = getPoint()
+    println(x)
+    println(y)
+
+    let (a, b) = Point(5, 6)
+    println(a)
+    println(b)
+
+    let {m, n} = Point(7, 8)
+    println(m)
+    println(n)
+    ret 0
+}

@@ -1,0 +1,34 @@
+module unroll_const
+import std
+
+const GLOBAL = 4
+
+@comptime
+fun limit(): i64 => 6
+
+fun lit(): void {
+    @unroll(4)
+    for (i in 0..1) {
+        println("lit")
+    }
+}
+
+fun fromConst(): void {
+    @unroll(GLOBAL)
+    for (i in 0..1) {
+        println("const")
+    }
+}
+
+fun fromComptime(): void {
+    @unroll(limit())
+    for (i in 0..1) {
+        println("comptime")
+    }
+}
+
+fun main(): void {
+    lit()
+    fromConst()
+    fromComptime()
+}
