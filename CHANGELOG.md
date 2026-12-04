@@ -5,6 +5,27 @@
 
 ## 中文
 
+### [1.2.0] - 2026-12-04
+
+#### Added
+
+- **LSP 完整化**：诊断、跳转定义、hover、补全、引用、重命名、语义 tokens、
+  代码动作、格式化、折叠、文档高亮、签名帮助、工作区符号全部可验收；
+  `tests/check_sinter_lsp.sh` 覆盖 13 项能力。
+- **网站更新**：Playground 新增 16 个示例（覆盖要求的 12 类），新增 `learn/` 学习路径，
+  WASM 使用 1.2.0 编译器重建。
+
+#### Changed
+
+- **文档清理**：删除过时/重复文档，新增 `docs/EDITORS.md` 与
+  `docs/RELEASE_1.2.0.md`。
+- **版本号**：1.1.1 → 1.2.0；标准库 `std` 1.6.0 → 1.7.0。
+
+#### Fixed
+
+- 修复 LSP add-import code action 读取请求诊断时使用错误 JSON 节点的问题。
+- 修复语义 tokens 未把内置类型映射为 `type` 的问题。
+
 ### [1.1.1] - 2026-12-04
 
 #### Added
@@ -293,6 +314,28 @@
 ---
 
 ## English
+
+### [1.2.0] - 2026-12-04
+
+#### Added
+
+- **Complete LSP**: diagnostics, definition, hover, completion, references,
+  rename, semantic tokens, code actions, formatting, folding, document
+  highlight, signature help, and workspace symbols are all acceptance-tested
+  by `tests/check_sinter_lsp.sh`.
+- **Website**: 16 Playground examples (covering the required 12), a graded `learn/` path, and a WASM
+  build produced with the 1.2.0 compiler.
+
+#### Changed
+
+- **Docs cleanup**: removed stale/duplicate docs; added
+  `docs/EDITORS.md` and `docs/RELEASE_1.2.0.md`.
+- **Versions**: 1.1.1 → 1.2.0; standard library `std` 1.6.0 → 1.7.0.
+
+#### Fixed
+
+- LSP add-import code action read diagnostics from the wrong JSON document.
+- Semantic tokens now classify builtin types as `type`.
 
 ### [1.1.1] - 2026-12-04
 

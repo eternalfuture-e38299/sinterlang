@@ -749,7 +749,7 @@ pub class Server {
         csb.append("\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},")
         csb.append("\"workspace\":{\"workspaceFolders\":{\"supported\":true,\"changeNotifications\":true},\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":true}},")
         csb.append("\"executeCommandProvider\":{\"commands\":[\"sinter.reindex\",\"sinter.stats\"]}")
-        csb.append("},\"serverInfo\":{\"name\":\"sinter-lsp\",\"version\":\"1.1.1\"}}")
+        csb.append("},\"serverInfo\":{\"name\":\"sinter-lsp\",\"version\":\"1.2.0\"}}")
         val caps = csb.toString()
         if idn >= 0 { sendResult(req, idn, caps) }
     }
@@ -1045,6 +1045,20 @@ pub class Server {
         while k > 0 && (prefix.at(k - 1) == 32 || prefix.at(k - 1) == 9) { k = k - 1 }
         if k > 0 { lastChar = prefix.at(k - 1) }
         if lastChar == 46 {
+            var we = k - 1
+            while we > 0 && ((prefix.at(we - 1) >= 97 && prefix.at(we - 1) <= 122) || (prefix.at(we - 1) >= 65 && prefix.at(we - 1) <= 90) || (prefix.at(we - 1) >= 48 && prefix.at(we - 1) <= 57) || prefix.at(we - 1) == 95) { we = we - 1 }
+            val q = prefix.substring(we, k - 1)
+            if q == "std" {
+                val mods = self.w.moduleNames()
+                var mi: i64 = 0
+                while mi < mods.size() {
+                    val m = mods.get(mi)
+                    if m.startsWith("std.") { addCompletion(j, arr, m, SK_MODULE, "module", "", 1, "0_" + m) }
+                    mi = mi + 1
+                }
+                sendResult(req, idn, j.compact())
+                ret
+            }
             val owner = receiverTypeBeforeDot(self.w, d, line, ch)
             if owner.length() > 0 {
                 val members = analysis.membersOf(self.w, owner)
@@ -1263,11 +1277,11 @@ pub class Server {
         val ctx = self.field(params, "context", req)
         val diags = self.field(ctx, "diagnostics", req)
         var i: i64 = 0
-        while i < j.size(diags) {
-            val diag = j.indexAt(diags, i)
-            val code = j.getString(diag, "code", "")
+        while i < req.size(diags) {
+            val diag = req.indexAt(diags, i)
+            val code = req.getString(diag, "code", "")
             if code == "unknown-type" {
-                val msg = j.getString(diag, "message", "")
+                val msg = req.getString(diag, "message", "")
                 val q1 = msg.indexOf("'")
                 if q1 >= 0 {
                     val rest = msg.substring(q1 + 1, msg.length())
@@ -1611,7 +1625,8 @@ pub class Server {
             var tokenType: i64 = -1
             if k == TokenKind.Ident {
                 val word = d.toks.text(ti)
-                if isKeyword(word) { tokenType = 13 }
+                if ws.isBuiltinType(word) { tokenType = 1 }
+                else if isKeyword(word) { tokenType = 13 }
                 else {
                     val line = d.toks.line(ti) - 1
                     val ch = self.w.byteToUtf16(self.w.lineText(d, line), d.toks.col(ti) - 1)

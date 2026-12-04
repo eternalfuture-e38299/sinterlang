@@ -115,6 +115,205 @@ fun main(): void {
 }
 `,
   },
+  match: {
+    label: 'Match & guards',
+    source: `module demo
+
+import std
+
+class Point(val x: i64, val y: i64) {}
+
+fun main(): void {
+    val p = Point(3, 4)
+    match (p) {
+        Point(a, b) if a > 0 => { println("point " + a + "/" + b) }
+        in 0..2 => { println("small") }
+        _ => { println("other") }
+    }
+    val q = Point(-1, 2)
+    match (q) {
+        Point(a, b) if a > 0 => { println("positive") }
+        _ => { println("other") }
+    }
+}
+`,
+  },
+  if_expr: {
+    label: 'if / when / try expressions',
+    source: `module demo
+
+import std
+
+fun main(): void {
+    val c = true
+    println(if (c) "even" else "odd")
+    val n = 7
+    val label = if (n % 2 == 0) "even" else if (n > 5) "big odd" else "small odd"
+    println(label)
+    val t = try { 42 } catch (e: str) { -1 }
+    println(t)
+}
+`,
+  },
+  lambda: {
+    label: 'Lambdas & scope functions',
+    source: `module demo
+
+import std
+
+data class Point(var x: i64, var y: i64)
+
+fun compute(): i64 => 21
+
+fun main(): void {
+    val p = Point(0, 0).apply {
+        x = 3
+        y = 4
+    }
+    println(p.x + p.y)
+    println(compute().also { println(it) })
+    println(run { 40 + 2 })
+    println(5.let { it * 2 })
+}
+`,
+  },
+  contract: {
+    label: 'Contracts',
+    source: `module demo
+
+import std
+
+@pre(b != 0)
+@post(result: i64 => result * 2 == 10)
+fun half(a: i64, b: i64): i64 => a / b
+
+fun main(): void {
+    println(half(10, 2))
+    try {
+        println(half(1, 0))
+    } catch (e: str) {
+        println("pre caught")
+    }
+}
+`,
+  },
+  derive: {
+    label: '@derive(Eq, Hash, Ord)',
+    source: `module demo
+
+import std
+
+@derive(Eq, Hash, Ord, Debug)
+data class P(val a: i64, val b: str)
+
+fun main(): void {
+    val p1 = P(1, "b")
+    val p2 = P(2, "a")
+    println(p1 == p2)
+    println(p1.compare(p2) < 0)
+    println(p1.hash() != 0)
+    println(p1)
+}
+`,
+  },
+  fstring: {
+    label: 'Formatted strings',
+    source: `module demo
+
+import std
+
+fun main(): void {
+    val x = 3.14159
+    val n = 42
+    println(f"pi=\${x:8.2f}")
+    println(f"n=\${n:4d}")
+    println(f"hex=\${n:04x}")
+}
+`,
+  },
+  compilation: {
+    label: 'Compile-time branches',
+    source: `module demo
+
+import std
+
+fun main(): void {
+    if::compilation (os() == "definitely-not-a-target") {
+        println("dead branch")
+    } else {
+        println("compiled-else")
+    }
+    if::not::compilation (os() == "definitely-not-a-target") {
+        println("not-compiled")
+    }
+    when::compilation (arch()) {
+        "x86_64" => { println("arch") }
+        else => { println("other arch") }
+    }
+}
+`,
+  },
+  c_interop: {
+    label: 'C interop',
+    source: `module demo
+
+import std
+
+embed C {
+    #include <stdint.h>
+    int64_t sinter_twice(int64_t x) { return x * 2; }
+}
+
+bind C fun sinter_twice(x: i64): i64
+bind C fun sinter_c_add(a: i64, b: i64): i64 => a + b
+
+fun main(): void {
+    println(sinter_twice(21))
+    println(sinter_c_add(20, 22))
+}
+`,
+  },
+  deprecated: {
+    label: '@deprecated',
+    source: `module demo
+
+import std
+
+@deprecated("use modern instead")
+fun oldApi(): i64 => 1
+
+fun modern(): i64 => 2
+
+@allow_deprecated {
+    fun quiet(): i64 => oldApi()
+}
+
+fun main(): void {
+    println(modern())
+    println(quiet())
+}
+`,
+  },
+  sinterlib: {
+    label: '.sinterlib declaration',
+    source: `module demo
+
+import std
+
+// A .sinterlib is a declaration-only file used for multi-file packages:
+// // sinterlib lib=demo
+// bind C fun demo_add(a: i64, b: i64): i64
+//
+// Playground compiles a single source file, so this example shows the
+// declaration form and a normal executable body.
+
+bind C fun demo_add(a: i64, b: i64): i64 => a + b
+
+fun main(): void {
+    println(demo_add(20, 22))
+}
+`,
+  },
 };
 
 let currentExample = 'hello';

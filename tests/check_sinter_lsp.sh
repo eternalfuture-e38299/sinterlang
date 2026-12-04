@@ -77,6 +77,7 @@ def pos(uri, line, char):
 c = Client()
 caps = c.request("initialize", {"processId": None, "rootUri": None, "capabilities": {}})
 assert caps["capabilities"]["documentSymbolProvider"] is True
+assert caps.get("serverInfo", {}).get("version") == "1.2.0", caps.get("serverInfo")
 uri = "file:///tmp/sinter-lsp-test.sinter"
 good = "module demo\n\nfun add(a: i64, b: i64): i64 {\n    ret a + b\n}\n"
 assert open_doc(c, uri, good)["params"]["diagnostics"] == []
@@ -105,6 +106,35 @@ ni_uri = "file:///tmp/sinter-lsp-unimplemented.sinter"
 ni = "module ni\n\ninline fun fast(): i64 => 1\n"
 ni_diags = open_doc(c, ni_uri, ni)["params"]["diagnostics"]
 assert any(d.get("code") == "E_NOT_IMPLEMENTED" for d in ni_diags), ni_diags
+
+# std. module member completion.
+comp_uri = "file:///tmp/sinter-lsp-stdcompletion.sinter"
+comp = "module comp\nimport std\n\nfun main(): void {\n    std.\n}\n"
+open_doc(c, comp_uri, comp)
+items = c.request("textDocument/completion", {
+    "textDocument": {"uri": comp_uri},
+    "position": {"line": 4, "character": 8}})
+if isinstance(items, dict): items = items.get("items", [])
+assert any(i.get("label", "").startswith("std.") for i in items), items
+
+# folding, highlight, formatting, semantic token kinds.
+folds = c.request("textDocument/foldingRange", {"textDocument": {"uri": uri}})
+assert any(f.get("startLine", -1) <= 2 for f in folds), folds
+high = c.request("textDocument/documentHighlight", pos(uri, 2, 5))
+assert len(high) >= 1, high
+fmt_uri = "file:///tmp/sinter-lsp-format.sinter"
+fmt_text = "module fmt\nfun main():void{println(1)}\n"
+open_doc(c, fmt_uri, fmt_text)
+edits = c.request("textDocument/formatting", {
+    "textDocument": {"uri": fmt_uri},
+    "options": {"tabSize": 4, "insertSpaces": True}})
+assert isinstance(edits, list) and len(edits) >= 1 and "newText" in edits[0], edits
+assert "fun main(): void {" in edits[0]["newText"], edits[0]["newText"]
+tresp = c.request("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}})
+toks = tresp["data"] if isinstance(tresp, dict) else tresp
+assert len(toks) > 0
+kinds = {toks[i + 3] for i in range(0, len(toks), 5)}
+assert 13 in kinds and 1 in kinds, kinds
 c.stop()
 
 # ---- cross-project workspace fixture --------------------------------------
@@ -128,6 +158,18 @@ files = {
         '    Helper(n: str) { self.name = n }\n'
         '    pub fun greet(): str => "hi " + self.name\n'
         '}\n'),
+    "projA/src/miss.sinter": (
+        'module main\n\n'
+        'fun miss(): i64 => 1\n'),
+    "projB/src/extra.sinter": (
+        'module extra\n\n'
+        'class LocalThing {\n'
+        '    var n: i64\n'
+        '}\n\n'
+        'fun extra(): i64 {\n'
+        '    val w: LocalThing = LocalThing()\n'
+        '    ret w.n\n'
+        '}\n'),
     "projB/sinter.toml": '[package]\nname = "projB"\nversion = "0.1.0"\nentry = "src/lib.sinter"\n',
     "projB/src/lib.sinter": (
         'module dep\n\n'
@@ -145,7 +187,7 @@ files = {
         '    override fun area(): i64 => 1\n'
         '}\n'),
     "projC/sinter.toml": '[package]\nname = "projC"\nversion = "0.1.0"\nentry = "src/decoy.sinter"\n',
-    "projC/src/decoy.sinter": 'module decoy\n\nclass Helper {\n    var unused: i64\n}\n',
+    "projC/src/decoy.sinter": 'module decoy\n\nclass Helper {\n    var unused: i64\n}\n\nclass OnlyInC {\n    var n: i64\n}\n',
 }
 for rel, text in files.items():
     path = os.path.join(ws, rel)
@@ -171,6 +213,15 @@ for uri, rel in ((main_uri, "projA/src/main.sinter"), (util_uri, "projA/src/util
     with open(os.path.join(ws, rel)) as f:
         diag = open_doc(c, uri, f.read())["params"]["diagnostics"]
     assert diag == [], (rel, diag)
+
+# Missing-import quick fix across projects.
+miss_uri = lib_uri
+miss_diag = [{"code": "unknown-type", "message": "unknown type 'Widget'"}]
+miss_actions = c.request("textDocument/codeAction", {
+    "textDocument": {"uri": miss_uri},
+    "range": {"start": {"line": 3, "character": 13}, "end": {"line": 3, "character": 19}},
+    "context": {"diagnostics": miss_diag}})
+assert any(a.get("title", "").startswith("Add import ") for a in miss_actions), miss_actions
 
 # Workspace-wide symbols: same name in two projects, plus a real constructor.
 syms = c.request("workspace/symbol", {"query": "Helper"})

@@ -172,7 +172,7 @@ fi
 # ---------- install std and built-in packages -------------------------------
 STD_VERSION=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
     "$ROOT/packages/std/sinter.toml" 2>/dev/null | head -n 1)
-[ -n "$STD_VERSION" ] || STD_VERSION=1.6.0
+[ -n "$STD_VERSION" ] || STD_VERSION=1.7.0
 
 if [ "$SOURCE_MODE" = yes ]; then
     pkgs=""

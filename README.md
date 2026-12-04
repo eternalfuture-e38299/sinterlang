@@ -363,7 +363,7 @@ PREFIX="$HOME/.sinter" sh install.sh
 
 export PATH="$HOME/.sinter/bin:$PATH"
 export SINTER_HOME="$HOME/.sinter"
-export SINTER_STD="$HOME/.sinter/packages/std/1.6.0"
+export SINTER_STD="$HOME/.sinter/packages/std/1.7.0"
 ```
 
 `install.sh` builds `sinter`, `sinterd`, `sinter-lsp` with `-Oz`/`--opt=z`, strips hosted binaries, and installs every built-in package from `packages/` (`std`, `json`, `toml`, `net`, `zip`, `algo`) versioned under `$SINTER_HOME/packages/<name>/<version>`. Only `sinter.toml`, package source, and `LICENSE` are copied; generated artifacts are not. The installed package copy is minified (non-semantic comments and blank lines removed) while this checkout is left untouched.

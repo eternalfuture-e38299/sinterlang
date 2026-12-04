@@ -1,0 +1,63 @@
+# 编辑器配置
+
+Sinter 提供 stdio LSP：`sinter-lsp`。编译安装后确保它在 `PATH` 中，或使用绝对路径
+`src/sinter-lsp/build/cmake/sinter-lsp`。
+
+本轮只覆盖 Neovim 与 Helix；不提供 VS Code / Zed / JetBrains 插件。
+
+## Neovim 0.10+
+
+```lua
+vim.lsp.config('sinter', {
+  cmd = { 'sinter-lsp' },
+  filetypes = { 'sinter', 'c' },
+  root_markers = { 'sinter.toml', '.git' },
+})
+
+vim.filetype.add({
+  extension = { sinter = 'sinter' },
+})
+
+vim.lsp.enable('sinter')
+```
+
+常用操作：
+
+- `gd`：跳转定义
+- `K`：hover
+- `gr`：引用
+- `<leader>rn`：重命名
+- `<leader>ca`：代码动作（删除/添加 import）
+- `:Format`：调用 `sinter fmt`，或把 LSP `textDocument/formatting` 绑定到格式化命令
+
+## Helix 24.07+
+
+`languages.toml`：
+
+```toml
+[language-server.sinter-lsp]
+command = "sinter-lsp"
+
+[[language]]
+name = "sinter"
+scope = "source.sinter"
+injection-regex = "sinter"
+file-types = ["sinter"]
+comment-token = "//"
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["sinter-lsp"]
+
+[[language]]
+name = "c"
+language-servers = ["sinter-lsp"]
+```
+
+Helix 中 `gd` 跳转定义、`space+k` 显示 hover、`space+r` 引用、
+`space+a` 代码动作、`:format` 格式化。
+
+## 验证
+
+```sh
+"$BIN/sinter-lsp" --version   # 1.2.0
+sh tests/check_sinter_lsp.sh "$BIN"
+```

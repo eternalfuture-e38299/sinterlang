@@ -8,7 +8,7 @@ license = "MIT"
 artifact = "exe"
 
 [dependencies]
-std = { version = "1.6.0", source = "path:../../packages/std" }
+std = { version = "1.7.0", source = "path:../../packages/std" }
 syntax = { version = "1.0.0", source = "path:../libs/syntax" }
 sver = { version = "1.0.0", source = "path:../libs/sver" }
 sfmt = { version = "1.0.0", source = "path:../libs/sfmt" }
