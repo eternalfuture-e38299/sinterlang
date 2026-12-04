@@ -28,6 +28,7 @@
 | v3 表达式/解构/范围 | 同上（`if_expr`、`when_expr`、`try_expr`、`trailing_lambda`、`let_destructure`、`with_block`、`range_sugar`） |
 | v3 作用域函数/别名 | 同上（`apply_also`、`typealias`、`fn_ref`、`cfg_attr`、`use_alias`） |
 | v3 属性访问器 | 同上（`accessor`） |
+| 动态库稳定 ABI | 同上（`shared_abi`、`shared_abi_generic_bad`）；C 客户端在 `abi_check.sh` 中编译链接 |
 | 自举固定点 | `CC=clang sh tests/check_sinter.sh "$BIN"` |
 | LSP | `sh tests/check_sinter_lsp.sh` |
 
@@ -45,6 +46,9 @@
 - 元注解：`@deprecated` / `@allow_deprecated`、`@reverse`、`@derive(Eq|Clone|Debug|Hash|Ord)`、
   `@ct_only`、`@static_assert`、`@compile_error`。
 - f-string 宽度/精度/进制：生成 `snprintf` 辅助调用。
+- 动态库 ABI：`artifact = "shared"` 的 `.sinterlib` 导出 `pub class` / `struct` /
+  `data class` / `enum`（含带载荷枚举），并生成布局稳定的 C 头文件、构造/析构签名、
+  方法表序号、枚举 tag 常量与 case 名字符串表。
 
 ### v3 已生效
 
@@ -85,6 +89,12 @@
 - f-string 的类型与 spec 完全不匹配（如把 `str` 按数字格式化）报 `E_FMT`；
   类型匹配但字段被忽略（如整数用浮点 spec）报 `W_FMT_SPEC_IGNORED` 后回退；
   非法 spec 语法报 `E_FMT_SPEC`。
+- 泛型仍是语言特性（`fun id<T>`、`class Box<T>`、`specialize`、codegen 单态化均保留），
+  但泛型实例不能跨动态库 ABI：`artifact = "shared"` 的 `.sinterlib` 导出阶段会做
+  类型规范化与类型参数检查，自身带类型参数或签名中出现泛型应用的符号报
+  `E_EXPORT_GENERIC`（例如 `pub fun f<T>(v: T): T`、`pub class Box<T>`、
+  `pub fun make(): Box<i32>`）。泛型实例仍可在库内部使用，只是不进入导出表。
+  改法：改用非泛型类型，或在该模块内定义具名单态别名后再导出。
 
 ### 仅解析并报错/告警
 
@@ -300,6 +310,37 @@ user?.name ??= "anonymous"
 
 `a..=b` 是闭区间 `a..b` 的别名，可用于 `for`、`when`、`match` 和 `in`。
 
+## 3.5 动态库稳定 ABI（`artifact = "shared"`）
+
+`shared` 包除了发布 `<package>.sinterlib`，还在生成目录产出
+`sinter_<module>_abi.h` / `sinter_<module>_abi.c`。前者是自包含的 C ABI
+头文件；后者只包含稳定的辅助函数与表，不改变普通模块的生成 C。
+
+固定约定（版本 1）：
+
+- **布局**：`pub class` / `struct` / `data class` 的字段顺序 = 构造参数顺序 +
+  其余字段声明顺序，随后是 `uint8_t __destroyed`；使用 C 自然对齐
+  （除非源码显式 `@packed` / `@align`）。`.sinterlib` 按同样顺序重建类型。
+  析构统一走幂等的 `<class>_del`：它检查 `__destroyed` 后释放；C 调用方
+  必须调用 `_del`，不要直接 `free`，重复调用是安全的（不会 double-free）。
+- **方法表**：`enum <class>__method` 的序号 = 公开方法在声明中的顺序
+  （`0, 1, 2, ...`），并导出 `<class>__method_names[]` 与
+  `<class>__methods[]`。新增方法只能追加到末尾。
+- **带载荷枚举**：内存布局固定为 `int32_t tag` + 载荷字段（顺序 = enum 级
+  `(val ...)` 声明顺序）。Sinter 的载荷声明在 enum 级，所有 case 共享同一组
+  字段，因此这是一个单成员联合布局；不额外包一层 C `union`，以免改变成员
+  访问 ABI。tag 值 = case 声明顺序；**新 case 只能追加，不能插入中间**。
+  生成的 C ABI 提供：`SINTER_<MOD>_<ENUM>_<CASE>` tag 常量、
+  `<enum>__case_names[]`、`<enum>_make_<Case>(...)`、`<enum>_is_<Case>`、
+  `<enum>_as_<Case>` 与 `<enum>_dispose`。
+- **字符串 ABI**：`str` 在库边界是**按值传递的 `sinter_string` 结构**
+  （`char* data; int64_t len; int64_t cap; int32_t owned;`），即带长度的
+  胖指针，不是裸 `char*`；`cstr` 是 NUL 结尾的 `const char*`，只在本次调用
+  内有效。返回的 `str` 由调用方用 `sinter_string_free` 释放。
+- **命名**：C 符号按模块名 + 类型名 snake_case 固定（`shabi_Point` →
+  `shabi_point`），不随编译器内部实例名变化；`.sinterlib` 中的类型名使用
+  模块内短名（`Point`），调用方重新做模块限定。
+
 ## 4. 编译期断言与诊断
 
 ```sinter
@@ -334,6 +375,7 @@ user?.name ??= "anonymous"
 | `E_CT_IMPURE` | CTFE 调用 `@rt_only` 或非纯函数 |
 | `E_DERIVE_UNSUPPORTED` | `@derive(Hash/Ord)` 遇不支持字段 |
 | `E_NAMED_DUP` / `E_NAMED_UNKNOWN` | 命名参数重复 / 未知 |
+| `E_EXPORT_GENERIC` | 共享库导出集合中出现泛型声明或泛型实例 |
 
 ## 6. 测试
 
@@ -344,8 +386,15 @@ user?.name ??= "anonymous"
 `contracts/`、`derive/`、`fmt_spec/`、`unroll_simd/`、`defer_exc/`、
 `comptime_warn/`、`not_implemented_bad/` 覆盖。
 
+动态库 ABI 由 `tests/cases/shared_abi/` 覆盖：Sinter 动态库导出
+`Point` / `Buffer` / 带载荷 `Color`，Sinter 消费者调用类型与方法，C 客户端
+链接 `.so` 调用构造/方法/析构并读取 tag 与载荷；`abi_check.sh` 额外断言
+`.sinterlib` 可独立 parse、ABI 头文件可独立编译。泛型导出闸门由
+`tests/cases/shared_abi_generic_bad/` 覆盖（`E_EXPORT_GENERIC`）。
+
 `tests/check.sh` 额外支持可选的 `expect_warn.txt`：每行都必须出现在构建日志中，
-用于断言告警存在但构建仍然成功。
+用于断言告警存在但构建仍然成功；可选 `abi_check.sh` 在构建后执行额外的
+产物级断言。
 
 未使用新语法的源码，其生成 C 与扩展前保持一致；`tests/check_sinter.sh` 的
 stage2/stage3 固定点仍然逐字节比较。

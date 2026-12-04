@@ -166,9 +166,14 @@ import mlib
 `<包>/build/cmake` 都能在运行时被找到。依赖包也可以直接提供 `sinter.toml` 和一个
 `artifact = "shared"` 的工程；`collectIncludes` 已把它的根目录加进搜索路径。
 
-> 支持全部 Sinter 功能：`pub class` / `struct` / `data class` / `enum` 会带完整字段与公开方法导出，
+> `pub class` / `struct` / `data class` / `enum`（含带载荷枚举）会带完整字段与公开方法导出，
 > 构造参数顺序与字段顺序保持一致，因此布局与库构建完全相同。默认值只有字面量会被保留，
-> 其余默认参数需要在调用方显式传入；泛型实例和带载荷的枚举暂不导出。
+> 其余默认参数需要在调用方显式传入。动态库还会生成 `sinter_<module>_abi.h`：固定布局、
+> 析构守卫、按声明顺序的方法表序号、枚举 tag 常量与 case 名字符串表；字符串 `str` 按
+> `sinter_string` 胖指针传值，`cstr` 是调用期有效的 `const char*`。
+> 泛型仍是语言特性，但**不能跨动态库 ABI 导出**：泛型声明或 `Box<i32>` 这类实例出现在
+> `pub` 导出集合中会报 `E_EXPORT_GENERIC`；请改用非泛型类型，或在本模块内定义具名单态
+> 别名后再导出。带载荷枚举的新 case 只能追加到末尾，不能插入中间。
 
 `artifact = "header"` 面向纯 C 工程：构建会在包根写出 `<包名>.h`（只有 C 声明）、
 `<包名>.c`（定义 `SINTER_<包名大写>_IMPLEMENTATION` 后包含头文件）以及 `<包名>_gen/`
@@ -415,10 +420,16 @@ the package directory and `<package>/build/cmake` resolve at run time. A depende
 simply carry a `sinter.toml` with `artifact = "shared"`; `collectIncludes` already puts its root on
 the search path.
 
-> The full Sinter surface is supported: `pub class` / `struct` / `data class` / `enum` are exported
-> with all fields and public methods; constructor-parameter order and field order are preserved so
-> the layout is identical to the library build. Only literal defaults are reproduced; other default
-> arguments must be passed explicitly. Generic instances and payload enums are not exported yet.
+> `pub class` / `struct` / `data class` / `enum` (including payload enums) are exported with all
+> fields and public methods; constructor-parameter order and field order are preserved so the layout
+> is identical to the library build. Only literal defaults are reproduced; other default arguments
+> must be passed explicitly. A shared library also emits `sinter_<module>_abi.h` with the fixed
+> layout, destructor guard, declaration-ordered method ordinals, enum tag constants and case-name
+> table; `str` crosses the boundary as a by-value `sinter_string` (length-prefixed fat pointer),
+> while `cstr` is a `const char*` valid for the call. Generics remain a language feature but must
+> not cross the shared-library ABI: a generic declaration or an instance such as `Box<i32>` in the
+> `pub` export set reports `E_EXPORT_GENERIC`; use a non-generic type or a named monomorphic alias
+> in the module. New payload-enum cases may only be appended, never inserted.
 
 `artifact = "header"` targets plain C projects: the build writes `<name>.h` (C declarations only),
 `<name>.c` (defines `SINTER_<NAME>_IMPLEMENTATION` and includes the header) and `<name>_gen/` (the

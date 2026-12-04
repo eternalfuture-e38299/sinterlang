@@ -1,0 +1,15 @@
+module shared_abi
+
+import std
+import shabi
+
+fun main(): i32 {
+    val p = make_point(3, 4)
+    println("sum=" + fromInt(p.sum()))
+    val c = Color.Green
+    println("lum=" + fromInt(c.luminance()))
+    println(hello("world"))
+    val b = Buffer(2, 8)
+    println("cap=" + fromInt(b.capacity()))
+    ret 0
+}

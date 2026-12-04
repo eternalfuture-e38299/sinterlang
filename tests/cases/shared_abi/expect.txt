@@ -1,0 +1,4 @@
+sum=7
+lum=255
+hello, world
+cap=8

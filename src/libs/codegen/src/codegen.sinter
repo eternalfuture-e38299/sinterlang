@@ -613,6 +613,47 @@ pub class CodeGen {
         ret cloneText(name)
     }
 
+    /// Type text as it appears in a `.sinterlib`: types declared by this
+    /// module are written with their short name (`Point`, not `shabi_Point`)
+    /// because the declaration file itself declares them at module scope.
+    fun sinterlibType(t0: str, moduleName: str): str {
+        var t = self.substType(t0)
+        var lead = ""
+        while t.length() > 0 && (t.at(0) == 42 || t.at(0) == 38) {
+            lead = lead + t.substring(0, 1)
+            t = t.substring(1, t.length())
+        }
+        var tail = ""
+        while t.length() > 0 && (t.at(t.length() - 1) == 63 || t.at(t.length() - 1) == 38) {
+            tail = t.substring(t.length() - 1, t.length()) + tail
+            t = t.substring(0, t.length() - 1)
+        }
+        val base = self.typeBase(t)
+        val args = self.typeArgsText(t)
+        var out = base
+        val cls = self.findClassAny(base)
+        if cls >= 0 && self.ast.moduleOf(cls) == moduleName {
+            out = self.sinterlibShort(self.ast.text(cls), moduleName)
+        } else {
+            val en = self.findEnum(base)
+            if en >= 0 && self.ast.moduleOf(en) == moduleName {
+                out = self.sinterlibShort(self.ast.text(en), moduleName)
+            }
+        }
+        if args.length() > 0 {
+            val xs = self.splitArgs(args)
+            var inner = ""
+            var i: i64 = 0
+            while i < xs.size() {
+                if i > 0 { inner = inner + "," }
+                inner = inner + self.sinterlibType(xs.get(i), moduleName)
+                i = i + 1
+            }
+            out = out + "<" + inner + ">"
+        }
+        ret lead + out + tail
+    }
+
     /// Source text for a parameter default, when it is a literal.  A default
     /// that names a module constant cannot be reproduced in the consumer, so
     /// it is omitted and the caller has to pass the argument explicitly.
@@ -653,14 +694,14 @@ pub class CodeGen {
     }
 
     /// Parameter list source for a declaration (`a: i64 = 0, b: str`).
-    fun sinterlibParams(fn: i64): str {
+    fun sinterlibParams(fn: i64, moduleName: str): str {
         val pnodes = self.paramNodes(fn)
         var ps = ""
         var pi: i64 = 0
         while pi < pnodes.size() {
             val p = pnodes.get(pi)
             if pi > 0 { ps = ps + ", " }
-            ps = ps + self.ast.text(p) + ": " + self.substType(self.ast.auxText(p))
+            ps = ps + self.ast.text(p) + ": " + self.sinterlibType(self.ast.auxText(p), moduleName)
             val d = self.defaultLiteral(p)
             if d.length() > 0 { ps = ps + " = " + d }
             pi = pi + 1
@@ -668,14 +709,103 @@ pub class CodeGen {
         ret ps
     }
 
+    /// True when an exported type mentions a generic application (`Box<i32>`).
+    /// Shared-library exports use one fixed, layout-stable ABI per type; a
+    /// monomorphised instance is compiler-internal and may change with the
+    /// compiler version, so it must not cross the library boundary.
+    fun exportTypeIsGeneric(t: str): bool => t.indexOf("<") >= 0
+
+    /// Report an exported declaration whose ABI-visible type is generic.
+    /// Returns true so callers can skip the declaration.
+    fun exportGenericTypeDiag(node: i64, owner: str, role: str, t: str): bool {
+        self.err(node, "error[E_EXPORT_GENERIC]: shared library export cannot expose generics: " + owner + " " + role + " is " + t + "; use a non-generic type, or define a named monomorphic alias in this module and export that")
+        ret true
+    }
+
+    /// True when a class declaration with `auxText` type parameters is still a
+    /// template (`Box<T>`) rather than a concrete specialisation (`Box<i64>`).
+    /// A parameter counts as unbound when it is neither a primitive/ABI-stable
+    /// type nor a class/enum declared in the program.
+    fun classTemplateHasUnboundParams(cls: i64): bool {
+        val ps = self.paramsOf(cls)
+        var i: i64 = 0
+        while i < ps.size() {
+            var t = self.trimSpaces(ps.get(i))
+            while t.length() > 0 && (t.at(0) == 42 || t.at(0) == 38) { t = t.substring(1, t.length()) }
+            if !self.isExportableType(t) {
+                if self.findClassAny(self.typeBase(t)) < 0 && self.findEnum(self.typeBase(t)) < 0 {
+                    ret true
+                }
+            }
+            i = i + 1
+        }
+        ret false
+    }
+
+    /// Type-parameter names declared by a function (`fun f<T, U>`).
+    fun fnTypeParamNames(fn: i64): List<str> => self.fnParams(fn)
+
+    /// True when `t` (after pointer/reference peeling) is one of `names`.
+    fun typeNamesParam(t: str, names: List<str>): bool {
+        if names.size() == 0 { ret false }
+        var s = self.trimSpaces(self.substType(t))
+        while s.length() > 0 && (s.at(0) == 42 || s.at(0) == 38) { s = s.substring(1, s.length()) }
+        while s.length() > 0 && (s.at(s.length() - 1) == 63 || s.at(s.length() - 1) == 38) { s = s.substring(0, s.length() - 1) }
+        s = self.trimSpaces(s)
+        val b = self.typeBase(s)
+        ret names.indexOf(b) >= 0
+    }
+
+    /// True when a method's signature can be reproduced by a consumer.
+    fun exportableMethodSig(m: i64, moduleName: str): bool {
+        if !self.exportableTypeIn(self.ast.auxText(m), moduleName) { ret false }
+        val pn = self.paramNodes(m)
+        var i: i64 = 0
+        while i < pn.size() {
+            if !self.exportableTypeIn(self.ast.auxText(pn.get(i)), moduleName) { ret false }
+            i = i + 1
+        }
+        ret true
+    }
+
+    /// Public, non-destructor methods in declaration order.  This is the
+    /// single source of truth for the `.sinterlib` method list and the stable
+    /// C method table (ordinal = index in this list).
+    fun exportMethodNodes(cls: i64, moduleName: str): List<i64> {
+        val out = List<i64>()
+        val ctor = self.classCtor(cls)
+        var i: i64 = 0
+        while i < self.ast.size(cls) {
+            val m = self.ast.child(cls, i)
+            if self.ast.kind(m) == NodeKind.Fun && m != ctor && !self.isDestructor(m) && !hasFlag(self.ast.flag(m), F_PRIV) {
+                if !self.isGenericFn(m) && self.exportableMethodSig(m, moduleName) { out.add(m) }
+            }
+            i = i + 1
+        }
+        ret out
+    }
+
     /// Emit the declaration of one `pub` class: constructor signature, fields
     /// (so the consumer regenerates a layout-identical struct) and bodyless
     /// methods (resolved against the library's exported symbols).
     fun sinterlibClass(out: StringBuilder, cls: i64, moduleName: str): i64 {
         val short = self.sinterlibShort(self.ast.text(cls), moduleName)
+        val owner = "pub class " + short
         val ctor = self.classCtor(cls)
         val fl = self.ast.flag(cls)
         var names = List<str>()
+        var layoutOk = true
+        // Base types are part of the layout contract.
+        val bases = self.splitArgs(self.ast.extOf(cls))
+        var bi: i64 = 0
+        while bi < bases.size() {
+            val b = bases.get(bi)
+            if self.exportTypeIsGeneric(b) {
+                layoutOk = false
+                self.exportGenericTypeDiag(cls, owner, "base type", b)
+            }
+            bi = bi + 1
+        }
         // Preserve value vs reference semantics: a `struct` is passed by value
         // (and has no `_del`), a `class` by pointer.  The consumer must pick
         // the same representation or the ABI would not match.
@@ -684,17 +814,38 @@ pub class CodeGen {
         if hasFlag(fl, F_DATA) { kw = "data class" }
         var head = "pub " + kw + " " + short
         if ctor >= 0 {
-            head = head + "(" + self.sinterlibParams(ctor) + ")"
             val pn = self.paramNodes(ctor)
             var pi: i64 = 0
-            while pi < pn.size() { names.add(self.ast.text(pn.get(pi))); pi = pi + 1 }
+            while pi < pn.size() {
+                val pt = self.ast.auxText(pn.get(pi))
+                if self.exportTypeIsGeneric(pt) {
+                    layoutOk = false
+                    self.exportGenericTypeDiag(cls, owner, "constructor parameter '" + self.ast.text(pn.get(pi)) + "' type", pt)
+                }
+                names.add(self.ast.text(pn.get(pi)))
+                pi = pi + 1
+            }
+            head = head + "(" + self.sinterlibParams(ctor, moduleName) + ")"
         }
-        out.append(head + " {\n")
         var k: i64 = 0
         while k < self.ast.size(cls) {
             val n = self.ast.child(cls, k)
             if self.ast.kind(n) == NodeKind.Field && names.indexOf(self.ast.text(n)) < 0 {
-                out.append("    var " + self.ast.text(n) + ": " + self.substType(self.ast.auxText(n)) + "\n")
+                val ft = self.ast.auxText(n)
+                if self.exportTypeIsGeneric(ft) {
+                    layoutOk = false
+                    self.exportGenericTypeDiag(cls, owner, "field '" + self.ast.text(n) + "' type", ft)
+                }
+            }
+            k = k + 1
+        }
+        if !layoutOk { ret 0 }
+        out.append(head + " {\n")
+        k = 0
+        while k < self.ast.size(cls) {
+            val n = self.ast.child(cls, k)
+            if self.ast.kind(n) == NodeKind.Field && names.indexOf(self.ast.text(n)) < 0 {
+                out.append("    var " + self.ast.text(n) + ": " + self.sinterlibType(self.ast.auxText(n), moduleName) + "\n")
             }
             k = k + 1
         }
@@ -702,16 +853,28 @@ pub class CodeGen {
         while k < self.ast.size(cls) {
             val m = self.ast.child(cls, k)
             if self.ast.kind(m) == NodeKind.Fun && m != ctor && !self.isDestructor(m) && !hasFlag(self.ast.flag(m), F_PRIV) {
+                val mowner = owner + " method " + self.ast.text(m)
+                if self.isGenericFn(m) {
+                    self.err(m, "error[E_EXPORT_GENERIC]: shared library export cannot expose generics: " + mowner + " declares type parameters; use a non-generic method, or define a named monomorphic alias in this module")
+                    k = k + 1
+                    continue
+                }
                 val rt = self.substType(self.ast.auxText(m))
-                var ok = self.exportableTypeIn(rt, moduleName)
+                var bad = false
+                if self.exportTypeIsGeneric(rt) {
+                    bad = self.exportGenericTypeDiag(m, mowner, "return type", rt)
+                }
                 val pn = self.paramNodes(m)
                 var pi: i64 = 0
                 while pi < pn.size() {
-                    if !self.exportableTypeIn(self.ast.auxText(pn.get(pi)), moduleName) { ok = false }
+                    val pt = self.substType(self.ast.auxText(pn.get(pi)))
+                    if self.exportTypeIsGeneric(pt) {
+                        bad = self.exportGenericTypeDiag(m, mowner, "parameter '" + self.ast.text(pn.get(pi)) + "' type", pt)
+                    }
                     pi = pi + 1
                 }
-                if ok {
-                    out.append("    pub fun " + self.ast.text(m) + "(" + self.sinterlibParams(m) + "): " + rt + "\n")
+                if !bad && self.exportableMethodSig(m, moduleName) {
+                    out.append("    pub fun " + self.ast.text(m) + "(" + self.sinterlibParams(m, moduleName) + "): " + self.sinterlibType(rt, moduleName) + "\n")
                 }
             }
             k = k + 1
@@ -720,25 +883,137 @@ pub class CodeGen {
         ret 1
     }
 
-    /// Emit a plain enum (`enum Color { Red, Green }`).  Enums with payloads
-    /// or explicit initialisers are skipped: reproducing their tagged-union
-    /// layout is not worth it, and the consumer can still use the library
-    /// through the free functions that take them.
-    fun sinterlibEnum(out: StringBuilder, en: i64, moduleName: str): i64 {
-        if self.classCtor(en) >= 0 { ret 0 }
-        var variants = ""
-        var k: i64 = 0
-        while k < self.ast.size(en) {
-            val v = self.ast.child(en, k)
-            if self.ast.kind(v) == NodeKind.Field {
-                if self.ast.size(v) > 0 { ret 0 }
-                if variants.length() > 0 { variants = variants + ", " }
-                variants = variants + self.ast.text(v)
-            }
-            k = k + 1
+    /// Case nodes of an enum, in declaration order.  Their index is the stable
+    /// tag value (`0, 1, 2, ...`); new cases may only be appended.
+    fun enumCaseNodes(en: i64): List<i64> {
+        val out = List<i64>()
+        var i: i64 = 0
+        while i < self.ast.size(en) {
+            val v = self.ast.child(en, i)
+            if self.ast.kind(v) == NodeKind.Field { out.add(v) }
+            i = i + 1
         }
-        if variants.length() == 0 { ret 0 }
-        out.append("\npub enum " + self.sinterlibShort(self.ast.text(en), moduleName) + " { " + variants + " }\n")
+        ret out
+    }
+
+    /// Member functions of an enum.  The parser stores them as top-level
+    /// extension functions with the enum as `extOf`, so they are found in
+    /// `fnodes` (declaration order) rather than as enum children.
+    fun enumMethodNodes(en: i64, moduleName: str): List<i64> {
+        val out = List<i64>()
+        val want = self.typeBase(self.ast.text(en))
+        var i: i64 = 0
+        while i < self.fnodes.size() {
+            val fn = self.fnodes.get(i)
+            if self.ast.moduleOf(fn) == moduleName && !hasFlag(self.ast.flag(fn), F_PRIV) {
+                val ext = self.typeBase(self.ast.extOf(fn))
+                if ext == want { out.add(fn) }
+            }
+            i = i + 1
+        }
+        ret out
+    }
+
+    /// Source literal text for a case initialiser; empty for expressions that
+    /// cannot be reproduced in a declaration-only module.
+    fun caseInitText(n: i64): str {
+        val k = self.ast.kind(n)
+        if k == NodeKind.IntLit { ret cloneText(self.ast.text(n)) }
+        if k == NodeKind.FloatLit { ret cloneText(self.ast.text(n)) }
+        if k == NodeKind.BoolLit { ret cloneText(self.ast.text(n)) }
+        if k == NodeKind.NullLit { ret "null" }
+        if k == NodeKind.StringLit { ret "\"" + self.ast.text(n) + "\"" }
+        ret ""
+    }
+
+    /// Source-level zero for a payload type, used when a case omits values.
+    fun sourceZero(t: str): str {
+        if t == "bool" { ret "false" }
+        if t == "str" { ret "\"\"" }
+        if t == "cstr" { ret "null" }
+        ret "0"
+    }
+
+    /// Emit an enum declaration.  Plain enums keep their case list; payload
+    /// enums (`enum Color(val r: u8, ...) { Red(255, 0, 0) }`) carry the
+    /// payload declaration and literal case values so the consumer rebuilds
+    /// the same tagged layout.
+    fun sinterlibEnum(out: StringBuilder, en: i64, moduleName: str): i64 {
+        val short = self.sinterlibShort(self.ast.text(en), moduleName)
+        val owner = "pub enum " + short
+        val ctor = self.classCtor(en)
+        val cases = self.enumCaseNodes(en)
+        if cases.size() == 0 { ret 0 }
+        var head = "\npub enum " + short
+        if ctor >= 0 {
+            head = head + "(" + self.sinterlibParams(ctor, moduleName) + ")"
+        }
+        // Layout-carrying payload types must be ABI-stable.
+        if ctor >= 0 {
+            val pn = self.paramNodes(ctor)
+            var pi: i64 = 0
+            while pi < pn.size() {
+                val pt = self.ast.auxText(pn.get(pi))
+                if self.exportTypeIsGeneric(pt) {
+                    self.exportGenericTypeDiag(en, owner, "payload field '" + self.ast.text(pn.get(pi)) + "' type", pt)
+                    ret 0
+                }
+                pi = pi + 1
+            }
+        }
+        out.append(head + " {\n")
+        var ci: i64 = 0
+        while ci < cases.size() {
+            val v = cases.get(ci)
+            var line = "    " + self.ast.text(v)
+            if ctor >= 0 {
+                val pn = self.paramNodes(ctor)
+                var args = ""
+                var ai: i64 = 0
+                var pi: i64 = 0
+                while pi < pn.size() {
+                    if pi > 0 { args = args + ", " }
+                    var lit = ""
+                    if ai < self.ast.size(v) {
+                        lit = self.caseInitText(self.ast.child(v, ai))
+                        ai = ai + 1
+                    }
+                    if lit.length() == 0 { lit = self.sourceZero(self.ast.auxText(pn.get(pi))) }
+                    args = args + lit
+                    pi = pi + 1
+                }
+                if pn.size() > 0 { line = line + "(" + args + ")" }
+            }
+            out.append(line + ",\n")
+            ci = ci + 1
+        }
+        val ms = self.enumMethodNodes(en, moduleName)
+        var mi: i64 = 0
+        while mi < ms.size() {
+            val m = ms.get(mi)
+            val mshort = self.sinterlibShort(self.ast.text(m), moduleName)
+            val mowner = owner + " method " + mshort
+            if self.isGenericFn(m) {
+                self.err(m, "error[E_EXPORT_GENERIC]: shared library export cannot expose generics: " + mowner + " declares type parameters; use a non-generic method, or define a named monomorphic alias in this module")
+                mi = mi + 1
+                continue
+            }
+            val rt = self.substType(self.ast.auxText(m))
+            var bad = false
+            if self.exportTypeIsGeneric(rt) { bad = self.exportGenericTypeDiag(m, mowner, "return type", rt) }
+            val pn = self.paramNodes(m)
+            var pi: i64 = 0
+            while pi < pn.size() {
+                val pt = self.substType(self.ast.auxText(pn.get(pi)))
+                if self.exportTypeIsGeneric(pt) { bad = self.exportGenericTypeDiag(m, mowner, "parameter '" + self.ast.text(pn.get(pi)) + "' type", pt) }
+                pi = pi + 1
+            }
+            if !bad && self.exportableMethodSig(m, moduleName) {
+                out.append("    pub fun " + mshort + "(" + self.sinterlibParams(m, moduleName) + "): " + self.sinterlibType(rt, moduleName) + "\n")
+            }
+            mi = mi + 1
+        }
+        out.append("}\n")
         ret 1
     }
 
@@ -761,9 +1036,17 @@ pub class CodeGen {
         var ci: i64 = 0
         while ci < self.classes.size() {
             val cls = self.classes.get(ci)
-            if self.ast.moduleOf(cls) == moduleName && self.ast.auxText(cls).length() == 0 && hasFlag(self.ast.flag(cls), F_PUB) {
-                out.append("\n")
-                count = count + self.sinterlibClass(out, cls, moduleName)
+            if self.ast.moduleOf(cls) == moduleName && hasFlag(self.ast.flag(cls), F_PUB) {
+                if self.ast.auxText(cls).length() == 0 {
+                    out.append("\n")
+                    count = count + self.sinterlibClass(out, cls, moduleName)
+                } else if self.classTemplateHasUnboundParams(cls) {
+                    // `pub class Box<T>` would expose a different struct for
+                    // every instantiation; the ABI must stay monomorphic.
+                    self.err(cls, "error[E_EXPORT_GENERIC]: shared library export cannot expose generics: pub class " + self.sinterlibShort(self.ast.text(cls), moduleName) + " declares type parameters; use a non-generic class, or define a named monomorphic alias in this module and export that")
+                }
+                // A concrete specialisation (`specialize Box<i64>`) stays
+                // compiler-internal and is silently omitted, as before.
             }
             ci = ci + 1
         }
@@ -779,40 +1062,366 @@ pub class CodeGen {
         var i: i64 = 0
         while i < self.fnodes.size() {
             val fn = self.fnodes.get(i)
-            if self.exportableFn(fn, moduleName) {
-                var name = cloneText(self.ast.text(fn))
-                // Function names are module-qualified (`mylib_add`); the
-                // manifest exposes the plain name (`add`).
-                if name.length() > prefix.length() {
-                    if name.startsWith(prefix) {
-                        name = name.substring(prefix.length(), name.length())
-                    }
+            // Enum/extension methods travel with their receiver type; exporting
+            // them again as free functions would declare a callable the library
+            // does not provide.
+            if self.ast.moduleOf(fn) != moduleName || self.ast.extOf(fn).length() > 0 {
+                i = i + 1
+                continue
+            }
+            if !hasFlag(self.ast.flag(fn), F_PUB) {
+                i = i + 1
+                continue
+            }
+            var name = cloneText(self.ast.text(fn))
+            // Function names are module-qualified (`mylib_add`); the
+            // manifest exposes the plain name (`add`).
+            if name.length() > prefix.length() {
+                if name.startsWith(prefix) {
+                    name = name.substring(prefix.length(), name.length())
                 }
-                val ret = self.substType(self.fret.get(i))
-                val pnodes = self.paramNodes(fn)
-                var ok = true
-                if name == "main" { ok = false }
-                if name == "~" { ok = false }
-                if !self.exportableTypeIn(ret, moduleName) { ok = false }
-                var ps = ""
+            }
+            val owner = "pub fun " + name
+            val ret = self.substType(self.fret.get(i))
+            val pnodes = self.paramNodes(fn)
+            // Export-time generic gate: declarations with their own type
+            // parameters, and signatures naming a generic application, are
+            // rejected with a layer-specific diagnostic instead of being
+            // silently dropped.
+            if self.isGenericFn(fn) {
+                val tps = self.fnTypeParamNames(fn)
+                var reported = false
+                if self.typeNamesParam(ret, tps) {
+                    reported = self.exportGenericTypeDiag(fn, owner, "return type", ret)
+                }
                 var pi: i64 = 0
                 while pi < pnodes.size() {
                     val pt = self.substType(self.ast.auxText(pnodes.get(pi)))
-                    if !self.exportableTypeIn(pt, moduleName) { ok = false }
-                    if pi > 0 { ps = ps + ", " }
-                    ps = ps + "a" + fromInt(pi) + ": " + pt
+                    if self.typeNamesParam(pt, tps) {
+                        reported = self.exportGenericTypeDiag(fn, owner, "parameter '" + self.ast.text(pnodes.get(pi)) + "' type", pt)
+                    }
                     pi = pi + 1
                 }
-                if ok {
-                    out.append("\nbind C fun " + name + "[" + self.fnCName(fn) + "](" + ps + "): " + ret + "\n")
-                    count = count + 1
+                if !reported {
+                    self.err(fn, "error[E_EXPORT_GENERIC]: shared library export cannot expose generics: " + owner + " declares type parameters; use a non-generic function, or define a named monomorphic alias in this module and export that")
                 }
+                i = i + 1
+                continue
+            }
+            if !self.exportableFn(fn, moduleName) {
+                i = i + 1
+                continue
+            }
+            var ok = true
+            if name == "main" { ok = false }
+            if name == "~" { ok = false }
+            if self.exportTypeIsGeneric(ret) {
+                ok = false
+                self.exportGenericTypeDiag(fn, owner, "return type", ret)
+            }
+            var ps = ""
+            var pi: i64 = 0
+            while pi < pnodes.size() {
+                val pt = self.substType(self.ast.auxText(pnodes.get(pi)))
+                if self.exportTypeIsGeneric(pt) {
+                    ok = false
+                    self.exportGenericTypeDiag(fn, owner, "parameter '" + self.ast.text(pnodes.get(pi)) + "' type", pt)
+                }
+                if !self.exportableTypeIn(pt, moduleName) { ok = false }
+                if pi > 0 { ps = ps + ", " }
+                ps = ps + "a" + fromInt(pi) + ": " + self.sinterlibType(pt, moduleName)
+                pi = pi + 1
+            }
+            if ok && self.exportableTypeIn(ret, moduleName) {
+                out.append("\nbind C fun " + name + "[" + self.fnCName(fn) + "](" + ps + "): " + self.sinterlibType(ret, moduleName) + "\n")
+                count = count + 1
             }
             i = i + 1
         }
         // A library needs an entry into its public API: with nothing exported,
         // there is no `.sinterlib` to publish at all.
         if count == 0 { ret "" }
+        ret out.toString()
+    }
+
+    /// Uppercase, underscore-separated C identifier/macro fragment.
+    fun abiUpper(s: str): str {
+        var out = ""
+        var i: i64 = 0
+        while i < s.length() {
+            val c = s.at(i)
+            var alnum = false
+            if c >= 48 && c <= 57 { alnum = true }
+            if c >= 65 && c <= 90 { alnum = true }
+            if c >= 97 && c <= 122 { alnum = true }
+            if alnum {
+                out = out + s.substring(i, i + 1).uppercase()
+            } else {
+                out = out + "_"
+            }
+            i = i + 1
+        }
+        ret out
+    }
+
+    /// C parameter list (`int32_t x, sinter_string name`) for an AST node's
+    /// parameters.  `selfType` adds a leading receiver when non-empty.
+    fun abiCParams(fn: i64, selfType: str): str {
+        var ps = ""
+        if selfType.length() > 0 { ps = selfType + " self" }
+        val pn = self.paramNodes(fn)
+        var i: i64 = 0
+        while i < pn.size() {
+            if ps.length() > 0 { ps = ps + ", " }
+            ps = ps + self.resolveType(self.ast.auxText(pn.get(i))) + " " + self.ast.text(pn.get(i))
+            i = i + 1
+        }
+        if ps.length() == 0 { ps = "void" }
+        ret ps
+    }
+
+    /// Call argument list for an ABI wrapper (`self, x, y`).
+    fun abiCallArgs(fn: i64, withSelf: bool): str {
+        var args = ""
+        if withSelf { args = "self" }
+        val pn = self.paramNodes(fn)
+        var i: i64 = 0
+        while i < pn.size() {
+            if args.length() > 0 { args = args + ", " }
+            args = args + self.ast.text(pn.get(i))
+            i = i + 1
+        }
+        ret args
+    }
+
+    /// True when a class participates in the stable ABI header: public,
+    /// non-generic and declared by the library's entry module.
+    fun isAbiClass(cls: i64, moduleName: str): bool {
+        if self.ast.moduleOf(cls) != moduleName { ret false }
+        if !hasFlag(self.ast.flag(cls), F_PUB) { ret false }
+        ret self.ast.auxText(cls).length() == 0
+    }
+
+    fun isAbiEnum(en: i64, moduleName: str): bool {
+        ret self.ast.moduleOf(en) == moduleName && hasFlag(self.ast.flag(en), F_PUB)
+    }
+
+    /// Self-contained C header for the stable shared-library ABI.
+    ///
+    /// Everything here is emitted only for `artifact = "shared"`; ordinary
+    /// executables and compiler bootstrap stages never see this file.
+    pub fun exportedAbiHeader(moduleName: str): str {
+        val out = StringBuilder()
+        val mod = self.sanitizeMod(moduleName)
+        val up = self.abiUpper(mod)
+        out.append("/* Stable C ABI for Sinter shared library '" + moduleName + "' - generated by sinter. */\n")
+        out.append("#ifndef SINTER_ABI_" + up + "_H\n#define SINTER_ABI_" + up + "_H\n\n")
+        out.append("#include \"sinter_" + mod + ".h\"\n\n")
+        out.append("#define SINTER_" + up + "_ABI_VERSION 1\n")
+        out.append("/* String ABI: `str` is `sinter_string` passed by value (data,len,cap,owned); */\n")
+        out.append("/* `cstr` is a NUL-terminated `const char*` valid only for the call.          */\n")
+        out.append("/* Class layout: fields in declaration order, then `uint8_t __destroyed`;   */\n")
+        out.append("/* natural C alignment.  `_del` is idempotent and must be used by C callers. */\n")
+        out.append("typedef void (*sinter_abi_fn)(void);\n\n")
+        // Classes: stable method ordinals and method tables.
+        var ci: i64 = 0
+        while ci < self.classes.size() {
+            val cls = self.classes.get(ci)
+            if self.isAbiClass(cls, moduleName) {
+                val cn = self.classCName(self.ast.text(cls))
+                val iface = hasFlag(self.ast.flag(cls), F_INTERFACE)
+                val ms = self.exportMethodNodes(cls, moduleName)
+                if ms.size() > 0 {
+                    out.append("/* " + cn + ": method ordinals follow declaration order. */\n")
+                    out.append("enum " + cn + "__method {\n")
+                    var mi: i64 = 0
+                    while mi < ms.size() {
+                        val m = ms.get(mi)
+                        out.append("    " + cn + "__method_" + self.methodCName(m) + " = " + fromInt(mi) + ",\n")
+                        mi = mi + 1
+                    }
+                    out.append("};\n")
+                    out.append("extern const char* " + cn + "__method_names[];\n")
+                    // An interface has no method bodies of its own; its slots
+                    // are consumed through the vtable installed by implementors.
+                    if !iface {
+                        out.append("extern sinter_abi_fn " + cn + "__methods[];\n")
+                    }
+                    out.append("\n")
+                }
+            }
+            ci = ci + 1
+        }
+        // Enums: fixed tag values, case-name table and typed helpers.
+        ci = 0
+        while ci < self.enums.size() {
+            val en = self.enums.get(ci)
+            if self.isAbiEnum(en, moduleName) {
+                val cn = self.ast.text(en)
+                val short = self.sinterlibShort(cn, moduleName)
+                val macro = "SINTER_" + up + "_" + self.abiUpper(short)
+                val ctor = self.classCtor(en)
+                val cases = self.enumCaseNodes(en)
+                if ctor >= 0 {
+                    val pn = self.paramNodes(ctor)
+                    if pn.size() > 0 {
+                        out.append("typedef struct " + cn + "_payload {\n")
+                        var pi: i64 = 0
+                        while pi < pn.size() {
+                            out.append("    " + self.resolveType(self.ast.auxText(pn.get(pi))) + " " + self.ast.text(pn.get(pi)) + ";\n")
+                            pi = pi + 1
+                        }
+                        out.append("} " + cn + "_payload;\n\n")
+                    }
+                    var xi: i64 = 0
+                    while xi < cases.size() {
+                        out.append("#define " + macro + "_" + self.abiUpper(self.ast.text(cases.get(xi))) + " " + fromInt(xi) + "\n")
+                        xi = xi + 1
+                    }
+                    out.append("\n")
+                    xi = 0
+                    while xi < cases.size() {
+                        val v = cases.get(xi)
+                        out.append(cn + " " + cn + "_make_" + self.ast.text(v) + "(" + self.abiCParams(ctor, "") + ");\n")
+                        out.append("uint8_t " + cn + "_is_" + self.ast.text(v) + "(" + cn + " v);\n")
+                        if pn.size() > 0 {
+                            out.append(cn + "_payload " + cn + "_as_" + self.ast.text(v) + "(" + cn + " v);\n")
+                        }
+                        xi = xi + 1
+                    }
+                    out.append("void " + cn + "_dispose(" + cn + " v);\n\n")
+                } else {
+                    var xi: i64 = 0
+                    while xi < cases.size() {
+                        out.append("#define " + macro + "_" + self.abiUpper(self.ast.text(cases.get(xi))) + " " + fromInt(xi) + "\n")
+                        xi = xi + 1
+                    }
+                    out.append("\n")
+                }
+                out.append("extern const char* " + cn + "__case_names[];\n\n")
+                val ms = self.enumMethodNodes(en, moduleName)
+                var mi: i64 = 0
+                while mi < ms.size() {
+                    val m = ms.get(mi)
+                    var rt = self.ast.auxText(m)
+                    if rt.length() == 0 { rt = "void" }
+                    val selfType = if self.isStatic(m) { "" } else { cn }
+                    out.append(self.resolveType(rt) + " " + cn + "_" + self.sinterlibShort(self.ast.text(m), moduleName) + "(" + self.abiCParams(m, selfType) + ");\n")
+                    mi = mi + 1
+                }
+                if ms.size() > 0 { out.append("\n") }
+            }
+            ci = ci + 1
+        }
+        out.append("#endif /* SINTER_ABI_" + up + "_H */\n")
+        ret out.toString()
+    }
+
+    /// C definitions for the stable ABI helpers declared by
+    /// `exportedAbiHeader`: method tables, per-case constructors, tag tests,
+    /// payload accessors and enum method wrappers.
+    pub fun exportedAbiSource(moduleName: str): str {
+        val out = StringBuilder()
+        val mod = self.sanitizeMod(moduleName)
+        out.append("/* Stable C ABI helpers for Sinter shared library '" + moduleName + "' - generated by sinter. */\n")
+        out.append("#include \"sinter_" + mod + "_abi.h\"\n\n")
+        var ci: i64 = 0
+        while ci < self.classes.size() {
+            val cls = self.classes.get(ci)
+            if self.isAbiClass(cls, moduleName) {
+                val cn = self.classCName(self.ast.text(cls))
+                val iface = hasFlag(self.ast.flag(cls), F_INTERFACE)
+                val ms = self.exportMethodNodes(cls, moduleName)
+                if ms.size() > 0 {
+                    out.append("const char* " + cn + "__method_names[] = {")
+                    var mi: i64 = 0
+                    while mi < ms.size() {
+                        if mi > 0 { out.append(", ") }
+                        out.append("\"" + self.methodCName(ms.get(mi)) + "\"")
+                        mi = mi + 1
+                    }
+                    out.append(", 0};\n")
+                    if !iface {
+                        out.append("sinter_abi_fn " + cn + "__methods[] = {")
+                        mi = 0
+                        while mi < ms.size() {
+                            if mi > 0 { out.append(", ") }
+                            out.append("(sinter_abi_fn)&" + cn + "_" + self.methodCName(ms.get(mi)))
+                            mi = mi + 1
+                        }
+                        out.append(", 0};\n")
+                    }
+                    out.append("\n")
+                }
+            }
+            ci = ci + 1
+        }
+        ci = 0
+        while ci < self.enums.size() {
+            val en = self.enums.get(ci)
+            if self.isAbiEnum(en, moduleName) {
+                val cn = self.ast.text(en)
+                val ctor = self.classCtor(en)
+                val cases = self.enumCaseNodes(en)
+                if ctor >= 0 {
+                    val pn = self.paramNodes(ctor)
+                    var xi: i64 = 0
+                    while xi < cases.size() {
+                        val v = cases.get(xi)
+                        out.append(cn + " " + cn + "_make_" + self.ast.text(v) + "(" + self.abiCParams(ctor, "") + ") {\n")
+                        out.append("    " + cn + " v = {0};\n")
+                        out.append("    v.tag = " + fromInt(xi) + ";\n")
+                        var pi: i64 = 0
+                        while pi < pn.size() {
+                            out.append("    v." + self.ast.text(pn.get(pi)) + " = " + self.ast.text(pn.get(pi)) + ";\n")
+                            pi = pi + 1
+                        }
+                        out.append("    return v;\n}\n")
+                        out.append("uint8_t " + cn + "_is_" + self.ast.text(v) + "(" + cn + " v) {\n")
+                        out.append("    return (uint8_t)(v.tag == " + fromInt(xi) + ");\n}\n")
+                        if pn.size() > 0 {
+                            out.append(cn + "_payload " + cn + "_as_" + self.ast.text(v) + "(" + cn + " v) {\n")
+                            out.append("    " + cn + "_payload p;\n")
+                            pi = 0
+                            while pi < pn.size() {
+                                out.append("    p." + self.ast.text(pn.get(pi)) + " = v." + self.ast.text(pn.get(pi)) + ";\n")
+                                pi = pi + 1
+                            }
+                            out.append("    return p;\n}\n")
+                        }
+                        xi = xi + 1
+                    }
+                    out.append("void " + cn + "_dispose(" + cn + " v) {\n")
+                    var hasClean = false
+                    var pi: i64 = 0
+                    while pi < pn.size() {
+                        if self.resolveType(self.ast.auxText(pn.get(pi))) == "sinter_string" {
+                            out.append("    sinter_string_free(v." + self.ast.text(pn.get(pi)) + ");\n")
+                            hasClean = true
+                        }
+                        pi = pi + 1
+                    }
+                    if !hasClean { out.append("    (void)v;\n") }
+                    out.append("}\n\n")
+                }
+                val ms = self.enumMethodNodes(en, moduleName)
+                var mi: i64 = 0
+                while mi < ms.size() {
+                    val m = ms.get(mi)
+                    var rt = self.ast.auxText(m)
+                    if rt.length() == 0 { rt = "void" }
+                    val selfType = if self.isStatic(m) { "" } else { cn }
+                    out.append(self.resolveType(rt) + " " + cn + "_" + self.sinterlibShort(self.ast.text(m), moduleName) + "(" + self.abiCParams(m, selfType) + ") {\n")
+                    var call = self.fnCName(m) + "(" + self.abiCallArgs(m, !self.isStatic(m)) + ");\n"
+                    if self.resolveType(rt) == "void" { out.append("    " + call) }
+                    else { out.append("    return " + call) }
+                    out.append("}\n")
+                    mi = mi + 1
+                }
+                if ms.size() > 0 { out.append("\n") }
+            }
+            ci = ci + 1
+        }
         ret out.toString()
     }
 
@@ -859,7 +1468,7 @@ pub class CodeGen {
         while i < self.enums.size() {
             val en = self.enums.get(i)
             if self.classCtor(en) >= 0 {
-                self.addFwd(out, cloneText(self.ast.text(en)), true)
+                self.addFwd(out, cloneText(self.ast.text(en)), true, true)
             } else {
                 // A plain enum is `typedef enum`, not a struct tag.
                 self.addFwd(out, cloneText(self.ast.text(en)), false)
@@ -915,12 +1524,14 @@ pub class CodeGen {
         ret false
     }
 
-    fun addFwd(out: List<str>, cn: str, refType: bool): void {
+    fun addFwd(out: List<str>, cn: str, refType: bool, valueEnum: bool = false): void {
         if cn.length() == 0 { ret }
         if refType {
             val t = "typedef struct " + cn + " " + cn + ";"
             if out.indexOf(t) < 0 { out.add(t) }
-            val p = "sinter_string " + cn + "__to_str(" + cn + "* self);"
+            var p = "sinter_string " + cn + "__to_str(" + cn + "* self);"
+            // Payload enums are value structs: `__to_str` takes them by value.
+            if valueEnum { p = "sinter_string " + cn + "__to_str(" + cn + " v);" }
             if out.indexOf(p) < 0 { out.add(p) }
         } else {
             // A plain enum cannot be forward declared in C99: its definition

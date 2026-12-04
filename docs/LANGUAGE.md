@@ -341,7 +341,8 @@ class Vec(val x: i64) {
 - **运算符重载**：`operator fun` 提供 `plus` / `minus` / `times` / `div` / `rem` / `equals` 等命名，用于类成员与 `ext fun`。
 - **空安全**：`T?` 与 `?.` 短路成员访问、`!!` 解包；`del` 后的重复删除与局部指针逃逸会被诊断。
 - **值 / 引用语义分离**：`struct` 按值（栈上赋值、`.` 成员访问、无 RAII 删除），`class` 按引用（堆分配、`->` 成员访问、RAII）。
-- **枚举成员**：`enum` 可继承类型并声明 `(val name: String)` 形式的字段与成员函数，可像结构体一样使用。
+- **枚举成员**：`enum` 可继承类型并声明 `(val name: String)` 形式的字段与成员函数，可像结构体一样使用；`artifact = "shared"` 时可带载荷导出到 `.sinterlib`（tag 按 case 声明顺序固定，新 case 只能追加）。
+- **动态库边界**：泛型仍是语言特性，单态化在 codegen 内完成；但泛型声明与 `Box<i32>` 这类泛型实例不能出现在共享库的 `.sinterlib` 导出表中，导出阶段报 `E_EXPORT_GENERIC`。
 - 整数字面量支持 `0x` / `0b` / `0o`、`_` 分隔符和 `i8..i128` / `u8..u128` 类型后缀。
 
 仍未实现：

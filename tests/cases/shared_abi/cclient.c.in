@@ -1,0 +1,36 @@
+#include "sinter_shabi_abi.h"
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    shabi_point* p = shabi_point_new(3, 4);
+    if (!p || p->x != 3 || p->y != 4) return 1;
+    if (shabi_point_sum(p) != 7) return 2;
+    if (((int32_t (*)(shabi_point*))shabi_point__methods[0])(p) != 7) return 3;
+    if (shabi_point__methods[1] == 0) return 4;
+    shabi_point_del(p);
+    shabi_point_del(p); /* idempotent: must not double free */
+
+    shabi_buffer b = shabi_buffer_new(1, 16);
+    if (shabi_buffer_capacity(&b) != 16) return 5;
+
+    shabi_Color c = shabi_Color_make_Red(10, 20, 30);
+    if (c.tag != SINTER_SHABI_COLOR_RED) return 6;
+    if (c.r != 10 || c.g != 20 || c.b != 30) return 7;
+    if (!shabi_Color_is_Red(c) || shabi_Color_is_Green(c)) return 8;
+    if (strcmp(shabi_Color__case_names[0], "Red") != 0) return 9;
+    shabi_Color_payload pl = shabi_Color_as_Red(c);
+    if (pl.r != 10 || pl.g != 20 || pl.b != 30) return 10;
+    if (shabi_Color_luminance(c) != 60) return 11;
+    shabi_Color a = shabi_Color_make_Blue(1, 2, 3);
+    if (a.tag != SINTER_SHABI_COLOR_BLUE) return 12;
+    shabi_Color_dispose(c);
+    shabi_Color_dispose(a);
+
+    sinter_string s = sh_shabi_hello(sinter_string_from_cstr("world"));
+    int ok = strcmp(sinter_string_to_cstr(s), "hello, world") == 0;
+    sinter_string_free(s);
+    if (!ok) return 13;
+    puts("C ABI OK");
+    return 0;
+}

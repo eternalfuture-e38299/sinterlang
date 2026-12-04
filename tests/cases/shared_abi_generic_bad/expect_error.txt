@@ -1,0 +1,5 @@
+E_EXPORT_GENERIC
+pub class Box
+pub fun f
+pub fun make
+Box<i32>

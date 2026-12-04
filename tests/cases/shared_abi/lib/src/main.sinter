@@ -1,0 +1,21 @@
+module shabi
+
+pub class Point(val x: i32, val y: i32) {
+    pub fun sum(): i32 => self.x + self.y
+    pub fun scale(k: i32): i32 => (self.x + self.y) * k
+}
+
+pub struct Buffer(val kind: i32, val size: i32) {
+    pub fun capacity(): i32 => self.size
+}
+
+pub enum Color(val r: u8, val g: u8, val b: u8) {
+    Red(255, 0, 0),
+    Green(0, 255, 0),
+    Blue(0, 0, 255),
+    pub fun luminance(): i32 => (self.r as i32) + (self.g as i32) + (self.b as i32)
+}
+
+pub fun make_point(x: i32, y: i32): Point => Point(x, y)
+
+pub fun hello(name: str): str => "hello, " + name

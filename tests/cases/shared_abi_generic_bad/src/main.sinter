@@ -1,0 +1,9 @@
+module shared_abi_generic_bad
+
+pub class Box<T>(val value: T) {
+    pub fun get(): T => self.value
+}
+
+pub fun f<T>(v: T): T => v
+
+pub fun make(): Box<i32> => Box<i32>(1)

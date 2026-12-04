@@ -1246,9 +1246,14 @@ pub class Parser {
             self.skipNewlines()
             if self.atText("}") { break }
             if self.atText(",") || self.atText(";") { self.advance(); continue }
+            // Enum members may carry the same modifiers as ordinary functions
+            // (`pub fun`, `static fun`, ...).  Consume them before deciding
+            // whether this is a member function or a case, so `pub` is not
+            // mis-parsed as a case name.
+            val mflags = self.modifierFlags()
             if self.atWord("fun") {
                 self.advance()
-                val fn = self.parseFun(F_EXT)
+                val fn = self.parseFun(F_EXT + mflags)
                 self.ast.setExt(fn, self.ast.text(node))
                 self.ast.addChild(parent, fn)
                 continue

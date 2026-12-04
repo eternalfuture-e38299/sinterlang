@@ -190,6 +190,15 @@ check_one() {
             return
         fi
     fi
+    # Extra checks that need the built artifacts (e.g. a shared library's
+    # `.sinterlib` and stable ABI header must be consumable independently).
+    if [ -f "$dir/abi_check.sh" ]; then
+        if ! ( cd "$dir" && SINTER="$SINTER" CC="$CC" sh ./abi_check.sh ) >>"$log" 2>&1; then
+            note "FAIL" "$cname: abi_check.sh 失败（$log）"
+            fail=$((fail + 1))
+            return
+        fi
+    fi
     note "PASS" "$cname"
     pass=$((pass + 1))
 }
