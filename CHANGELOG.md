@@ -14,6 +14,8 @@
   `tests/check_sinter_lsp.sh` 覆盖 13 项能力。
 - **网站更新**：Playground 新增 16 个示例（覆盖要求的 12 类），新增 `learn/` 学习路径，
   WASM 使用 1.2.0 编译器重建。
+- **发布产物**：13 个平台/架构的完整工具链 zip 与 `build/SHA256SUMS`；每个包含
+  `sinter`、`sinterd`、`sinter-lsp`、`install.sh` 和离线 `packages/std`。
 
 #### Changed
 
@@ -325,6 +327,9 @@
   by `tests/check_sinter_lsp.sh`.
 - **Website**: 16 Playground examples (covering the required 12), a graded `learn/` path, and a WASM
   build produced with the 1.2.0 compiler.
+- **Release artifacts**: complete toolchain zips for 13 platform/architecture targets plus
+  `build/SHA256SUMS`; each bundle contains `sinter`, `sinterd`, `sinter-lsp`, `install.sh`, and
+  an offline `packages/std`.
 
 #### Changed
 
