@@ -177,15 +177,15 @@ pub fun alsoValue<T>(v: T, f: (T) -> void): T {
 }
 
 /// Kotlin `takeIf`: return the value when `pred` holds, otherwise blank.
-pub fun takeIf<T>(v: T, pred: (T) -> bool): T {
-    if pred(v) { ret v }
-    ret sinter_gen_blank()
+pub fun takeIf<T>(v: T, pred: (T) -> bool): T => when (pred(v)) {
+    true => v
+    else => sinter_gen_blank()
 }
 
 /// Kotlin `takeUnless`: inverse of `takeIf`.
-pub fun takeUnless<T>(v: T, pred: (T) -> bool): T {
-    if !pred(v) { ret v }
-    ret sinter_gen_blank()
+pub fun takeUnless<T>(v: T, pred: (T) -> bool): T => when (pred(v)) {
+    false => v
+    else => sinter_gen_blank()
 }
 
 
