@@ -5,6 +5,46 @@
 
 ## 中文
 
+### [1.1.1] - 2026-12-04
+
+#### Added
+
+- **语法扩展 v2（已落地子集）**：`if::not`、`if::compilation`、`if::not::compilation`、
+  `when::compilation`、可展开的 `while::compilation` + `emit`。
+- **编译期阶段**：在 `sem` 之后、`codegen` 之前新增 `transformProgram`，负责编译期剪枝、
+  `@static_assert` / `@compile_error`、`@reverse` 与弃用诊断。
+- **注解**：`@deprecated`（含 `@allow_deprecated` 与 `W_DEPRECATED`）、`@reverse`、
+  `@inline` / `@noinline`、`@must_use`、`@export` / `@link_name`、`@packed`、
+  `@align`、`@threadlocal`、`@atomic`、`@section`、`@used` / `@weak`、
+  `@constructor` / `@destructor`、`@derive`、`@ct_only`。
+- **语句/表达式糖**：`defer` / `errdefer`、标签 `break` / `continue`、`match`
+  （含范围、`_`、守卫与类解构）、`f"..."` / `fmt"..."`、`??` / `??=`、`..=`。
+- 文档 [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md)，以及 `features` / `deprecated` /
+  `compile_error_bad` / `static_assert_bad` / `reverse_bad` 回归用例；
+  `tests/check.sh` 新增可选 `expect_warn.txt` 告警断言。
+- **P0 落地**：`@pre` / `@post` / `@invariant` 生成契约检查；
+  `@tailcall` / `@stack` / `@arena` 明确报 `E_NOT_IMPLEMENTED`；
+  `@unroll` / `@simd` 生成 pragma；`@derive` 五项全部生效，不支持字段报
+  `E_DERIVE_UNSUPPORTED`；f-string 宽度/精度/进制生效；
+  `@comptime fun` 报 `W_COMPTIME_RUNTIME`；try 内不安全 `defer` 报
+  `W_DEFER_EXC`；LSP hover/completion 增加 deprecated 标记。
+- **v3 落地子集**：`if` / `when` / `try` 表达式、尾 lambda + 隐式 `it`、
+  `let` 解构、`with` 块、`downTo` / `step` 范围、`apply` / `also` / `run` /
+  `let` / `takeIf` / `takeUnless`、`typealias`、`::fn` / `Type::member` 函数引用、
+  `@cfg`、`use ... as` / `.{...}` / `.*` 与属性访问器。语义补全包括私有方法跳过
+  `@invariant`、`@post` 覆盖所有返回形式、`@derive(Hash|Ord)`、
+  `@rt_only` CTFE 报 `E_CT_IMPURE`、`@unroll` 常量校验、MSVC `@simd` 守卫、
+  f-string `E_FMT` 分界、命名参数重复/未知诊断、函数内 `embed C` 局部变量映射。
+  `inline fun`、`break value`、委托属性、扩展属性、联合类型与指针糖仍待后续。
+- **v3 验证结果**：`tests/check.sh` **94/94 PASS**；`tests/check_sinter.sh` **19/19 PASS**
+  （stage2/stage3 生成 C 逐字节一致）；`tests/check_sinter_lsp.sh` PASS；
+  `langfix` / `modern` / `sugar` 新旧编译器生成 C 一致（仅 `compile-cache.txt` 元数据不同）。
+- **本轮明确跳过**：`inline fun`（调用点内联与 defer 展开需重写控制流）、
+  `break value`（标签块 goto 降级）、委托属性、扩展属性、联合类型 + smart cast
+  （需改类型系统）、`@unroll` 非字面量常量、指针糖。以上语法解析后报
+  `E_NOT_IMPLEMENTED`，诊断码见 `EXTENSIONS.md` 第 5 节，不会静默忽略；
+  后续完成后需重新跑完整回归与自举固定点。
+
 ### [1.1.0] - 2026-11-29
 
 #### Added
@@ -249,6 +289,46 @@
 ---
 
 ## English
+
+### [1.1.1] - 2026-12-04
+
+#### Added
+
+- **Syntax extensions v2 (implemented subset)**: `if::not`, `if::compilation`,
+  `if::not::compilation`, `when::compilation`, and expandable
+  `while::compilation` + `emit`.
+- **Compile-time stage**: `transformProgram` runs after `sem` and before
+  `codegen`, handling compile-time pruning, `@static_assert` /
+  `@compile_error`, `@reverse`, and deprecation diagnostics.
+- **Annotations**: `@deprecated` (with `@allow_deprecated` and
+  `W_DEPRECATED`), `@reverse`, `@inline` / `@noinline`, `@must_use`,
+  `@export` / `@link_name`, `@packed`, `@align`, `@threadlocal`, `@atomic`,
+  `@section`, `@used` / `@weak`, `@constructor` / `@destructor`, `@derive`,
+  `@ct_only`.
+- **Statement/expression sugar**: `defer` / `errdefer`, labeled
+  `break` / `continue`, `match` (ranges, `_`, guards and class
+  destructuring), `f"..."` / `fmt"..."`, `??` / `??=`, `..=`.
+- Documentation in [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md) and regression
+  cases `features` / `deprecated` / `compile_error_bad` / `static_assert_bad` /
+  `reverse_bad`; `tests/check.sh` now supports an optional `expect_warn.txt`.
+- **P0 follow-up**: `@pre` / `@post` / `@invariant` emit runtime checks;
+  `@tailcall` / `@stack` / `@arena` report `E_NOT_IMPLEMENTED`;
+  `@unroll` / `@simd` emit pragmas; `@derive` all five modes work and
+  unsupported fields report `E_DERIVE_UNSUPPORTED`; f-string width/precision/base use
+  `snprintf`; `@comptime fun` reports `W_COMPTIME_RUNTIME`; unsafe `defer`
+  in a try block reports `W_DEFER_EXC`; LSP hover/completion mark deprecated
+  symbols.
+- **v3 implemented subset**: `if` / `when` / `try` expressions, trailing
+  lambda with implicit `it`, `let` destructuring, `with` blocks,
+  `downTo` / `step` ranges, `apply` / `also` / `run` / `let` / `takeIf` /
+  `takeUnless`, `typealias`, `::fn` / `Type::member` references, `@cfg`,
+  `use ... as` / `.{...}` / `.*`, and property accessors. Semantic fixes cover
+  private-method `@invariant` suppression, `@post` on every return form,
+  `@derive(Hash|Ord)`, `@rt_only` CTFE `E_CT_IMPURE`, `@unroll` constant
+  validation, MSVC `@simd` guard, f-string `E_FMT`, named-argument duplicate /
+  unknown diagnostics, and function-level `embed C` local mapping.
+  `inline fun`, `break value`, delegated/extension properties, union types, and
+  pointer sugar remain future work.
 
 ### [1.1.0] - 2026-11-29
 

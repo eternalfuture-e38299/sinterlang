@@ -76,7 +76,8 @@ Playground 运行的是**真正的编译器**，并提供 13 个平台的预编�
 | Android / Termux | x86_64 | `android.x64.zip` | 模拟器 |
 | Android / Termux | x86 | `android.x86.zip` | 旧模拟器 |
 
-校验：同目录的 `SHA256SUMS` 可用 `sha256sum -c SHA256SUMS` 验证。
+校验：同目录的 `SHA256SUMS` 可用 `sha256sum -c SHA256SUMS` 验证。完整哈希见
+`SHA256SUMS`，下表仅展示前缀。
 
 实际产物体积（1.1.0）：
 
@@ -224,7 +225,7 @@ Each archive contains `sinter`, `sinterd`, `sinter-lsp`, `install.sh`, `packages
 | Android / Termux | x86 | `android.x86.zip` | older emulators |
 
 Verify with the `SHA256SUMS` file shipped beside the archives:
-`sha256sum -c SHA256SUMS`.
+`sha256sum -c SHA256SUMS`. Full hashes are in `SHA256SUMS`; the table shows prefixes only.
 
 Actual artifact sizes (1.1.0):
 

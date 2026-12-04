@@ -94,7 +94,7 @@ CC=clang sh tests/check_sinter.sh "$BIN/sinter"
 SINTER="$BIN/sinter" CC=clang sh tests/cross.sh
 ```
 
-`tests/check.sh` 当前为 **50 PASS，0 FAIL**；`tests/cross.sh` 覆盖 x86_64/aarch64 的 Linux、
+`tests/check.sh` 当前为 **94 PASS，0 FAIL**（计数以 `CHANGELOG.md` 为准）；`tests/cross.sh` 覆盖 x86_64/aarch64 的 Linux、
 macOS、Windows 共 6 个目标 × 4 个工具。生成 CMake 中 `SINTER_ROOT` / `CMAKE_ROOT` 出现次数为 0。
 
 ---
@@ -165,7 +165,8 @@ On this machine: **19 PASS, 0 FAIL**; `sinterd --self-test` reports **21 passed*
 
 Code generation no longer performs aggressive compile-time dead code elimination: each module emits
 only its own `.c`/`.h` and optimization is left to the C toolchain
-(`-ffunction-sections`/`-fdata-sections` plus link-time `--gc-sections`).
+(`-ffunction-sections`/`-fdata-sections` plus link-time `--gc-sections`). This keeps generated
+modules deterministic and avoids cross-module pruning.
 
 ### Tool services
 
@@ -193,6 +194,7 @@ CC=clang sh tests/check_sinter.sh "$BIN/sinter"
 SINTER="$BIN/sinter" CC=clang sh tests/cross.sh
 ```
 
-`tests/check.sh` currently reports **50 PASS, 0 FAIL**; `tests/cross.sh` covers six targets
+`tests/check.sh` currently reports **94 PASS, 0 FAIL** (counts are authoritative in
+`CHANGELOG.md`); `tests/cross.sh` covers six targets
 (x86_64/aarch64 Linux, macOS and Windows) times four tools. Generated CMake contains zero
 `SINTER_ROOT` / `CMAKE_ROOT` occurrences.

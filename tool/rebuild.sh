@@ -19,6 +19,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 BOOT=${BOOT:-/home/eternalfuture/bin/sinter/sinter}
 OUT=${OUT:-/tmp/opencode/bin/sinter}
 TMP=${TMP:-/tmp/opencode/bootstrap}
+VERSION=$(cat "$ROOT/src/version.txt")
 STAGE1_OPT=${STAGE1_OPT:-0}
 STAGE2_OPT=${STAGE2_OPT:-3}
 STAGE1=${STAGE1:-$TMP/sinter-stage1}
@@ -57,9 +58,9 @@ link_stage() {
         exit 1
     fi
     # Single quotes in the script keep the C string quotes intact through the
-    # shell: gcc must see -DSINTER_VERSION_STRING="1.1.0", not 1.1.0.
+    # shell: gcc must see -DSINTER_VERSION_STRING="<version>", not <version>.
     cat > "$TMP/link.sh" <<EOF
-$LINK -DSINTER_VERSION_STRING='"1.1.0"' -o $2
+$LINK -DSINTER_VERSION_STRING='"$VERSION"' -o $2
 EOF
     sh "$TMP/link.sh"
 }

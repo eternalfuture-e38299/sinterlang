@@ -373,6 +373,38 @@ fun addCompletion(j: Json, arr: i64, label: str, kind: i64, detail: str, insertT
 }
 
 @no_raii
+fun addCompletionDeprecated(j: Json, arr: i64, label: str, kind: i64, detail: str, msg: str): void {
+    val o = j.objectValue()
+    j.add(arr, o)
+    j.putString(o, "label", label)
+    j.putInt(o, "kind", kind)
+    if detail.length() > 0 { j.putString(o, "detail", detail) }
+    val tags = j.arrayValue()
+    j.addInt(tags, 1)
+    j.put(o, "tags", tags)
+    if msg.length() > 0 {
+        val doc = j.objectValue()
+        j.putString(doc, "kind", "markdown")
+        j.putString(doc, "value", "**Deprecated**: " + msg)
+        j.put(o, "documentation", doc)
+    }
+}
+
+@no_raii
+fun symDeprecated(w: Workspace, s: Sym): bool {
+    if s.docIndex < 0 || s.docIndex >= w.docs.size() || s.node < 0 { ret false }
+    val d = w.docs.get(s.docIndex)
+    ret d.ast.hasAnnotation(s.node, "deprecated")
+}
+
+@no_raii
+fun symDeprecatedMsg(w: Workspace, s: Sym): str {
+    if s.docIndex < 0 || s.docIndex >= w.docs.size() || s.node < 0 { ret "" }
+    val d = w.docs.get(s.docIndex)
+    ret d.ast.annotationArg(s.node, "deprecated", 0)
+}
+
+@no_raii
 fun addSnippet(j: Json, arr: i64, label: str, detail: str, body: str): void {
     addCompletion(j, arr, label, 15, detail, body, 2, "0_" + label)
 }
@@ -444,10 +476,14 @@ fun addType(j: Json, arr: i64, seen: HashMap<str, i64>, w: str): void {
 }
 
 @no_raii
-fun addSymbolCompletion(j: Json, arr: i64, seen: HashMap<str, i64>, s: Sym): void {
+fun addSymbolCompletion(j: Json, arr: i64, seen: HashMap<str, i64>, w: Workspace, s: Sym): void {
     if s.name.length() == 0 || seen.containsKey(s.name) { ret }
     seen.put(s.name, 1)
-    addCompletion(j, arr, s.name, s.kind, s.sig, "", 1, "1_" + s.name)
+    if symDeprecated(w, s) {
+        addCompletionDeprecated(j, arr, s.name, s.kind, s.sig, symDeprecatedMsg(w, s))
+    } else {
+        addCompletion(j, arr, s.name, s.kind, s.sig, "", 1, "1_" + s.name)
+    }
 }
 
 @no_raii
@@ -712,7 +748,7 @@ pub class Server {
         csb.append("\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},")
         csb.append("\"workspace\":{\"workspaceFolders\":{\"supported\":true,\"changeNotifications\":true},\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":true}},")
         csb.append("\"executeCommandProvider\":{\"commands\":[\"sinter.reindex\",\"sinter.stats\"]}")
-        csb.append("},\"serverInfo\":{\"name\":\"sinter-lsp\",\"version\":\"1.1.0\"}}")
+        csb.append("},\"serverInfo\":{\"name\":\"sinter-lsp\",\"version\":\"1.1.1\"}}")
         val caps = csb.toString()
         if idn >= 0 { sendResult(req, idn, caps) }
     }
@@ -746,6 +782,13 @@ pub class Server {
         if t.owner.length() > 0 { sb.append("\n\nmember of `" + t.owner + "`") }
         if t.module.length() > 0 { sb.append("\n\nmodule `" + t.module + "`") }
         if t.docText.length() > 0 { sb.append("\n\n" + t.docText) }
+        if t.sym >= 0 {
+            val ss = self.w.sym(t.sym)
+            if symDeprecated(self.w, ss) {
+                val dm = symDeprecatedMsg(self.w, ss)
+                sb.append("\n\n**Deprecated**" + (dm.length() > 0 ? ": " + dm : ""))
+            }
+        }
         j.putString(c, "kind", "markdown")
         j.putString(c, "value", sb.toString())
         j.put(o, "contents", c)
@@ -1006,7 +1049,7 @@ pub class Server {
                 val members = analysis.membersOf(self.w, owner)
                 var mi: i64 = 0
                 while mi < members.size() {
-                    addSymbolCompletion(j, arr, seen, self.w.sym(members.get(mi)))
+                    addSymbolCompletion(j, arr, seen, self.w, self.w.sym(members.get(mi)))
                     mi = mi + 1
                 }
                 sendResult(req, idn, j.compact())
@@ -1029,7 +1072,7 @@ pub class Server {
         var i: i64 = 0
         while i < d.syms.size() {
             val s = self.w.sym(d.syms.get(i))
-            if s.alive && s.owner.length() == 0 { addSymbolCompletion(j, arr, seen, s) }
+            if s.alive && s.owner.length() == 0 { addSymbolCompletion(j, arr, seen, self.w, s) }
             i = i + 1
         }
         i = 0
@@ -1038,7 +1081,7 @@ pub class Server {
             var si = self.w.firstByModule(imp)
             while si >= 0 {
                 val s = self.w.sym(si)
-                if s.alive && s.owner.length() == 0 { addSymbolCompletion(j, arr, seen, s) }
+                if s.alive && s.owner.length() == 0 { addSymbolCompletion(j, arr, seen, self.w, s) }
                 si = s.nextModule
             }
             i = i + 1

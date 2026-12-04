@@ -11,6 +11,10 @@ Sinter 是一门现代静态类型语言，语法面向工程实践：声明简�
 同时保持产物是普通 C。语言特性在编译期完成 lowering，不引入专有虚拟机或垃圾回收器。
 当前后端强调**可编译、可验证、可互操作**，因此部分语法仍处于解析或规划阶段，见文末限制。
 
+语法扩展（条件编译、`@deprecated`、`@reverse`、`defer`/`errdefer`、标签控制流、
+`match`、`f"..."`、`??`/`??=`、`..=`、`@static_assert` 等）见
+[`EXTENSIONS.md`](EXTENSIONS.md)。
+
 ### 模块与导入
 
 ```sinter
@@ -104,8 +108,7 @@ when (v) {
 }
 ```
 
-`if` 与 `when` 当前是语句，不是可赋值的表达式。需要按分支产生值时，先声明 `var`，
-再在分支中赋值。
+`if` / `when` / `try` 可作表达式，用分支产生值（见 `EXTENSIONS.md`）。
 
 ### 函数
 
@@ -145,6 +148,29 @@ println(5.double())
 println(apply(fun (n: i64): i64 => n + 1, 41))
 ```
 
+### 契约与扩展注解
+
+```sinter
+@pre(b != 0)
+@post(result: i64 => result * b <= a)
+fun div(a: i64, b: i64): i64 => a / b
+
+class Buffer {
+    var size: i64
+    Buffer(n: i64) { self.size = n }
+    @invariant(self.size >= 0)
+    fun grow(n: i64): void { self.size = self.size + n }
+}
+```
+
+- `@pre` / `@post` / `@invariant` 在生成的 C 中插入 `E_PRE` / `E_POST` /
+  `E_INVARIANT` 检查，失败时走异常展开。
+- `@unroll(N)` / `@simd` 分别生成 `#pragma unroll` 与 `#pragma omp simd`。
+- `f"${x:6.2f}"` 等格式化串会生成 `snprintf` 辅助调用。
+- `defer` / `errdefer`、标签循环、`match`、`??` / `??=` 等也已生效。
+- `@tailcall` / `@stack` / `@arena` 尚未实现，会明确报 `E_NOT_IMPLEMENTED`；
+  其余三态说明见 [`EXTENSIONS.md`](EXTENSIONS.md)。
+
 ### 类型声明与泛型
 
 ```sinter
@@ -166,6 +192,9 @@ interface Shape { fun area(): f64 }
 
 - `data class` 自动生成 `toString`、`equals`、`copy`、`copyWith` 与 `componentN`。
 - `class` 支持构造、析构、`self`/`this`、继承与虚表。
+- 字段可声明访问器：`var stored: i64` 后接 `get() = field + 1` 与
+  `set(value) { field = value * 2 }`；`p.stored` 读取调用 getter，赋值调用 setter，
+  访问器体内的 `field` 指真实存储字段。访问器由编译器生成为私有方法，不进入模块头。
 - `struct` 的括号参数自动成为字段；当前后端按类处理。
 - `enum` 配合 `when` 使用；`pub` / `priv` 块设置默认可见性，`priv module` 让整个模块只能被
   同一 package 内的模块导入。
@@ -397,8 +426,8 @@ when (v) {
 }
 ```
 
-`if` and `when` are statements, not assignable expressions. Declare a `var` first and assign inside
-branches when a value is needed.
+`if` / `when` / `try` are expressions and can produce values from their branches (see
+`EXTENSIONS.md`).
 
 ### Functions
 
