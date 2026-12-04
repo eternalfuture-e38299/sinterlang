@@ -90,6 +90,21 @@ dep = ('module dep\nimport std\n\n'
 assert open_doc(c, dep_uri, dep)["params"]["diagnostics"] == []
 dep_hover = c.request("textDocument/hover", pos(dep_uri, 4, 4))["contents"]["value"]
 assert "Deprecated" in dep_hover and "use fresh" in dep_hover, dep_hover
+
+# code actions: remove unused import and compiler-aligned diagnostics.
+act_uri = "file:///tmp/sinter-lsp-codeaction.sinter"
+act = "module act\nimport std.text\n\nfun main(): void { println(1) }\n"
+open_doc(c, act_uri, act)
+actions = c.request("textDocument/codeAction", {
+    "textDocument": {"uri": act_uri},
+    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+    "context": {"diagnostics": []}})
+assert actions is not None and any("Remove unused import std.text" in a.get("title", "") for a in actions), actions
+
+ni_uri = "file:///tmp/sinter-lsp-unimplemented.sinter"
+ni = "module ni\n\ninline fun fast(): i64 => 1\n"
+ni_diags = open_doc(c, ni_uri, ni)["params"]["diagnostics"]
+assert any(d.get("code") == "E_NOT_IMPLEMENTED" for d in ni_diags), ni_diags
 c.stop()
 
 # ---- cross-project workspace fixture --------------------------------------

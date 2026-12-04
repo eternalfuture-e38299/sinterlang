@@ -737,6 +737,7 @@ pub class Server {
         csb.append("\"referencesProvider\":true,")
         csb.append("\"documentHighlightProvider\":true,")
         csb.append("\"renameProvider\":{\"prepareProvider\":true},")
+        csb.append("\"codeActionProvider\":true,")
         csb.append("\"documentFormattingProvider\":true,")
         csb.append("\"documentRangeFormattingProvider\":true,")
         csb.append("\"documentLinkProvider\":{\"resolveProvider\":false},")
@@ -1248,6 +1249,87 @@ pub class Server {
                 j.putString(e, "newText", clean)
             }
             ln = ln + 1
+        }
+        sendResult(req, idn, j.compact())
+    }
+
+    @no_raii
+    fun codeAction(req: Json, idn: i64, params: i64): void {
+        val td = self.field(params, "textDocument", req)
+        val uri = req.getString(td, "uri", "")
+        val d = self.w.docAt(uri)
+        val j = Json()
+        val arr = j.arrayValue()
+        val ctx = self.field(params, "context", req)
+        val diags = self.field(ctx, "diagnostics", req)
+        var i: i64 = 0
+        while i < j.size(diags) {
+            val diag = j.indexAt(diags, i)
+            val code = j.getString(diag, "code", "")
+            if code == "unknown-type" {
+                val msg = j.getString(diag, "message", "")
+                val q1 = msg.indexOf("'")
+                if q1 >= 0 {
+                    val rest = msg.substring(q1 + 1, msg.length())
+                    val q2 = rest.indexOf("'")
+                    if q2 > 0 {
+                        val nm = rest.substring(0, q2)
+                        val si = analysis.findType(self.w, nm)
+                        if si >= 0 {
+                            val mod = self.w.sym(si).module
+                            if mod.length() > 0 && d.imports.indexOf(mod) < 0 {
+                                val act = j.objectValue()
+                                j.add(arr, act)
+                                j.putString(act, "title", "Add import " + mod)
+                                j.putString(act, "kind", "quickfix")
+                                val edit = j.objectValue()
+                                j.put(act, "edit", edit)
+                                val changes = j.objectValue()
+                                j.put(edit, "changes", changes)
+                                val edits = j.arrayValue()
+                                j.put(changes, uri, edits)
+                                val te = j.objectValue()
+                                j.add(edits, te)
+                                j.put(te, "range", jrange(j, 0, 0, 0, 0))
+                                j.putString(te, "newText", "import " + mod + "\n")
+                            }
+                        }
+                    }
+                }
+            }
+            i = i + 1
+        }
+        var k: i64 = 0
+        while k < d.ast.size(0) {
+            val n = d.ast.child(0, k)
+            if d.ast.kind(n) == NodeKind.Import {
+                val mod = d.ast.text(n)
+                if mod.length() > 0 && d.text.indexOf(mod) == d.text.lastIndexOf(mod) {
+                    val ln = d.ast.line(n) - 1
+                    if ln >= 0 && ln < d.lineStarts.size() {
+                        val act = j.objectValue()
+                        j.add(arr, act)
+                        j.putString(act, "title", "Remove unused import " + mod)
+                        j.putString(act, "kind", "quickfix")
+                        val edit = j.objectValue()
+                        j.put(act, "edit", edit)
+                        val changes = j.objectValue()
+                        j.put(edit, "changes", changes)
+                        val edits = j.arrayValue()
+                        j.put(changes, uri, edits)
+                        val te = j.objectValue()
+                        j.add(edits, te)
+                        if ln + 1 < d.lineStarts.size() {
+                            j.put(te, "range", jrange(j, ln, 0, ln + 1, 0))
+                        } else {
+                            val lt = self.w.lineText(d, ln)
+                            j.put(te, "range", jrange(j, ln, 0, ln, self.w.byteToUtf16(lt, lt.length())))
+                        }
+                        j.putString(te, "newText", "")
+                    }
+                }
+            }
+            k = k + 1
         }
         sendResult(req, idn, j.compact())
     }
@@ -1772,6 +1854,7 @@ pub class Server {
         if method == "textDocument/documentHighlight" { if isReq { self.highlight(req, idn, params) }; ret }
         if method == "textDocument/prepareRename" { if isReq { self.prepareRename(req, idn, params) }; ret }
         if method == "textDocument/rename" { if isReq { self.rename(req, idn, params) }; ret }
+        if method == "textDocument/codeAction" { if isReq { self.codeAction(req, idn, params) }; ret }
         if method == "textDocument/completion" { if isReq { self.completion(req, idn, params) }; ret }
         if method == "textDocument/signatureHelp" { if isReq { self.signatureHelp(req, idn, params) }; ret }
         if method == "textDocument/formatting" { if isReq { self.formatting(req, idn, params) }; ret }

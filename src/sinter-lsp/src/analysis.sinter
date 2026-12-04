@@ -12,6 +12,7 @@ module analysis
 import std
 import std.list
 import std.string
+import std.text
 import std.hashmap
 import syntax
 import ws
@@ -824,6 +825,54 @@ fun checkMembers(w: Workspace, d: Doc, il: IssueList, seen: HashMap<str, i64>, n
     }
 }
 
+fun scanAnnotations(w: Workspace, d: Doc, n: i64, il: IssueList): void {
+    val txt = d.ast.annotationText(n)
+    if txt.length() > 0 {
+        val recs = split(txt, "\n")
+        var i: i64 = 0
+        while i < recs.size() {
+            val rec = recs.get(i)
+            var nm = rec
+            var arg = ""
+            val bar = rec.indexOf("|")
+            if bar >= 0 {
+                nm = rec.substring(0, bar)
+                arg = rec.substring(bar + 1, rec.length())
+            }
+            var line = d.ast.line(n) - 1
+            if line < 0 { line = 0 }
+            var col = d.ast.col(n) - 1
+            if col < 0 { col = 0 }
+            if nm == "unimplemented" && arg.length() > 0 {
+                il.add(line, col, col + 1, 1, "E_NOT_IMPLEMENTED", arg + " is not implemented")
+            } else if nm == "tailcall" || nm == "stack" || nm == "arena" {
+                il.add(line, col, col + 1, 1, "E_NOT_IMPLEMENTED", "annotation @" + nm + " is not implemented")
+            } else if nm == "sync" || nm == "nosync" || nm == "bounds" || nm == "no_bounds" || nm == "check" || nm == "reflect" || nm == "no_reflect" {
+                il.add(line, col, col + 1, 2, "W_IGNORED", "annotation @" + nm + " is ignored")
+            }
+            i = i + 1
+        }
+    }
+    if d.ast.kind(n) == NodeKind.Call && d.ast.size(n) > 0 {
+        val callee = d.ast.child(n, 0)
+        if d.ast.kind(callee) == NodeKind.IdentExpr {
+            val nm = d.ast.text(callee)
+            if nm == "addrOf" || nm == "ptrOf" || nm == "ptrAdd" || nm == "ptrSub" || nm == "ptrDiff" {
+                var line = d.ast.line(n) - 1
+                if line < 0 { line = 0 }
+                var col = d.ast.col(n) - 1
+                if col < 0 { col = 0 }
+                il.add(line, col, col + 1, 1, "E_NOT_IMPLEMENTED", "pointer sugar '" + nm + "' is not implemented")
+            }
+        }
+    }
+    var k: i64 = 0
+    while k < d.ast.size(n) {
+        scanAnnotations(w, d, d.ast.child(n, k), il)
+        k = k + 1
+    }
+}
+
 @no_raii
 pub fun analyze(w: Workspace, d: Doc): IssueList {
     val il = IssueList()
@@ -886,5 +935,8 @@ pub fun analyze(w: Workspace, d: Doc): IssueList {
         }
         i = i + 1
     }
+
+    scanAnnotations(w, d, 0, il)
+
     ret il
 }
