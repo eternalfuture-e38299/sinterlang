@@ -262,7 +262,8 @@ bind C fun c_sqrt(x: f64): f64
 `std.list`、`std.map`、`std.hashmap`、`std.option`、`std.result`、`std.io`、`std.file`、
 `std.filesystem`、`std.path`、`std.stream`、`std.env`、`std.memory`、`std.sys`、
 `std.thread`、`std.async`、`std.time`、`std.debug`、`std.binary`、`std.random`、`std.algo`、`std.set`、
-`std.platform`、`std.vector`、`std.algorithm`、`std.json`、`std.toml`、`std.zip`、`std.aes`。
+`std.platform`、`std.vector`、`std.algorithm`、`std.json`、`std.toml`、`std.zip`、`std.aes`、
+`std.dl`。
 其中 `std.vector` 提供 STL/Rust 风格的连续容器，`std.algorithm` 提供 map/filter/fold/
 sort/find/any/all 等算法；JSON / TOML / ZIP / AES 已并入 `std`，不再需要独立包。
 
@@ -286,6 +287,14 @@ assertEqual(2 + 2, 4, "arithmetic")
 标准库统一位于 [`../packages/std/`](../packages/std/)：原先独立的 `algo`、`json`、`net`、
 `toml`、`zip` 已以 `std.aes`、`std.json`、`std.net`、`std.toml`、`std.zip` 模块并入。
 工程只需一个相对 `path:` 依赖 `std`，详见 [`SELFHOST_PACKAGES.md`](SELFHOST_PACKAGES.md)。
+
+嵌入式层位于 [`../packages/std-lite/`](../packages/std-lite/)（独立版本 `0.1.0`）。
+`std.lite.core` 通过 `import std.core` 复用同一份实现，不复制源码。模块顶部写
+`// @lite`（或文件位于 `std-lite` 包内）后，编译器启用 `E_LITE_VIOLATION`：
+堆分配、线程/async、文件系统、浮点类型/字面量，以及嵌入 C 中的
+`malloc`/`calloc`/`fopen`/`pthread` 都会被拒绝，不会静默生成不可移植代码。
+当前闸门检查 lite 模块自身的声明；`std.core` 自带的浮点辅助仍会随复用导入，
+完整的无浮点裁剪尚未落地。
 
 ### 模板特化与反射
 
@@ -343,6 +352,8 @@ class Vec(val x: i64) {
 - **值 / 引用语义分离**：`struct` 按值（栈上赋值、`.` 成员访问、无 RAII 删除），`class` 按引用（堆分配、`->` 成员访问、RAII）。
 - **枚举成员**：`enum` 可继承类型并声明 `(val name: String)` 形式的字段与成员函数，可像结构体一样使用；`artifact = "shared"` 时可带载荷导出到 `.sinterlib`（tag 按 case 声明顺序固定，新 case 只能追加）。
 - **动态库边界**：泛型仍是语言特性，单态化在 codegen 内完成；但泛型声明与 `Box<i32>` 这类泛型实例不能出现在共享库的 `.sinterlib` 导出表中，导出阶段报 `E_EXPORT_GENERIC`。
+- **async / await**：`async fun` 返回内建 `Future<T>`，`await` 只能出现在 async 函数或 `async { ... }` 内；`async for` / `async when` 与普通循环/`when` 共用代码生成。本轮 lowering 是线程后备的可恢复执行，生成物仍是普通 C；`artifact = "shared"` 的 pub 导出不能包含 async 符号。
+- **manifest features**：`sinter.toml` 的 `features` 列表接入 `hasFeature(...)` 与 `@cfg(feature=...)`；缺省等价 `["full"]`，显式空列表关闭可选特性。
 - 整数字面量支持 `0x` / `0b` / `0o`、`_` 分隔符和 `i8..i128` / `u8..u128` 类型后缀。
 
 仍未实现：

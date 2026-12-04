@@ -1,6 +1,6 @@
 [package]
 name = "std"
-version = "1.7.0"
+version = "1.8.0"
 entry = "src/std.sinter"
 description = "Sinter standard library: prelude (std) + std.core / std.string / std.arrays / std.generic / std.box / std.pair / std.list / std.map / std.hashmap / std.io / std.filesystem / std.path / std.file / std.stream / std.thread / std.async / std.result / std.option / std.text / std.math / std.time / std.debug / std.random / std.set / std.env / std.memory / std.sys / std.binary / std.algo / std.dl / std.md5; every non-prelude module must be imported explicitly"
 authors = ["sinter"]

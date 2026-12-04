@@ -24,7 +24,7 @@ import ws
 import analysis
 import csrv
 import rt
-import std.async
+import std.async.executor
 import std.thread
 import std.platform
 

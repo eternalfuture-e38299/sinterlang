@@ -35,6 +35,20 @@ pub fun addFwdTypes(cg: CodeGen, out: List<str>): void {
     }
 }
 
+/// True when the program declares an async function or async block.  The
+/// future runtime is only generated in that case so ordinary programs keep a
+/// byte-identical runtime file.
+fun astUsesAsync(ast: Ast, n: i64): bool {
+    if ast.kind(n) == NodeKind.Fun && hasFlag(ast.flag(n), F_ASYNC) { ret true }
+    if ast.kind(n) == NodeKind.AsyncBlock { ret true }
+    var i: i64 = 0
+    while i < ast.size(n) {
+        if astUsesAsync(ast, ast.child(n, i)) { ret true }
+        i = i + 1
+    }
+    ret false
+}
+
 fun printDiags(diags: Diagnostics): void {
     var i: i64 = 0
     while i < diags.size() {
@@ -253,13 +267,13 @@ fun bodyIsEmpty(ast: Ast, fn: i64): bool {
     ret true
 }
 
-fun loadOneImport(ast: Ast, root: i64, n: i64, path: str, diags: Diagnostics, incs: List<str>, seen: List<str>, priv: List<str>): void {
+fun loadOneImport(ast: Ast, root: i64, n: i64, path: str, diags: Diagnostics, incs: List<str>, seen: List<str>, priv: List<str>, features: List<str>): void {
     val base = dirOf(path)
     val p = resolveImport(ast.text(n), base, incs)
     if p.length() == 0 {
         diags.add(ast.line(n), ast.col(n), "import not found: " + ast.text(n))
     } else {
-        loadModule(ast, root, p, diags, incs, seen, priv)
+        loadModule(ast, root, p, diags, incs, seen, priv, features)
         // A `priv module` is visible only inside its own package.
         if priv.indexOf(p) >= 0 && packageRootOf(path, incs) != packageRootOf(p, incs) {
             diags.add(ast.line(n), ast.col(n), "module '" + ast.text(n) + "' is private to its package")
@@ -270,27 +284,62 @@ fun loadOneImport(ast: Ast, root: i64, n: i64, path: str, diags: Diagnostics, in
 /// Walk a declaration/statement subtree looking for imports.  `if::compilation`
 /// branches are evaluated here so an import in the dead branch is never
 /// resolved or added to the module graph.
-fun loadImportsIn(ast: Ast, root: i64, n: i64, path: str, diags: Diagnostics, incs: List<str>, seen: List<str>, priv: List<str>): void {
+fun loadImportsIn(ast: Ast, root: i64, n: i64, path: str, diags: Diagnostics, incs: List<str>, seen: List<str>, priv: List<str>, features: List<str>): void {
     val k = ast.kind(n)
     if k == NodeKind.Import {
-        loadOneImport(ast, root, n, path, diags, incs, seen, priv)
+        loadOneImport(ast, root, n, path, diags, incs, seen, priv, features)
         ret
     }
     if k == NodeKind.If && flagSet(ast.flag(n), F_COMPILE) {
         val c = Ctfe(ast, diags)
+        c.setFeatures(features)
         val ok = ast.size(n) > 0 ? c.evalBool(ast.child(n, 0)) : false
-        if ok && ast.size(n) > 1 { loadImportsIn(ast, root, ast.child(n, 1), path, diags, incs, seen, priv) }
-        if !ok && ast.size(n) > 2 { loadImportsIn(ast, root, ast.child(n, 2), path, diags, incs, seen, priv) }
+        if ok && ast.size(n) > 1 { loadImportsIn(ast, root, ast.child(n, 1), path, diags, incs, seen, priv, features) }
+        if !ok && ast.size(n) > 2 { loadImportsIn(ast, root, ast.child(n, 2), path, diags, incs, seen, priv, features) }
         ret
     }
     var i: i64 = 0
     while i < ast.size(n) {
-        loadImportsIn(ast, root, ast.child(n, i), path, diags, incs, seen, priv)
+        loadImportsIn(ast, root, ast.child(n, i), path, diags, incs, seen, priv, features)
         i = i + 1
     }
 }
 
-fun loadModule(ast: Ast, root: i64, path: str, diags: Diagnostics, incs: List<str>, seen: List<str>, priv: List<str>): void {
+/// `// @lite` modules (and anything under a `std-lite` package) must stay
+/// allocation-, thread-, filesystem- and floating-point-free so the same
+/// source can target embedded builds.  This is a front-end gate: violations
+/// fail the build instead of silently linking unsupported runtime pieces.
+fun scanLite(ast: Ast, n: i64, diags: Diagnostics, owner: str): void {
+    val k = ast.kind(n)
+    if k == NodeKind.Import {
+        val m = ast.text(n)
+        if m.indexOf("thread") >= 0 || m.indexOf("async") >= 0 || m.indexOf("file") >= 0 || m.indexOf("fs") >= 0 || m.indexOf("memory") >= 0 || m.indexOf("alloc") >= 0 {
+            diags.add(ast.line(n), ast.col(n), "error[E_LITE_VIOLATION]: " + owner + " imports '" + m + "'; std-lite forbids heap, threads and filesystem")
+        }
+    }
+    if k == NodeKind.FloatLit {
+        diags.add(ast.line(n), ast.col(n), "error[E_LITE_VIOLATION]: " + owner + " uses a floating-point literal; std-lite forbids float")
+    }
+    if k == NodeKind.Var || k == NodeKind.Field || k == NodeKind.Param || k == NodeKind.Fun || k == NodeKind.Class {
+        val t = ast.auxText(n)
+        if t == "f32" || t == "f64" || t == "float" || t == "double" {
+            diags.add(ast.line(n), ast.col(n), "error[E_LITE_VIOLATION]: " + owner + " uses floating-point type '" + t + "'; std-lite forbids float")
+        }
+    }
+    if k == NodeKind.EmbedC {
+        val src = ast.text(n)
+        if src.indexOf("pthread") >= 0 || src.indexOf("malloc") >= 0 || src.indexOf("calloc") >= 0 || src.indexOf("fopen") >= 0 {
+            diags.add(ast.line(n), ast.col(n), "error[E_LITE_VIOLATION]: " + owner + " embeds C that allocates, opens files or starts threads")
+        }
+    }
+    var i: i64 = 0
+    while i < ast.size(n) {
+        scanLite(ast, ast.child(n, i), diags, owner)
+        i = i + 1
+    }
+}
+
+fun loadModule(ast: Ast, root: i64, path: str, diags: Diagnostics, incs: List<str>, seen: List<str>, priv: List<str>, features: List<str>): void {
     if seen.indexOf(path) >= 0 { ret }
     seen.add(path)
     val src = readText(path)
@@ -306,6 +355,14 @@ fun loadModule(ast: Ast, root: i64, path: str, diags: Diagnostics, incs: List<st
     // more children to `root`, and the outer loop must not treat those as its
     // own imports.
     val end = ast.size(root)
+    val inLite = path.indexOf("/std-lite/") >= 0 && path.indexOf("/../") < 0
+    if inLite || src.startsWith("// @lite") {
+        var li: i64 = before
+        while li < end {
+            scanLite(ast, ast.child(root, li), diags, path)
+            li = li + 1
+        }
+    }
     if fileIsPrivate(ast, root, before) { priv.add(path) }
     // `.sinterlib` is a declaration-only module: the C backend emits
     // prototypes instead of bodies for everything it declares without a body,
@@ -314,7 +371,7 @@ fun loadModule(ast: Ast, root: i64, path: str, diags: Diagnostics, incs: List<st
     var i: i64 = before
     while i < end {
         val n = ast.child(root, i)
-        loadImportsIn(ast, root, n, path, diags, incs, seen, priv)
+        loadImportsIn(ast, root, n, path, diags, incs, seen, priv, features)
         i = i + 1
     }
 }
@@ -330,7 +387,7 @@ pub fun checkFile(path: str): i64 {
     if entry.length() == 0 { entry = "program" }
     ast.fillModule(root, entry)
     qualifyModules(ast, root, entry)
-    transformProgram(ast, root, entry, diags)
+    transformProgram(ast, root, entry, diags, List<str>())
     printDiags(diags)
     ret hardDiagCount(diags)
 }
@@ -429,7 +486,7 @@ pub fun usage(prog: str): void {
     writeLine("      Print the compiler version and exit.")
 }
 
-pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: str, optLevel: i64 = 0, wantSinterlib: bool = false): i64 {
+pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: str, optLevel: i64 = 0, wantSinterlib: bool = false, features: List<str> = List<str>()): i64 {
     resetCleanup()
     if !std.file.exists(path) {
         writeErrLine("entry not found: " + path)
@@ -440,7 +497,7 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
     val root = ast.add(NodeKind.Program, "", 1, 1)
     val seen = List<str>()
     val priv = List<str>()
-    loadModule(ast, root, path, diags, incs, seen, priv)
+    loadModule(ast, root, path, diags, incs, seen, priv, features)
     printDiags(diags)
     if hardDiagCount(diags) > 0 { ret 1 }
     val entry = firstModule(ast, root)
@@ -450,7 +507,7 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
     // apply `@reverse`, and report deprecations.  It is a no-op for sources
     // that do not use the new constructs.
     val dstart = diags.size()
-    transformProgram(ast, root, entry, diags)
+    transformProgram(ast, root, entry, diags, features)
     if diags.size() > 0 {
         var di: i64 = 0
         while di < diags.size() {
@@ -478,11 +535,16 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
     }
     writeTextIfChanged(joinPath(outDir, "sinterlibs.txt"), libList)
 
+    val usesAsync = astUsesAsync(ast, root)
     val rtH = runtimeHeaderText()
     val rtPath = joinPath(outDir, "sinter_runtime.c")
     val rtHPath = joinPath(outDir, "sinter_runtime.h")
     writeTextIfChanged(rtHPath, rtH)
     writeTextIfChanged(rtPath, rtH + "\n" + runtimeSourceText())
+    if usesAsync {
+        writeTextIfChanged(joinPath(outDir, "sinter_async_runtime.h"), asyncRuntimeHeaderText())
+        writeTextIfChanged(joinPath(outDir, "sinter_async_runtime.c"), asyncRuntimeHeaderText() + "\n" + asyncRuntimeSourceText())
+    }
 
     // Each module emits its own .c/.h pair.  There is no shared
     // `sinter_decls.h`: a module header includes exactly the headers of the
@@ -498,6 +560,10 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
 
     srcs.add(rtPath)
     srcNames.add("sinter_runtime.c")
+    if usesAsync {
+        srcs.add(joinPath(outDir, "sinter_async_runtime.c"))
+        srcNames.add("sinter_async_runtime.c")
+    }
     var mi: i64 = 0
     while mi < mods.size() {
         val mod = mods.get(mi)
@@ -507,6 +573,7 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
         val guard = "SINTER_MODULE_" + safeName(mod) + "_H"
         val hDiags = Diagnostics()
         val hGen = CodeGen(ast, hDiags, optLevel)
+        hGen.setAsyncSupport(usesAsync)
         val hBody = hGen.generateModuleHeader(root, mod)
         // The entry module is the package's public face: its exported
         // functions are what a `<package>.sinterlib` advertises.
@@ -536,6 +603,7 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
         addFwdTypes(hGen, fwd)
         val moduleDiags = Diagnostics()
         val cg = CodeGen(ast, moduleDiags, optLevel)
+        cg.setAsyncSupport(usesAsync)
         val c = cg.generateModule(root, mod)
         addFwdTypes(cg, fwd)
         printDiags(moduleDiags)
@@ -646,8 +714,8 @@ pub fun run(args: List<str>, prog: str): i32 {
 
 /// Convenience entry used by the fused `sinter` binary: build a complete
 /// manifest/project in-process, without spawning an external compiler.
-pub fun compileProject(manifest: str, outDir: str, incs: List<str>, listPath: str, cstd: str, optLevel: i64 = 0, wantSinterlib: bool = false): i32 {
-    ret emitDir(pkg.entryPath(manifest), outDir, incs, listPath, cstd, optLevel, wantSinterlib) as i32
+pub fun compileProject(manifest: str, outDir: str, incs: List<str>, listPath: str, cstd: str, optLevel: i64 = 0, wantSinterlib: bool = false, features: List<str> = List<str>()): i32 {
+    ret emitDir(pkg.entryPath(manifest), outDir, incs, listPath, cstd, optLevel, wantSinterlib, features) as i32
 }
 
 fun parseOpt(s: str): i64 {

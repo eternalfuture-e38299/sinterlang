@@ -1,0 +1,11 @@
+module async_await_bad
+import std
+
+async fun work(x: i64): i64 {
+    ret x
+}
+
+fun main(): void {
+    val f = work(1)
+    println(await f)
+}

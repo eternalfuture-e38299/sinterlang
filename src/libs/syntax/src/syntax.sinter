@@ -89,7 +89,12 @@ pub enum NodeKind {
     /// Children are `IdentExpr` pattern names followed by the source expression.
     LetDestructure,
     /// `typealias Name = Type`: `text` is the alias, `auxText` the target type.
-    TypeAlias
+    TypeAlias,
+    /// `await expr`: suspended until the future completes; the child is the
+    /// future expression.  Only valid inside an async function or block.
+    Await,
+    /// `async { ... }`: evaluated as a future; the child is the block.
+    AsyncBlock
 }
 
 /// Token pool. Keywords stay TK_IDENT; the parser compares their text.
@@ -195,6 +200,8 @@ pub const F_MUST_USE: i64 = 134217728
 pub const F_THREADLOCAL: i64 = 268435456
 /// Declared with `const`; usable by CTFE as a compile-time integer.
 pub const F_CONST: i64 = 536870912
+/// `async fun`: the call returns a future; `await` is legal in the body.
+pub const F_ASYNC: i64 = 2147483648
 
 /// Flat AST: nodes are integer indices into parallel lists.
 pub class Ast {

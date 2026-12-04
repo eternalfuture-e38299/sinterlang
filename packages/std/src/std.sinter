@@ -15,15 +15,37 @@ embed C header {
     #endif
 }
 
-import std.file
-import std.filesystem
-import std.hashmap
-import std.string
-import std.core
-import std.path
-import std.stream
-import std.list
-import std.map
+// `core` and `string` back the prelude's print/panic surface and are always
+// present.  The heavier modules are pulled only when their feature (or the
+// historical `full` default) is enabled, so an explicit partial feature list
+// does not emit their code or symbols.
+if::compilation (hasFeature("full")) {
+    import std.file
+    import std.filesystem
+    import std.hashmap
+    import std.string
+    import std.core
+    import std.path
+    import std.stream
+    import std.list
+    import std.map
+} else {
+    import std.core
+    import std.string
+    if::compilation (hasFeature("io")) {
+        import std.file
+        import std.stream
+    }
+    if::compilation (hasFeature("fs")) {
+        import std.filesystem
+        import std.path
+    }
+    if::compilation (hasFeature("collections")) {
+        import std.hashmap
+        import std.list
+        import std.map
+    }
+}
 
 embed C {
     #include <stdio.h>

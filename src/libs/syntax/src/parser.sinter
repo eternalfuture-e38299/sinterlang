@@ -535,6 +535,7 @@ pub class Parser {
             else if w == "open" || w == "final" || w == "inline" || w == "sealed" { if w == "inline" { flags = flags + F_INLINE_KW } }
             else if w == "priv" { flags = flags + F_PRIV }
             else if w == "ext" { flags = flags + F_EXT }
+            else if w == "async" { flags = flags + F_ASYNC }
             else if w == "operator" { flags = flags + F_OPERATOR }
             else if w == "specialize" || w == "template" { flags = flags + F_SPEC }
             else if w == "data" && (self.peekIs(1, "class") || self.peekIs(1, "struct")) { flags = flags + F_DATA }
@@ -1356,6 +1357,26 @@ pub class Parser {
             ret n
         }
         if self.atWord("match") && self.peekIs(1, "(") { val n = self.parseWhen(); self.ast.setName(n, "match"); ret n }
+        if self.atWord("async") {
+            if self.peekIs(1, "fun") {
+                self.advance()
+                val fn = self.parseFun(self.blockflags + F_ASYNC)
+                self.attachPending(fn)
+                ret fn
+            }
+            if self.peekIs(1, "for") || self.peekIs(1, "when") || self.peekIs(1, "match") {
+                self.advance()
+                val loop = self.atWord("for") ? self.parseFor() : self.parseWhen()
+                self.ast.setFlags(loop, self.ast.flag(loop) + F_ASYNC)
+                ret loop
+            }
+            if self.peekIs(1, "{") {
+                self.advance()
+                val n = self.ast.add(NodeKind.AsyncBlock, "", self.line(), self.col())
+                self.ast.addChild(n, self.parseBlock())
+                ret n
+            }
+        }
         if self.atWord("fun") {
             self.advance()
             val fn = self.parseFun(self.blockflags)
@@ -1913,6 +1934,13 @@ pub class Parser {
 
     fun parseUnary(): i64 {
         self.skipSoft()
+        if self.atWord("await") {
+            val n = self.ast.add(NodeKind.Await, "", self.line(), self.col())
+            self.advance()
+            val operand = self.parseUnary()
+            if operand >= 0 { self.ast.addChild(n, operand) }
+            ret n
+        }
         if self.cur() == TokenKind.Punct {
             val op = self.txt()
             if op == "-" || op == "!" || op == "~" || op == "*" || op == "&" || op == "++" || op == "--" {
@@ -2265,6 +2293,12 @@ pub class Parser {
             if w == "fun" {
                 self.advance()
                 ret self.parseLambda()
+            }
+            if w == "async" && self.peekIs(1, "{") {
+                self.advance()
+                val n = self.ast.add(NodeKind.AsyncBlock, "", self.line(), self.col())
+                self.ast.addChild(n, self.parseBlock())
+                ret n
             }
             if w == "if" { ret self.parseIf() }
             if w == "try" { ret self.parseTry() }

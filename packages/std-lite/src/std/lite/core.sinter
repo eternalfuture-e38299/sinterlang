@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+// @lite
+
+// std-lite::core intentionally re-exports the one canonical std::core source
+// instead of copying it.  The // @lite marker turns on E_LITE_VIOLATION checks
+// for this file: no heap, threads, filesystem, or floating point.
+module std.lite.core
+
+import std.core

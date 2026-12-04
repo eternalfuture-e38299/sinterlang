@@ -1,0 +1,7 @@
+==0|NET-CFG-MARKER
+==0|sh_features_manifest_netOnly
+==0|does_not_exist
+>=1|json-cfg
+==0|sh_std_hashmap_
+==0|sh_std_file_
+==0|sh_std_list_

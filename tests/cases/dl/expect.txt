@@ -1,0 +1,5 @@
+42
+42
+1
+42
+E_DL_SYMBOL missing_symbol

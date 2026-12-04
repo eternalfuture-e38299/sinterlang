@@ -56,6 +56,55 @@ embed C {
         return h;
     }
 
+    /* RTLD_* names differ per platform; the Sinter constants use the numbers
+       below and this function maps them to the host flags.  Unknown flags are
+       ignored instead of being passed to dlopen by accident. */
+    void* sinter_dl_open_flags(sinter_string path, int64_t flags) {
+        char* p = sinter_dl_cstr(path);
+        void* h = NULL;
+        if (!p) return NULL;
+#ifndef _WIN32
+        int f = 0;
+        f |= (flags & 1) ? RTLD_LAZY : RTLD_NOW;
+        if (flags & 2) f |= RTLD_GLOBAL; else f |= RTLD_LOCAL;
+#ifdef RTLD_NODELETE
+        if (flags & 4) f |= RTLD_NODELETE;
+#endif
+#ifdef RTLD_DEEPBIND
+        if (flags & 8) f |= RTLD_DEEPBIND;
+#endif
+        h = dlopen(p, f);
+#else
+        (void)flags;
+        h = (void*)LoadLibraryA(p);
+#endif
+        free(p);
+        return h;
+    }
+
+    /* Versioned symbol lookup.  glibc exposes dlvsym(); elsewhere fall back to
+       dlsym and leave the version check to the caller. */
+    void* sinter_dl_sym_version(void* handle, sinter_string name, sinter_string ver) {
+        if (!handle) return NULL;
+        char* p = sinter_dl_cstr(name);
+        char* v = sinter_dl_cstr(ver);
+        void* f = NULL;
+        if (!p) { free(v); return NULL; }
+#ifdef _WIN32
+        (void)v;
+        f = (void*)GetProcAddress((HMODULE)handle, p);
+#elif defined(__GLIBC__)
+        extern void* dlvsym(void*, const char*, const char*);
+        f = dlvsym(handle, p, v ? v : "");
+#else
+        (void)v;
+        f = dlsym(handle, p);
+#endif
+        free(p);
+        free(v);
+        return f;
+    }
+
     void* sinter_dl_sym(void* handle, sinter_string name) {
         if (!handle) return NULL;
         char* p = sinter_dl_cstr(name);
@@ -91,9 +140,24 @@ embed C {
 }
 
 bind C fun sinter_dl_open(path: str): cfnptr
+bind C fun sinter_dl_open_flags(path: str, flags: i64): cfnptr
 bind C fun sinter_dl_sym(handle: cfnptr, name: str): cfnptr
+bind C fun sinter_dl_sym_version(handle: cfnptr, name: str, ver: str): cfnptr
 bind C fun sinter_dl_close(handle: cfnptr): cint
 bind C fun sinter_dl_error(): str
+
+/// Resolve lazily instead of binding every symbol at load time.
+pub const RTLD_LAZY: i64 = 1
+/// Resolve all symbols immediately (the default).
+pub const RTLD_NOW: i64 = 0
+/// Make the library's symbols visible to later loads.
+pub const RTLD_GLOBAL: i64 = 2
+/// Keep the library local to this load (the default).
+pub const RTLD_LOCAL: i64 = 0
+/// Do not unload the library on `dlClose` (useful for hot-reload anchors).
+pub const RTLD_NODELETE: i64 = 4
+/// Prefer the library's own symbols over already-loaded ones (glibc).
+pub const RTLD_DEEPBIND: i64 = 8
 
 /// Load a shared library. Returns an opaque handle, or `null` on failure
 /// (call `dlError()` for the reason). The platform's usual search rules apply.
@@ -108,5 +172,71 @@ pub fun dlSym(handle: cfnptr, name: str): cfnptr => sinter_dl_sym(handle, name)
 /// Release a library handle. Returns `true` on success.
 pub fun dlClose(handle: cfnptr): bool => sinter_dl_close(handle) == 0
 
+/// Load with explicit `RTLD_*` flags. Returns `null` on failure.
+pub fun dlOpenFlags(path: str, flags: i64): cfnptr => sinter_dl_open_flags(path, flags)
+
+/// Versioned symbol lookup (glibc `dlvsym`; falls back to `dlsym` elsewhere).
+pub fun dlSymVersion(handle: cfnptr, name: str, version: str): cfnptr => sinter_dl_sym_version(handle, name, version)
+
 /// Last loader error text, or `""` when there was no error.
 pub fun dlError(): str => sinter_dl_error()
+
+/// A reloadable plugin handle with structured diagnostics.  Opening or
+/// resolving a missing symbol throws `error[E_DL_OPEN]` / `error[E_DL_SYMBOL]`
+/// with the loader message attached, so a failed load is never silent.
+pub class Plugin {
+    var path: str
+    var handle: cfnptr
+    var generation: i64
+
+    Plugin(path: str) {
+        self.path = path
+        self.handle = dlOpen(path)
+        self.generation = 0
+        if self.handle == null {
+            val msg = "error[E_DL_OPEN]: cannot load " + path + ": " + dlError()
+            throw msg
+        }
+    }
+
+    ~Plugin() {
+        if self.handle != null {
+            dlClose(self.handle)
+            self.handle = null
+        }
+    }
+
+    pub fun isLoaded(): bool => self.handle != null
+
+    pub fun symbol(name: str): cfnptr {
+        val s = dlSym(self.handle, name)
+        if s == null {
+            val msg = "error[E_DL_SYMBOL]: " + self.path + " has no symbol '" + name + "': " + dlError()
+            throw msg
+        }
+        ret s
+    }
+
+    pub fun versionedSymbol(name: str, version: str): cfnptr {
+        val s = dlSymVersion(self.handle, name, version)
+        if s == null {
+            val msg = "error[E_DL_VERSION]: " + self.path + " has no symbol '" + name + "@" + version + "': " + dlError()
+            throw msg
+        }
+        ret s
+    }
+
+    /// Hot reload: open the new image first, then swap and close the old one.
+    /// If the new image fails to load the old handle stays live.
+    pub fun reload(): void {
+        val next = dlOpen(self.path)
+        if next == null {
+            val msg = "error[E_DL_RELOAD]: cannot reload " + self.path + ": " + dlError()
+            throw msg
+        }
+        val old = self.handle
+        self.handle = next
+        self.generation = self.generation + 1
+        if old != null { dlClose(old) }
+    }
+}

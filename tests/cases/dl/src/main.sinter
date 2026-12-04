@@ -1,0 +1,26 @@
+module dl
+
+import std
+import std.dl
+
+fun main(): void {
+    val plugin = Plugin("@PLUGIN@")
+    val value = plugin.symbol("plugin_value") as () -> i64
+    val double = plugin.symbol("plugin_double") as (i64) -> i64
+    println(value())
+    println(double(21))
+    plugin.reload()
+    println(plugin.generation)
+    println(value())
+    try {
+        plugin.symbol("missing_symbol")
+    } catch (e: str) {
+        // The runtime's resolver text contains the absolute plugin path, so
+        // assert the stable diagnostic prefix and symbol name instead.
+        if e.contains("E_DL_SYMBOL") && e.contains("missing_symbol") {
+            println("E_DL_SYMBOL missing_symbol")
+        } else {
+            println("unexpected: " + e)
+        }
+    }
+}

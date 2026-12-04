@@ -1,0 +1,71 @@
+module async
+import std
+import std.async
+
+async fun work(x: i64): i64 {
+    ret x * 2
+}
+
+async fun slow(): void {
+    var i = 0
+    while i < 5000000 { i = i + 1 }
+}
+
+async fun gather(): i64 {
+    val a = work(3)
+    val b = work(4)
+    ret (await a) + (await b)
+}
+
+async fun loop(): i64 {
+    var s = 0
+    for i in 0..3 {
+        s = s + await work(i)
+    }
+    ret s
+}
+
+async fun choose(n: i64): i64 {
+    when (n) {
+        0 => { ret await work(10) }
+        else => { ret await work(1) }
+    }
+}
+
+async fun guarded(n: i64): i64 {
+    if::not (n == 0) {
+        ret await work(n)
+    }
+    ret 0
+}
+
+async fun main(): void {
+    defer { println("cleanup") }
+    println(await gather())
+    println(await loop())
+    println(await choose(0))
+    println(await guarded(5))
+    async { println("block") }
+    await async { println("awaited-block") }
+    async for i in 0..1 {
+        println(await work(i))
+    }
+
+    // timeout: a still-running future is reported as not ready
+    val s = slow()
+    println(waitTimeout(s as ptr, 0) == null)
+
+    // cancellation is observable and awaiting a cancelled void future is safe
+    val c = slow()
+    cancel(c as ptr)
+    println(isCancelled(c as ptr))
+    await c
+
+    // portable select over a pair, then join both
+    val f3 = work(3)
+    val f4 = work(4)
+    val f = select(f3 as ptr, f4 as ptr)
+    println(isReady(f))
+    println(await f3)
+    println(await f4)
+}

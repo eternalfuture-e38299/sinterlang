@@ -275,6 +275,7 @@ pub class Ctfe {
     var env_names: List<str>
     var env_vals: List<i64>
     var rt_only: List<str>
+    var features: List<str>
 
     Ctfe(tree: Ast, errors: Diagnostics) {
         self.ast = tree
@@ -284,6 +285,29 @@ pub class Ctfe {
         self.env_names = List<str>()
         self.env_vals = List<i64>()
         self.rt_only = List<str>()
+        self.features = List<str>()
+    }
+
+    pub fun setFeatures(names: List<str>): void {
+        // Copy: this Ctfe owns `features` and frees it in its destructor, so
+        // aliasing the caller's list would leave that list dangling.
+        self.features = List<str>()
+        var i: i64 = 0
+        while i < names.size() {
+            self.features.add(names.get(i))
+            i = i + 1
+        }
+    }
+
+    pub fun hasFeature(name: str): bool {
+        if name == "simd" || name == "threads" { ret true }
+        if name.startsWith("std.") { ret true }
+        // No manifest was involved (direct `sinter compile` / self-host):
+        // keep the historical full prelude.  A manifest with `features = []`
+        // inserts the `__explicit_empty__` sentinel so this does not apply.
+        if self.features.size() == 0 { ret true }
+        if self.features.indexOf("full") >= 0 { ret true }
+        ret self.features.indexOf(name) >= 0
     }
 
     pub fun setEnv(names: List<str>, vals: List<i64>): void {
@@ -412,10 +436,7 @@ pub class Ctfe {
             }
             if f == "hasFeature" || f == "std_platform_hasFeature" {
                 val feat = self.ast.size(n) > 1 ? self.evalStr(self.ast.child(n, 1)) : ""
-                if feat.startsWith("std.") { ret "1" }
-                if feat == "simd" { ret "1" }
-                if feat == "threads" { ret "1" }
-                ret ""
+                ret self.hasFeature(feat) ? "1" : ""
             }
         }
         if k == NodeKind.Binary && self.ast.text(n) == "+" {
@@ -569,6 +590,13 @@ class Transform {
         self.comp_params = List<str>()
         self.comp_bodies = List<i64>()
         self.unroll_ok = true
+    }
+
+    /// Configure the compile-time feature set.  Kept as a method rather than a
+    /// constructor parameter: constructor parameters become owned fields, and
+    /// the caller still owns its manifest feature list.
+    pub fun setFeatures(names: List<str>): void {
+        self.ctfe.setFeatures(names)
     }
 
     fun trim(s: str): str {
@@ -1332,9 +1360,8 @@ class Transform {
                     want = want.substring(1, want.length() - 1)
                 }
                 if key == "feature" {
-                    if want != "simd" && want != "threads" && !want.startsWith("std.") {
-                        self.warn(n, "W_IGNORED", "@cfg feature '" + want + "' is not known")
-                        ret true
+                    if !self.ctfe.hasFeature(want) {
+                        ret false
                     }
                 } else {
                     val got = self.cfgValue(key)
@@ -1401,8 +1428,9 @@ class Transform {
     }
 }
 
-pub fun transformProgram(ast: Ast, root: i64, entry: str, diags: Diagnostics): void {
+pub fun transformProgram(ast: Ast, root: i64, entry: str, diags: Diagnostics, features: List<str>): void {
     val t = Transform(ast, root, entry, diags)
+    t.setFeatures(features)
     t.run()
 }
 

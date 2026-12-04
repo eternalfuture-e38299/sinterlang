@@ -1,0 +1,2 @@
+>=1|sinter_future_await(
+>=1|sinter_async_runtime.c

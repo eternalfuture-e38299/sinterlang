@@ -47,6 +47,8 @@ const GEN_MODULE_H: i64 = 3
 
 pub fun runtimeHeaderText(): str => runtimeHeader()
 pub fun runtimeSourceText(): str => runtimeSource()
+pub fun asyncRuntimeHeaderText(): str => asyncRuntimeHeader()
+pub fun asyncRuntimeSourceText(): str => asyncRuntimeSource()
 
 fun hasFlag(flags: i64, want: i64): bool {
     if want == 0 { ret false }
@@ -232,6 +234,11 @@ pub class CodeGen {
     var loop_ids: List<i64>
     var loop_counter: i64
     var pending_label: str
+    /// Program uses `async`: emit the pthread-backed future support file.
+    var async_support: bool
+    /// Non-zero while emitting an async function body; `await` is rejected
+    /// when this is zero (E_AWAIT_OUTSIDE_ASYNC).
+    var async_depth: i64
 
     CodeGen(tree: Ast, errors: Diagnostics, optLevel: i64 = 0) {
         self.ast = tree
@@ -318,7 +325,12 @@ pub class CodeGen {
         self.loop_ids = List<i64>()
         self.loop_counter = 0
         self.pending_label = ""
+        self.async_support = false
+        self.async_depth = 0
     }
+
+    /// Enable the async runtime include/implementation for this compilation.
+    pub fun setAsyncSupport(on: bool): void { self.async_support = on }
 
     fun inModule(n: i64): bool {
         if self.gen_mode != GEN_MODULE_C && self.gen_mode != GEN_MODULE_H { ret true }
@@ -854,6 +866,11 @@ pub class CodeGen {
             val m = self.ast.child(cls, k)
             if self.ast.kind(m) == NodeKind.Fun && m != ctor && !self.isDestructor(m) && !hasFlag(self.ast.flag(m), F_PRIV) {
                 val mowner = owner + " method " + self.ast.text(m)
+                if hasFlag(self.ast.flag(m), F_ASYNC) {
+                    self.err(m, "error[E_EXPORT_GENERIC]: shared library export cannot expose async: " + mowner + " returns a Future; async runs inside the library, so export a non-async wrapper or a synchronous result")
+                    k = k + 1
+                    continue
+                }
                 if self.isGenericFn(m) {
                     self.err(m, "error[E_EXPORT_GENERIC]: shared library export cannot expose generics: " + mowner + " declares type parameters; use a non-generic method, or define a named monomorphic alias in this module")
                     k = k + 1
@@ -1082,6 +1099,11 @@ pub class CodeGen {
                 }
             }
             val owner = "pub fun " + name
+            if hasFlag(self.ast.flag(fn), F_ASYNC) {
+                self.err(fn, "error[E_EXPORT_GENERIC]: shared library export cannot expose async: " + owner + " returns a Future; async runs inside the library, so export a non-async wrapper or a synchronous result")
+                i = i + 1
+                continue
+            }
             val ret = self.substType(self.fret.get(i))
             val pnodes = self.paramNodes(fn)
             // Export-time generic gate: declarations with their own type
@@ -3071,6 +3093,7 @@ pub class CodeGen {
 
     fun resolveType(t: str): str {
         var st = self.substType(t)
+        if st.startsWith("Future<") { ret "sinter_future*" }
         if self.isFnType(st) { ret self.fnTypeDecl(st, "") }
         if st.length() > 0 && st.at(st.length() - 1) == 63 { st = st.substring(0, st.length() - 1) }
         if st.length() > 0 && st.at(st.length() - 1) == 38 {
@@ -3224,6 +3247,27 @@ pub class CodeGen {
         ret "sinter_gen_" + fam + "_" + sfx + "(" + a + ")"
     }
 
+    /// `async { ... }` v1 lowering: the block runs inline in the enclosing
+    /// function (so `await` inside it keeps working), and the expression
+    /// result is an already-completed future.  A CPS state machine is not
+    /// required for the scope block to be semantically callable.
+    fun asyncBlockExec(node: i64): str {
+        var child = node
+        var ci: i64 = 0
+        while ci < self.ast.size(node) {
+            val ch = self.ast.child(node, ci)
+            if self.ast.kind(ch) == NodeKind.Block { child = ch; break }
+            ci = ci + 1
+        }
+        // Emit the block directly into the current function buffer.  The
+        // block therefore runs before the surrounding declaration/call, which
+        // is exactly the evaluation order of `async { ... }`.
+        self.async_depth = self.async_depth + 1
+        self.stmt(child)
+        self.async_depth = self.async_depth - 1
+        ret "sinter_future_completed()"
+    }
+
     fun exprBlock(node: i64): str {
         var n = node
         if self.ast.kind(n) == NodeKind.BlockExpr && self.ast.size(n) > 0 { n = self.ast.child(n, 0) }
@@ -3253,6 +3297,14 @@ pub class CodeGen {
         if op == "+" && (a == "str" || b == "str") { ret "str" }
         if a == "f32" || a == "f64" || b == "f32" || b == "f64" { ret "f64" }
         ret "i64"
+    }
+
+    /// `Future<T>` -> `T`; empty when the type is not a future.
+    fun futureElem(t: str): str {
+        if t.startsWith("Future<") && t.endsWith(">") && t.length() > 8 {
+            ret t.substring(7, t.length() - 1)
+        }
+        ret ""
     }
 
     fun typeOf(node: i64): str {
@@ -3310,6 +3362,14 @@ pub class CodeGen {
             }
             ret ""
         }
+        if k == NodeKind.Await {
+            if self.ast.size(node) > 0 {
+                val ft = self.typeOf(self.ast.child(node, 0))
+                ret self.futureElem(ft)
+            }
+            ret ""
+        }
+        if k == NodeKind.AsyncBlock { ret "Future<void>" }
         if k == NodeKind.Unary {
             val op = self.ast.text(node)
             if op == "!" { ret "bool" }
@@ -3409,7 +3469,10 @@ pub class CodeGen {
                     if ta.length() == 0 { ta = self.inferCallArgs(self.fnodes.get(fi), node) }
                     if ta.length() > 0 { ret self.substWith(self.fret.get(fi), self.fnParams(self.fnodes.get(fi)), self.splitArgs(ta)) }
                 }
-                if fi >= 0 { ret self.fret.get(fi) }
+                if fi >= 0 {
+                    if hasFlag(self.ast.flag(self.fnodes.get(fi)), F_ASYNC) { ret "Future<" + self.substWith(self.fret.get(fi), self.fnParams(self.fnodes.get(fi)), self.splitArgs(self.ast.text(node))) + ">" }
+                    ret self.fret.get(fi)
+                }
                 if name == "sinter_gen_text" || name.startsWith("sinter_gen_text_") { ret "str" }
                 if name.startsWith("sinter_str_from") || name.startsWith("sinter_num_from") { ret "str" }
                 ret self.fnReturn(name)
@@ -3418,7 +3481,10 @@ pub class CodeGen {
                 val q = self.qualifiedName(self.pathOf(callee))
                 if q.length() > 0 {
                     val fi = self.findFn(q)
-                    if fi >= 0 { ret self.fret.get(fi) }
+                    if fi >= 0 {
+                        if hasFlag(self.ast.flag(self.fnodes.get(fi)), F_ASYNC) { ret "Future<" + self.fret.get(fi) + ">" }
+                        ret self.fret.get(fi)
+                    }
                 }
                 val ob = self.ast.child(callee, 0)
                 if self.ast.kind(ob) == NodeKind.IdentExpr {
@@ -3426,7 +3492,10 @@ pub class CodeGen {
                     val ci = self.findClassAny(cn)
                     if ci >= 0 {
                         val mi = self.classMethod(ci, self.ast.text(callee))
-                        if mi >= 0 { ret self.ast.auxText(mi) }
+                        if mi >= 0 {
+                            if hasFlag(self.ast.flag(mi), F_ASYNC) { ret "Future<" + self.ast.auxText(mi) + ">" }
+                            ret self.ast.auxText(mi)
+                        }
                     }
                 }
                 val objt = self.typeOf(ob)
@@ -3940,8 +4009,31 @@ pub class CodeGen {
         ret "(" + objExpr + " ? " + body + " : (abort(), " + alt + "))"
     }
 
+    fun awaitExpr(node: i64): str {
+        if self.async_depth == 0 {
+            self.err(node, "error[E_AWAIT_OUTSIDE_ASYNC]: 'await' is only allowed inside an async function, async block, or async loop")
+        }
+        if self.ast.size(node) == 0 { ret "0" }
+        val inner = self.ast.child(node, 0)
+        val ft = self.typeOf(inner)
+        val elem = self.futureElem(ft)
+        if elem.length() == 0 {
+            self.err(node, "error[E_AWAIT_NOT_FUTURE]: 'await' expects a Future, found '" + ft + "'")
+            ret "0"
+        }
+        val ct = self.resolveType(elem)
+        if ct.length() == 0 {
+            self.err(node, "error[E_AWAIT_BAD_TYPE]: unsupported awaited type '" + elem + "'")
+            ret "0"
+        }
+        val e = self.expr(inner)
+        if ct == "void" { ret "(sinter_future_await(" + e + "), (void)0)" }
+        ret "(*(" + ct + "*)sinter_future_await(" + e + "))"
+    }
+
     fun expr(node: i64): str {
         val k = self.ast.kind(node)
+        if k == NodeKind.Await { ret self.awaitExpr(node) }
         if k == NodeKind.Lambda {
             self.recordCaptures(node)
             ret self.capInitExpr(node)
@@ -4719,6 +4811,7 @@ pub class CodeGen {
             if self.ast.size(node) == 0 { out = out + "0" }
             ret out + "}"
         }
+        if k == NodeKind.AsyncBlock { ret self.asyncBlockExec(node) }
         if k == NodeKind.BlockExpr { ret self.exprBlock(node) }
         if k == NodeKind.If {
             if hasFlag(self.ast.flag(node), F_COMPILE) {
@@ -4799,6 +4892,13 @@ pub class CodeGen {
     // ---- statements --------------------------------------------------------
     fun stmt(node: i64): void {
         val k = self.ast.kind(node)
+        if k == NodeKind.AsyncBlock {
+            val f = self.asyncBlockExec(node)
+            self.emitPre()
+            self.line(f + ";")
+            self.emitPost()
+            ret
+        }
         if k == NodeKind.Block {
             if self.ast.text(node) == "with" && self.ast.size(node) > 1 {
                 self.line("{")
@@ -5747,7 +5847,8 @@ pub class CodeGen {
         while i < self.ast.size(cls) {
             val m = self.ast.child(cls, i)
             if self.ast.kind(m) == NodeKind.Fun && m != ctor && !self.isDestructor(m) {
-                val rt = self.resolveType(self.ast.auxText(m))
+                var rt = self.resolveType(self.ast.auxText(m))
+                if hasFlag(self.ast.flag(m), F_ASYNC) { rt = "sinter_future*" }
                 var params = self.paramList(m)
                 if !self.isStatic(m) {
                     if params.length() > 0 { params = self.classCName(name) + "* self, " + params } else { params = self.classCName(name) + "* self" }
@@ -6310,6 +6411,52 @@ pub class CodeGen {
         self.cur_noraij = false
     }
 
+    /// Emit the public future-returning wrapper for `async fun`: the body
+    /// above runs on a worker thread; the wrapper allocates the context and
+    /// returns a future immediately.
+    fun emitAsyncWrapper(fn: i64, bodyName: str, rt: str, params: str) : void {
+        val pub = self.fnCName(fn)
+        val sp = self.staticPrefix(fn)
+        val ctx = "sinter_async_ctx_" + bodyName
+        val runner = "sinter_async_run_" + bodyName
+        val pnodes = self.paramNodes(fn)
+        var fields = ""
+        var inits = ""
+        var args = ""
+        var i: i64 = 0
+        while i < pnodes.size() {
+            val p = pnodes.get(i)
+            val pn = self.ast.text(p)
+            val pt = self.resolveType(self.substType(self.ast.auxText(p)))
+            fields = fields + "    " + pt + " " + pn + ";\n"
+            inits = inits + "    c->" + pn + " = v_" + pn + ";\n"
+            if i > 0 { args = args + ", " }
+            args = args + "c->" + pn
+            i = i + 1
+        }
+        if pnodes.size() == 0 { fields = "    int __dummy;\n" }
+        self.sb.append("typedef struct {\n    sinter_future* fut;\n" + fields + "} " + ctx + ";\n\n")
+        self.sb.append("static void* " + runner + "(void* raw) {\n")
+        self.sb.append("    " + ctx + "* c = (" + ctx + "*)raw;\n")
+        val ct = self.resolveType(rt)
+        if ct == "void" {
+            self.sb.append("    " + bodyName + "(" + args + ");\n")
+            self.sb.append("    sinter_future_complete(c->fut, NULL, 0);\n")
+        } else {
+            self.sb.append("    " + ct + " result = " + bodyName + "(" + args + ");\n")
+            self.sb.append("    sinter_future_complete(c->fut, &result, sizeof(result));\n")
+        }
+        self.sb.append("    free(c);\n    return NULL;\n}\n\n")
+        self.sb.append(sp + "sinter_future* " + pub + "(" + (params.length() == 0 ? "void" : params) + ") {\n")
+        self.sb.append("    sinter_future* f = sinter_future_new();\n")
+        self.sb.append("    " + ctx + "* c = (" + ctx + "*)malloc(sizeof(" + ctx + "));\n")
+        self.sb.append("    if (!c) abort();\n")
+        self.sb.append("    c->fut = f;\n")
+        self.sb.append(inits)
+        self.sb.append("    sinter_future_start(f, " + runner + ", c);\n")
+        self.sb.append("    return f;\n}\n\n")
+    }
+
     fun setFnInst(fn: i64, argsText: str): str {
         self.cur_params = self.fnParams(fn)
         self.cur_args = self.splitArgs(argsText)
@@ -6320,6 +6467,7 @@ pub class CodeGen {
         self.setFnInst(fn, argsText)
         var rt = self.resolveType(self.ast.auxText(fn))
         if rt.length() == 0 { rt = "void" }
+        if hasFlag(self.ast.flag(fn), F_ASYNC) && self.ast.text(fn) != "main" { rt = "sinter_future*" }
         val params = self.paramList(fn)
         self.sb.append("" + rt + " " + name + "(" + (params.length() == 0 ? "void" : cloneText(params)) + ");\n")
         self.clearInst()
@@ -6387,7 +6535,10 @@ pub class CodeGen {
         // `.sinterlib` declaration: the body lives in the dynamic library.
         if hasFlag(self.ast.flag(fn), F_SINTERLIB) { ret }
         val name = self.ast.text(fn)
-        val cfn = self.fnCName(fn)
+        val isAsync = hasFlag(self.ast.flag(fn), F_ASYNC)
+        val asyncMain = isAsync && name == "main"
+        val asyncWrapper = isAsync && !asyncMain
+        val cfn = asyncWrapper ? self.fnCName(fn) + "__body" : self.fnCName(fn)
         val fidx = self.findFnNode(fn)
         self.cur_noraij = hasFlag(self.ast.flag(fn), F_NORAII)
         var rt = "void"
@@ -6425,6 +6576,7 @@ pub class CodeGen {
         }
         self.sb.append(sig + " {\n")
         self.indent = 1
+        if isAsync { self.async_depth = self.async_depth + 1 }
         self.currentret = rt
         val recv = self.ast.extOf(fn)
         if recv.length() > 0 {
@@ -6474,6 +6626,8 @@ pub class CodeGen {
         if name == "main" { self.line("return 0;") }
         self.indent = 0
         self.sb.append("}\n\n")
+        if isAsync { self.async_depth = self.async_depth - 1 }
+        if asyncWrapper { self.emitAsyncWrapper(fn, cfn, rt, params) }
         self.cur_noraij = false
     }
 
@@ -7034,6 +7188,7 @@ pub class CodeGen {
             // header must have stdio available before anything else.
             self.sb.append("#include <stdio.h>\n")
             self.sb.append("#include \"sinter_runtime.h\"\n")
+            if self.async_support { self.sb.append("#include \"sinter_async_runtime.h\"\n") }
             self.sb.append("#include \"sinter_fwd.h\"\n")
             // Only the modules this one imports are pulled in: no shared
             // catch-all header, and no transitive over-exposure.
@@ -7067,8 +7222,16 @@ pub class CodeGen {
         } else {
             self.sb.append(runtimeHeader())
             self.sb.append("\n")
+            if self.async_support {
+                self.sb.append(asyncRuntimeHeader())
+                self.sb.append("\n")
+            }
             self.sb.append(runtimeSource())
             self.sb.append("\n")
+            if self.async_support {
+                self.sb.append(asyncRuntimeSource())
+                self.sb.append("\n")
+            }
         }
         if self.gen_mode != GEN_DECLS && self.gen_mode != GEN_MODULE_H {
             self.sb.append("static void snt_out(sinter_string s, FILE* f) { if (s.len > 0 && s.data) fwrite(s.data, 1, (size_t)s.len, f); }\n")
@@ -7201,7 +7364,8 @@ pub class CodeGen {
         while i < self.fnodes.size() {
             val fn = self.fnodes.get(i)
             if self.fnames.get(i) != "main" && !self.isGenericFn(fn) && self.protoWanted(fn) {
-                val rt = self.resolveType(self.fret.get(i))
+                var rt = self.resolveType(self.fret.get(i))
+                if hasFlag(self.ast.flag(fn), F_ASYNC) { rt = "sinter_future*" }
                 if rt.length() > 0 {
                     val ps = self.paramList(fn)
                     self.sb.append(self.staticPrefix(fn) + "" + rt + " " + self.fnCName(fn) + "(" + (ps.length() == 0 ? "void" : cloneText(ps)) + ");\n")

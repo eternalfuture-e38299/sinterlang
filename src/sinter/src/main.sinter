@@ -18,7 +18,7 @@ import cfront
 import cparse
 import csem
 import cmak
-import std.async
+import std.async.executor
 import std.thread
 import std.platform
 import pkg
@@ -129,6 +129,7 @@ class Manifest {
     var defs: List<str>
     var subdirs: List<str>
     var options: List<str>
+    var features: List<str>
     var deps: List<Dep>
     var conds: List<str>
     var condBlobs: List<str>
@@ -147,6 +148,7 @@ class Manifest {
         self.defs = List<str>()
         self.subdirs = List<str>()
         self.options = List<str>()
+        self.features = List<str>()
         self.deps = List<Dep>()
         self.conds = List<str>()
         self.condBlobs = List<str>()
@@ -595,6 +597,16 @@ fun loadManifest(path: str): Manifest {
     if m.entry.length() == 0 { m.entry = "src/main.sinter" }
     if m.artifact.length() == 0 { m.artifact = "exe" }
     m.deps = parseDeps(tableText(text, "dependencies"))
+    // Feature set for compile-time pruning.  An explicit `features = []`
+    // means "nothing enabled"; a manifest with no `features` key keeps the
+    // historical full standard library (the old `import std` behaviour).
+    val pkgFeatures = tableText(text, "package")
+    val featureTable = tableText(text, "features")
+    if pkgFeatures.indexOf("features =") >= 0 { m.features = parseArray(pkgFeatures, "features") }
+    else if featureTable.indexOf("features =") >= 0 { m.features = parseArray(featureTable, "features") }
+    else if text.indexOf("features =") >= 0 { m.features = parseArray(text, "features") }
+    else { m.features.add("full") }
+    if m.features.size() == 0 { m.features.add("__explicit_empty__") }
     parseLinkConditions(text, m)
     val base = dirName(path)
     m.version = resolveVersion(m.version, base)
@@ -1831,7 +1843,7 @@ fun compileEntry(root: str, m: Manifest, outDir: str, debug: bool, stdName: str,
     // already resolved `incs`, so the compiler reuses exactly that module graph.
     val listPath = joinPath(outDir, "sources.cmake")
     val wantSinterlib = m.artifact == "shared"
-    val rc = compiler.compileProject(manifest, outDir, incs, listPath, cstd(), codegenOpt, wantSinterlib)
+    val rc = compiler.compileProject(manifest, outDir, incs, listPath, cstd(), codegenOpt, wantSinterlib, m.features)
     // Mixed C projects: include hand-written .c files alongside generated C.
     val native = List<str>()
     collectNativeSources(root, native)

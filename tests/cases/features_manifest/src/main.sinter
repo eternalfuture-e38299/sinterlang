@@ -1,0 +1,28 @@
+module features_manifest
+import std
+
+if::compilation (hasFeature("json")) {
+    fun jsonPart(): void { println("json-on") }
+} else {
+    fun jsonPart(): void { println("json-off") }
+}
+
+if::compilation (hasFeature("net")) {
+    // The feature is off, so this import must never be resolved.
+    import does.not.exist
+    fun netPart(): void { println("net-on") }
+} else {
+    fun netPart(): void { println("net-off") }
+}
+
+@cfg(feature="net")
+fun netOnly(): void { println("NET-CFG-MARKER") }
+
+@cfg(feature="json")
+fun jsonOnly(): void { println("json-cfg") }
+
+fun main(): void {
+    jsonPart()
+    netPart()
+    jsonOnly()
+}

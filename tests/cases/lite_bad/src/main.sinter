@@ -1,0 +1,7 @@
+// @lite
+module lite_bad
+
+fun main(): void {
+    val ratio = 1.5
+    println(ratio)
+}

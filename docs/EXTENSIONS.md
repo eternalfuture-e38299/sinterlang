@@ -29,6 +29,10 @@
 | v3 作用域函数/别名 | 同上（`apply_also`、`typealias`、`fn_ref`、`cfg_attr`、`use_alias`） |
 | v3 属性访问器 | 同上（`accessor`） |
 | 动态库稳定 ABI | 同上（`shared_abi`、`shared_abi_generic_bad`）；C 客户端在 `abi_check.sh` 中编译链接 |
+| async / await | 同上（`async`、`async_await_bad`、`async_export_bad`） |
+| manifest features | 同上（`features_manifest`） |
+| 运行时动态加载 | 同上（`dl`） |
+| std-lite 约束 | 同上（`lite_bad`）；`// @lite` 与 `packages/std-lite/` 触发 `E_LITE_VIOLATION` |
 | 自举固定点 | `CC=clang sh tests/check_sinter.sh "$BIN"` |
 | LSP | `sh tests/check_sinter_lsp.sh` |
 
@@ -49,6 +53,20 @@
 - 动态库 ABI：`artifact = "shared"` 的 `.sinterlib` 导出 `pub class` / `struct` /
   `data class` / `enum`（含带载荷枚举），并生成布局稳定的 C 头文件、构造/析构签名、
   方法表序号、枚举 tag 常量与 case 名字符串表。
+- `async fun` / `await` / `async { ... }` / `async for` / `async when`：语法、
+  语义与代码生成全链路生效；`await` 只能出现在 async 函数或 async 块内。
+- manifest `features = [...]`：驱动 `hasFeature("...")` 与 `@cfg(feature="...")`，
+  未启用的编译期分支（含其中的 `import`）不进入代码生成。缺省 `features` 等价于
+  `["full"]`，保持旧工程行为。
+- `std.dl`：`dlopen` / `dlsym` / `dlclose`、`RTLD_*` 标志、带版本符号
+  (`dlSymVersion`) 与可热重载的 `Plugin`；失败抛 `E_DL_OPEN` / `E_DL_SYMBOL` /
+  `E_DL_VERSION` / `E_DL_RELOAD`。
+- `std-lite`：`packages/std-lite/src/std/lite/core.sinter` 以 `import std.core`
+  复用同一份实现（不复制），模块顶部的 `// @lite` 或 `packages/std-lite/`
+  路径启用 `E_LITE_VIOLATION`：堆分配、线程/async、FS、浮点类型或字面量、
+  以及嵌入 C 的 `malloc`/`fopen`/`pthread` 都会失败。std-lite 独立版本 `0.1.0`。
+  当前闸门只扫描 lite 模块自身的声明；`std.core` 里已有的浮点辅助仍随
+  `import std.core` 进入，完整无浮点的 core 裁剪尚未完成。
 
 ### v3 已生效
 
@@ -341,6 +359,76 @@ user?.name ??= "anonymous"
   `shabi_point`），不随编译器内部实例名变化；`.sinterlib` 中的类型名使用
   模块内短名（`Point`），调用方重新做模块限定。
 
+## 3.6 async / await
+
+```sinter
+async fun fetch(id: i64): i64 {
+    ret id * 2
+}
+
+async fun main(): void {
+    val a = fetch(3)
+    val b = fetch(4)
+    println((await a) + (await b))
+    async { println("scope") }
+    async for i in 0..2 { println(await fetch(i)) }
+}
+```
+
+- 类型：`async fun f(...): T` 的调用结果是内建 `Future<T>`（非泛型用户类型，
+  不要求用户导入 `std.result`）；`await` 的结果是 `T`，`Future<void>` 的
+  `await` 是 `void` 表达式。
+- 上下文：`await` 只能出现在 async 函数、`async { ... }` 或 async 块内部；
+  否则报 `E_AWAIT_OUTSIDE_ASYNC`。对非 `Future` 值 `await` 报
+  `E_AWAIT_NOT_FUTURE`。
+- `async for` / `async when` 复用普通循环与 `when` 的代码生成，`await` 可以
+  出现在循环体、`when` 分支、`if::not` 和 `defer` 中。
+- 本轮 lowering 采用**线程后备的可恢复执行**：每个非 `main` 的 async 函数
+  生成一个 `<fn>__body` 普通 C 函数和一个分配上下文、启动 pthread、返回
+  `sinter_future*` 的包装器；`await` lower 为 `sinter_future_await`（带结果
+  拷贝）。`main` 本身若是 async，仍生成普通 `int main`，可直接 `await`。
+  `async { ... }` 在当前位置内联执行并返回已完成的 future。该模型不使用
+  VM/GC，生成物仍是普通 C；完整 CPS 状态机 lowering 尚未替换此实现。
+- 运行时头/源（`sinter_async_runtime.*`）只在使用 async 的工程中生成。
+- 跨动态库：async 函数或 async 方法不能进入 `artifact = "shared"` 的
+  `pub` 导出集合；导出阶段报 `E_EXPORT_GENERIC` 并提示导出同步包装器。
+- 执行器：`std.async` 提供 `Executor`（线程池）、`newSingleThreadExecutor`、
+  `spawnBlocking`；`await_timeout` / `cancel` / `ready` 由生成的 async 运行时
+  提供。
+
+## 3.7 manifest features
+
+```toml
+[package]
+features = ["json", "net", "dl", "libc"]
+```
+
+- `hasFeature("json")` 在 CTFE 中为真；未列出的名字为假。
+- `@cfg(feature="net")` 与 `if::compilation(hasFeature("net"))` 使用同一集合，
+  未命中时声明/分支（包括 `import`）不产生代码。
+- 缺省 `features` 等价于 `["full"]`，旧工程行为不变；显式 `features = []`
+  表示不启用可选特性。
+- `std` / `simd` / `threads` 仍作为兼容的内置特性名始终可用。
+
+## 3.8 std.dl
+
+`std.dl` 同时提供裸接口和可诊断的插件对象：
+
+```sinter
+val p = Plugin("libplugin.so")
+val f = p.symbol("run") as () -> i64
+println(f())
+p.reload()
+```
+
+- `dlOpen` / `dlOpenFlags` / `dlSym` / `dlSymVersion` / `dlClose` / `dlError`；
+  `RTLD_LAZY` / `RTLD_NOW` / `RTLD_GLOBAL` / `RTLD_LOCAL` / `RTLD_NODELETE` /
+  `RTLD_DEEPBIND` 为固定 i64 常量。
+- 符号版本在 glibc 走 `dlvsym`，其他平台回退 `dlsym`（版本由调用方校验）。
+- `Plugin` 在打开、解析、版本匹配、重载失败时分别抛
+  `error[E_DL_OPEN]` / `error[E_DL_SYMBOL]` / `error[E_DL_VERSION]` /
+  `error[E_DL_RELOAD]`，消息含加载器原文，不会静默返回空句柄。
+
 ## 4. 编译期断言与诊断
 
 ```sinter
@@ -375,7 +463,12 @@ user?.name ??= "anonymous"
 | `E_CT_IMPURE` | CTFE 调用 `@rt_only` 或非纯函数 |
 | `E_DERIVE_UNSUPPORTED` | `@derive(Hash/Ord)` 遇不支持字段 |
 | `E_NAMED_DUP` / `E_NAMED_UNKNOWN` | 命名参数重复 / 未知 |
-| `E_EXPORT_GENERIC` | 共享库导出集合中出现泛型声明或泛型实例 |
+| `E_EXPORT_GENERIC` | 共享库导出集合中出现泛型声明/实例，或 async 符号 |
+| `E_AWAIT_OUTSIDE_ASYNC` | `await` 出现在 async 函数或 async 块之外 |
+| `E_AWAIT_NOT_FUTURE` | `await` 的操作数不是 `Future<T>` |
+| `E_AWAIT_BAD_TYPE` | `await` 操作数类型无法解析 |
+| `E_DL_OPEN` / `E_DL_SYMBOL` / `E_DL_VERSION` / `E_DL_RELOAD` | 动态库打开、取符号、版本符号、热重载失败（含加载器原文） |
+| `E_LITE_VIOLATION` | `// @lite` / std-lite 模块使用堆、线程、FS 或浮点 |
 
 ## 6. 测试
 
@@ -391,6 +484,14 @@ user?.name ??= "anonymous"
 链接 `.so` 调用构造/方法/析构并读取 tag 与载荷；`abi_check.sh` 额外断言
 `.sinterlib` 可独立 parse、ABI 头文件可独立编译。泛型导出闸门由
 `tests/cases/shared_abi_generic_bad/` 覆盖（`E_EXPORT_GENERIC`）。
+
+async / await 由 `tests/cases/async/` 覆盖：基本 await、并发 join、`when` /
+`if::not` / 循环 / `defer` 中的 await、async 作用域块、async for、超时、
+取消与 select；`async_await_bad/` 断言 `E_AWAIT_OUTSIDE_ASYNC`，
+`async_export_bad/` 断言 async 共享库导出被 `E_EXPORT_GENERIC` 拒绝。
+manifest features 由 `features_manifest/` 覆盖 `hasFeature`、`@cfg` 与死分支
+import 裁剪；`std.dl` 由 `dl/` 覆盖插件加载、版本符号、热重载与 `E_DL_*`。
+std-lite 的编译期约束由 `lite_bad/` 覆盖（`E_LITE_VIOLATION`）。
 
 `tests/check.sh` 额外支持可选的 `expect_warn.txt`：每行都必须出现在构建日志中，
 用于断言告警存在但构建仍然成功；可选 `abi_check.sh` 在构建后执行额外的

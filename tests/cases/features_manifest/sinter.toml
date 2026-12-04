@@ -1,0 +1,8 @@
+[package]
+name = "features_manifest"
+version = "0.1.0"
+entry = "src/main.sinter"
+features = ["json"]
+
+[dependencies]
+std = { version = "1.5.2", source = "path:../../../packages/std" }
