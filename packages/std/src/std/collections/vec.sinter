@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: `Vec<T>` (collections.vec)
+//
+// The familiar growable contiguous sequence.  This is the `Vec` spelling of the
+// existing `List<T>` representation: one typed buffer, length and capacity,
+// with `sinter_gen_*` element actions.  It is a thin adapter rather than a
+// second implementation so both containers share the exact same growth and
+// ownership rules.
+//
+//     import std.collections.vec
+//
+//     val v = Vec<i64>()
+//     v.push(1); v.push(2)
+//     println(v.len())        // 2
+//     println(v.pop())        // 2
+module std.collections.vec
+
+import std
+import std.list
+import std.generic
+
+pub class Vec<T> : Any {
+    var inner: List<T>
+
+    Vec(initialCapacity: i64 = 0) {
+        self.inner = List<T>()
+        if initialCapacity > 0 { self.inner.reserve(initialCapacity) }
+    }
+
+    pub override fun typeLabel(): str => "Vec"
+    pub override fun toString(): str => self.inner.toString()
+
+    pub fun size(): i64 => self.inner.size()
+    pub fun len(): i64 => self.inner.size()
+    pub fun capacity(): i64 => self.inner.capacity()
+    pub fun isEmpty(): bool => self.inner.isEmpty()
+
+    pub fun reserve(need: i64): void => self.inner.reserve(need)
+
+    pub fun push(v: T): void => self.inner.add(v)
+    pub fun pushBack(v: T): void => self.inner.add(v)
+
+    pub fun pop(): T => self.inner.removeLast()
+    pub fun popBack(): T => self.inner.removeLast()
+
+    pub fun get(i: i64): T => self.inner.get(i)
+    pub fun getOr(i: i64, fallback: T): T => self.inner.getOr(i, fallback)
+
+    pub fun set(i: i64, v: T): void => self.inner.set(i, v)
+
+    pub fun front(): T => self.inner.first()
+    pub fun back(): T => self.inner.last()
+
+    pub fun insert(at: i64, v: T): void => self.inner.addAt(at, v)
+    pub fun removeAt(i: i64): T => self.inner.removeAt(i)
+
+    pub fun indexOf(v: T): i64 => self.inner.indexOf(v)
+    pub fun contains(v: T): bool => self.inner.contains(v)
+
+    pub fun clear(): void => self.inner.clear()
+
+    /// Swap the contents of two vectors without moving elements.
+    pub fun swap(other: Vec<T>): void {
+        val tmp = self.inner
+        self.inner = other.inner
+        other.inner = tmp
+    }
+
+    /// Borrow the backing buffer (valid until the next growth).
+    pub fun raw(): *T => self.inner.data
+
+    /// Borrow the underlying list; useful when an API expects `List<T>`.
+    pub fun asList(): List<T> => self.inner
+}

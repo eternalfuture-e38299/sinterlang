@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: parallel iteration hook (iter.parallel)
+//
+// A tiny pthread fan-out for CPU-bound loops.  The callback receives one index
+// at a time; callers must synchronise any shared mutation themselves (use
+// `std.core.atomic` or `std.thread.Mutex`).  `workers <= 1` runs inline, which
+// keeps tests deterministic.
+//
+// This is intentionally a *hook*: the future task-pool integration can replace
+// `sinter_par_run` with `std.async.executor` without changing this API.
+//
+//     import std.iter.parallel
+//
+//     fun work(i: i64): void { /* ... */ }
+//     parallelFor(0, 1000, 4, work)
+module std.iter.parallel
+
+import std
+import std.list
+
+embed C {
+    #include <pthread.h>
+    #include <stdint.h>
+    #include <stdlib.h>
+
+    typedef void (*sinter_par_body)(int64_t);
+
+    typedef struct {
+        int64_t start;
+        int64_t end;
+        sinter_par_body body;
+    } sinter_par_task;
+
+    typedef struct {
+        int64_t* items;
+        int64_t start;
+        int64_t end;
+        sinter_par_body body;
+    } sinter_par_task_i64;
+
+    static void* sinter_par_worker(void* arg) {
+        sinter_par_task* t = (sinter_par_task*)arg;
+        for (int64_t i = t->start; i < t->end; ++i) t->body(i);
+        return 0;
+    }
+
+    static void* sinter_par_worker_i64(void* arg) {
+        sinter_par_task_i64* t = (sinter_par_task_i64*)arg;
+        for (int64_t i = t->start; i < t->end; ++i) t->body(t->items[i]);
+        return 0;
+    }
+
+    void sinter_par_run(int64_t start, int64_t end, int64_t workers, sinter_par_body body) {
+        if (end <= start || !body) return;
+        int64_t total = end - start;
+        if (workers <= 1 || total <= 1) {
+            for (int64_t i = start; i < end; ++i) body(i);
+            return;
+        }
+        if (workers > total) workers = total;
+        pthread_t* threads = (pthread_t*)malloc((size_t)workers * sizeof(pthread_t));
+        sinter_par_task* tasks = (sinter_par_task*)malloc((size_t)workers * sizeof(sinter_par_task));
+        if (!threads || !tasks) {
+            if (threads) free(threads);
+            if (tasks) free(tasks);
+            for (int64_t i = start; i < end; ++i) body(i);
+            return;
+        }
+        int64_t chunk = (total + workers - 1) / workers;
+        int64_t made = 0;
+        for (int64_t w = 0; w < workers; ++w) {
+            int64_t s = start + w * chunk;
+            int64_t e = s + chunk;
+            if (s >= end) break;
+            if (e > end) e = end;
+            tasks[made].start = s;
+            tasks[made].end = e;
+            tasks[made].body = body;
+            if (pthread_create(&threads[made], 0, sinter_par_worker, &tasks[made]) != 0) {
+                sinter_par_worker(&tasks[made]);
+            } else {
+                made++;
+            }
+        }
+        for (int64_t w = 0; w < made; ++w) pthread_join(threads[w], 0);
+        free(threads);
+        free(tasks);
+    }
+
+    void sinter_par_run_i64(int64_t* items, int64_t n, int64_t workers, sinter_par_body body) {
+        if (!items || n <= 0 || !body) return;
+        if (workers <= 1 || n <= 1) {
+            for (int64_t i = 0; i < n; ++i) body(items[i]);
+            return;
+        }
+        if (workers > n) workers = n;
+        pthread_t* threads = (pthread_t*)malloc((size_t)workers * sizeof(pthread_t));
+        sinter_par_task_i64* tasks = (sinter_par_task_i64*)malloc((size_t)workers * sizeof(sinter_par_task_i64));
+        if (!threads || !tasks) {
+            if (threads) free(threads);
+            if (tasks) free(tasks);
+            for (int64_t i = 0; i < n; ++i) body(items[i]);
+            return;
+        }
+        int64_t chunk = (n + workers - 1) / workers;
+        int64_t made = 0;
+        for (int64_t w = 0; w < workers; ++w) {
+            int64_t s = w * chunk;
+            if (s >= n) break;
+            int64_t e = s + chunk;
+            if (e > n) e = n;
+            tasks[made].items = items;
+            tasks[made].start = s;
+            tasks[made].end = e;
+            tasks[made].body = body;
+            if (pthread_create(&threads[made], 0, sinter_par_worker_i64, &tasks[made]) != 0) {
+                sinter_par_worker_i64(&tasks[made]);
+            } else {
+                made++;
+            }
+        }
+        for (int64_t w = 0; w < made; ++w) pthread_join(threads[w], 0);
+        free(threads);
+        free(tasks);
+    }
+}
+
+bind C fun sinter_par_run(start: i64, end: i64, workers: i64, body: (i64) -> void): void
+bind C fun sinter_par_run_i64(items: *i64, n: i64, workers: i64, body: (i64) -> void): void
+
+/// Invoke `body(i)` for every i in [start, end), split across `workers` threads.
+pub fun parallelFor(start: i64, end: i64, workers: i64, body: (i64) -> void): void {
+    sinter_par_run(start, end, workers, body)
+}
+
+/// Parallel iteration over a list's indices (`body` receives the element).
+pub fun parallelForEachI64(xs: List<i64>, workers: i64, body: (i64) -> void): void {
+    sinter_par_run_i64(xs.data, xs.size(), workers, body)
+}
+
+/// Sequential fallback with the same signature, useful for determinism tests.
+pub fun sequentialFor(start: i64, end: i64, body: (i64) -> void): void {
+    var i = start
+    while i < end {
+        body(i)
+        i = i + 1
+    }
+}

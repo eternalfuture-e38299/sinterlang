@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: GC-free smart pointers (alloc.rc)
+//
+// Two ownership models, both explicit and deterministic:
+//
+//   * `Unique<T>` owns exactly one heap value.  It is the Rust `Box<T>` / C++
+//     `unique_ptr<T>` role: one owner, release at scope exit.
+//   * `Rc<T>` is a reference-counted shared value.  `clone()` creates a new
+//     wrapper and bumps the count; each wrapper releases once in its destructor.
+//     It is **not** thread-safe (see `std.core.atomic` / `std.thread` for the
+//     synchronisation primitives needed by a future `Arc<T>`).
+//
+// The pointed-to value is cloned on the way in and dropped on the way out, so
+// `str` payloads are safe.  Generic element actions come from `std.generic`.
+//
+//     import std.alloc.rc
+//
+//     val u = Unique<i64>(7)
+//     println(u.get())          // 7
+//
+//     val a = Rc<str>("shared")
+//     val b = a.clone()
+//     println(a.strongCount())  // 2
+module std.alloc.rc
+
+import std
+import std.generic
+import std.alloc.allocator
+
+/// Sole owner of one heap value.
+pub class Unique<T> : Any {
+    var data: *T
+
+    Unique(v: T) {
+        val empty: *T = null
+        self.data = sinter_gen_grow(empty, 1)
+        if self.data != null { self.data[0] = sinter_gen_clone(v) }
+    }
+
+    ~Unique() {
+        if self.data != null {
+            sinter_gen_drop(self.data[0])
+            free(self.data)
+        }
+        self.data = null
+        sinter_gen_drop(self.v)
+    }
+
+    pub fun isNull(): bool => self.data == null
+    pub fun get(): T {
+        if self.data == null { ret sinter_gen_blank() }
+        ret sinter_gen_clone(self.data[0])
+    }
+
+    pub fun set(v: T): void {
+        if self.data == null { ret }
+        sinter_gen_drop(self.data[0])
+        self.data[0] = sinter_gen_clone(v)
+    }
+
+    /// Move the value out and leave the pointer empty (destructor becomes a no-op).
+    pub fun take(): T {
+        if self.data == null { ret sinter_gen_blank() }
+        val v: T = sinter_gen_clone(self.data[0])
+        sinter_gen_drop(self.data[0])
+        free(self.data)
+        self.data = null
+        ret v
+    }
+
+    /// Raw pointer for C interop; valid until `take()` or destruction.
+    pub fun raw(): *T => self.data
+}
+
+/// Reference-counted shared value.  Each wrapper owns one strong reference.
+pub class Rc<T> : Any {
+    var data: *T
+    var refs: *i64
+
+    /// Public constructor: allocate a fresh value with count 1.
+    /// `existing` / `refsIn` are used by `clone()` and are not meant to be
+    /// passed by user code.
+    Rc(v: T, existing: *T = null, refsIn: *i64 = null) {
+        if existing == null {
+            val empty: *T = null
+            self.data = sinter_gen_grow(empty, 1)
+            self.refs = allocBytes(8) as *i64
+            if self.data != null { self.data[0] = sinter_gen_clone(v) }
+            if self.refs != null { self.refs[0] = 1 }
+        } else {
+            self.data = existing
+            self.refs = refsIn
+        }
+    }
+
+    ~Rc() {
+        self.release()
+        sinter_gen_drop(self.v)
+    }
+
+    /// Increase the strong count and return a new wrapper for the same value.
+    pub fun clone(): Rc<T> {
+        self.retain()
+        ret Rc<T>(sinter_gen_blank(), self.data, self.refs)
+    }
+
+    /// Explicit retain, for handing ownership to C or a raw holder.
+    pub fun retain(): void {
+        if self.refs != null { self.refs[0] = self.refs[0] + 1 }
+    }
+
+    /// Drop one strong reference; the last one releases the value.
+    pub fun release(): void {
+        if self.refs == null { ret }
+        self.refs[0] = self.refs[0] - 1
+        if self.refs[0] <= 0 {
+            if self.data != null {
+                sinter_gen_drop(self.data[0])
+                free(self.data)
+            }
+            freeBytes(self.refs as ptr)
+            self.data = null
+            self.refs = null
+        }
+    }
+
+    pub fun get(): T {
+        if self.data == null { ret sinter_gen_blank() }
+        ret sinter_gen_clone(self.data[0])
+    }
+
+    pub fun set(v: T): void {
+        if self.data == null { ret }
+        sinter_gen_drop(self.data[0])
+        self.data[0] = sinter_gen_clone(v)
+    }
+
+    pub fun strongCount(): i64 {
+        if self.refs == null { ret 0 }
+        ret self.refs[0]
+    }
+
+    pub fun isUnique(): bool => self.strongCount() == 1
+    pub fun isNull(): bool => self.data == null
+    pub fun raw(): *T => self.data
+}

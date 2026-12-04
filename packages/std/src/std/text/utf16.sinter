@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// UTF-16 conversion (LE/BE). `str` carries bytes, so the encoded form is a
+// byte string with 2 bytes per code unit. Surrogate pairs are produced and
+// validated; unpaired surrogates are rejected.
+module std.text.utf16
+
+import std
+import std.text.utf8
+
+embed C {
+#include <stdint.h>
+
+    static int64_t sinter_utf16_cp_decode(const uint8_t* p, int64_t n, int64_t* cp) {
+        if (n <= 0 || !p) return 0;
+        uint8_t b0 = p[0];
+        if (b0 < 0x80) { *cp = (int64_t)b0; return 1; }
+        if (b0 < 0xC2) return 0;
+        if (b0 < 0xE0) {
+            if (n < 2 || (p[1] & 0xC0) != 0x80) return 0;
+            *cp = ((int64_t)(b0 & 0x1F) << 6) | (int64_t)(p[1] & 0x3F);
+            return 2;
+        }
+        if (b0 < 0xF0) {
+            if (n < 3 || (p[1] & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80) return 0;
+            int64_t v = ((int64_t)(b0 & 0x0F) << 12) | ((int64_t)(p[1] & 0x3F) << 6) | (int64_t)(p[2] & 0x3F);
+            if (v < 0x800 || (v >= 0xD800 && v <= 0xDFFF)) return 0;
+            *cp = v; return 3;
+        }
+        if (b0 < 0xF5) {
+            if (n < 4 || (p[1] & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80 || (p[3] & 0xC0) != 0x80) return 0;
+            int64_t v = ((int64_t)(b0 & 0x07) << 18) | ((int64_t)(p[1] & 0x3F) << 12) | ((int64_t)(p[2] & 0x3F) << 6) | (int64_t)(p[3] & 0x3F);
+            if (v < 0x10000 || v > 0x10FFFF) return 0;
+            *cp = v; return 4;
+        }
+        return 0;
+    }
+
+    static int64_t sinter_utf16_cp_encode(int64_t cp, uint8_t* out) {
+        if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
+        if (cp < 0x80) { out[0] = (uint8_t)cp; return 1; }
+        if (cp < 0x800) { out[0] = (uint8_t)(0xC0 | (cp >> 6)); out[1] = (uint8_t)(0x80 | (cp & 0x3F)); return 2; }
+        if (cp < 0x10000) { out[0] = (uint8_t)(0xE0 | (cp >> 12)); out[1] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F)); out[2] = (uint8_t)(0x80 | (cp & 0x3F)); return 3; }
+        out[0] = (uint8_t)(0xF0 | (cp >> 18)); out[1] = (uint8_t)(0x80 | ((cp >> 12) & 0x3F)); out[2] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F)); out[3] = (uint8_t)(0x80 | (cp & 0x3F)); return 4;
+    }
+
+
+    static uint16_t sinter_u16_read(const uint8_t* p, int big) {
+        return big ? (uint16_t)(((uint16_t)p[0] << 8) | p[1])
+                   : (uint16_t)(((uint16_t)p[1] << 8) | p[0]);
+    }
+
+    static void sinter_u16_write(uint8_t* p, uint16_t v, int big) {
+        if (big) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)(v & 0xFF); }
+        else     { p[0] = (uint8_t)(v & 0xFF); p[1] = (uint8_t)(v >> 8); }
+    }
+
+    sinter_string sinter_utf16_encode(sinter_string s, int64_t big) {
+        int64_t i = 0;
+        int64_t cap = s.len * 2 + 4;
+        uint8_t* out = (uint8_t*)malloc((size_t)(cap > 4 ? cap : 4));
+        if (!out) return sinter_string_from_literal("", 0);
+        int64_t n = 0;
+        while (i < s.len) {
+            int64_t cp = 0;
+            int64_t k = sinter_utf16_cp_decode((const uint8_t*)s.data + i, s.len - i, &cp);
+            if (k == 0) { free(out); return sinter_string_from_literal("", 0); }
+            if (cp < 0x10000) {
+                if (n + 2 > cap) { cap = cap * 2 + 2; out = (uint8_t*)realloc(out, (size_t)cap); if (!out) return sinter_string_from_literal("", 0); }
+                sinter_u16_write(out + n, (uint16_t)cp, (int)big); n += 2;
+            } else {
+                int64_t v = cp - 0x10000;
+                if (n + 4 > cap) { cap = cap * 2 + 4; out = (uint8_t*)realloc(out, (size_t)cap); if (!out) return sinter_string_from_literal("", 0); }
+                sinter_u16_write(out + n, (uint16_t)(0xD800 | (v >> 10)), (int)big); n += 2;
+                sinter_u16_write(out + n, (uint16_t)(0xDC00 | (v & 0x3FF)), (int)big); n += 2;
+            }
+            i += k;
+        }
+        sinter_string r = sinter_string_from_buf((const char*)out, n);
+        free(out);
+        return r;
+    }
+
+    /* Returns "" on malformed input; Sinter code checks validity separately. */
+    sinter_string sinter_utf16_decode(sinter_string b, int64_t big) {
+        if (b.len % 2 != 0) return sinter_string_from_literal("", 0);
+        int64_t units = b.len / 2;
+        uint8_t* out = (uint8_t*)malloc((size_t)(units * 3 + 4));
+        if (!out) return sinter_string_from_literal("", 0);
+        int64_t n = 0, u = 0;
+        const uint8_t* p = (const uint8_t*)b.data;
+        while (u < units) {
+            uint16_t w = sinter_u16_read(p + u * 2, (int)big);
+            int64_t cp = (int64_t)w;
+            u++;
+            if (w >= 0xD800 && w <= 0xDBFF) {
+                if (u >= units) { free(out); return sinter_string_from_literal("", 0); }
+                uint16_t w2 = sinter_u16_read(p + u * 2, (int)big);
+                if (w2 < 0xDC00 || w2 > 0xDFFF) { free(out); return sinter_string_from_literal("", 0); }
+                cp = 0x10000 + (((int64_t)(w - 0xD800)) << 10) + (int64_t)(w2 - 0xDC00);
+                u++;
+            } else if (w >= 0xDC00 && w <= 0xDFFF) {
+                free(out); return sinter_string_from_literal("", 0);
+            }
+            n += sinter_utf16_cp_encode(cp, out + n);
+        }
+        sinter_string r = sinter_string_from_buf((const char*)out, n);
+        free(out);
+        return r;
+    }
+
+    int64_t sinter_utf16_valid(sinter_string b, int64_t big) {
+        sinter_string s = sinter_utf16_decode(b, big);
+        int64_t ok = (b.len % 2 == 0 && (b.len == 0 || s.len > 0)) ? 1 : 0;
+        sinter_string_free(s);
+        return ok;
+    }
+}
+
+bind C fun sinter_utf16_encode(s: str, big: i64): str
+bind C fun sinter_utf16_decode(b: str, big: i64): str
+bind C fun sinter_utf16_valid(b: str, big: i64): i64
+
+/// Encode UTF-8 text as UTF-16 little-endian bytes.
+pub fun utf16Encode(s: str): str => sinter_utf16_encode(s, 0)
+/// Encode UTF-8 text as UTF-16 big-endian bytes.
+pub fun utf16EncodeBE(s: str): str => sinter_utf16_encode(s, 1)
+
+/// Decode UTF-16 little-endian bytes. Throws `E_UTF16_INVALID`.
+pub fun utf16Decode(b: str): str {
+    if !utf16IsValid(b) { throw "error[E_UTF16_INVALID]: malformed UTF-16LE" }
+    ret sinter_utf16_decode(b, 0)
+}
+
+/// Decode UTF-16 big-endian bytes. Throws `E_UTF16_INVALID`.
+pub fun utf16DecodeBE(b: str): str {
+    if !utf16IsValidBE(b) { throw "error[E_UTF16_INVALID]: malformed UTF-16BE" }
+    ret sinter_utf16_decode(b, 1)
+}
+
+pub fun utf16IsValid(b: str): bool => sinter_utf16_valid(b, 0) != 0
+pub fun utf16IsValidBE(b: str): bool => sinter_utf16_valid(b, 1) != 0
+
+/// Number of UTF-16 code units (2 per BMP character, 4 per astral character).
+pub fun utf16Length(s: str): i64 {
+    var n: i64 = 0
+    val cps = utf8Codepoints(s)
+    var i: i64 = 0
+    while i < cps.size() {
+        n = n + (cps.get(i) >= 65536 ? 2 : 1)
+        i = i + 1
+    }
+    ret n
+}

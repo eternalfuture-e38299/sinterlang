@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// ICU capability surface. ICU is not linked into this standard library, so
+// every operation reports `error[E_NOT_IMPLEMENTED]` instead of pretending to
+// perform Unicode normalization, break iteration or locale collation.
+module std.text.icu
+
+/// True only when an ICU backend is linked. This build has none.
+pub fun icuAvailable(): bool => false
+
+pub fun icuNormalize(text: str, form: str): str {
+    throw "error[E_NOT_IMPLEMENTED]: ICU normalization is not linked"
+}
+
+pub fun icuBreak(text: str, kind: str): str {
+    throw "error[E_NOT_IMPLEMENTED]: ICU break iteration is not linked"
+}
+
+pub fun icuCollate(a: str, b: str, locale: str): i64 {
+    throw "error[E_NOT_IMPLEMENTED]: ICU collation is not linked"
+}
+
+pub fun icuCaseFold(text: str): str {
+    throw "error[E_NOT_IMPLEMENTED]: ICU case folding is not linked"
+}

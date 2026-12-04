@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// MIME type lookup by file extension and light content sniffing. The table is
+// a practical web subset, not the full IANA registry; unknown extensions yield
+// `application/octet-stream` and `extensionFor` yields "".
+module std.net.mime
+
+import std
+import std.list
+import std.binary
+import std.bytes
+
+fun mimeTable(): str {
+    ret "html|text/html;charset=utf-8|htm|text/html;charset=utf-8|css|text/css;charset=utf-8|js|text/javascript;charset=utf-8|mjs|text/javascript;charset=utf-8|json|application/json|xml|application/xml|txt|text/plain;charset=utf-8|md|text/markdown;charset=utf-8|csv|text/csv;charset=utf-8|svg|image/svg+xml|png|image/png|jpg|image/jpeg|jpeg|image/jpeg|gif|image/gif|webp|image/webp|ico|image/x-icon|pdf|application/pdf|zip|application/zip|gz|application/gzip|tar|application/x-tar|wasm|application/wasm|mp3|audio/mpeg|mp4|video/mp4|ogg|audio/ogg|wav|audio/wav|woff|font/woff|woff2|font/woff2|ttf|font/ttf"
+}
+
+fun trimChars(s: str): str {
+    val t = s.trim()
+    ret t
+}
+
+fun tableGet(ext: str): str {
+    val rows = split(mimeTable(), "|")
+    var i: i64 = 0
+    while i + 1 < rows.size() {
+        if rows.get(i) == ext { ret rows.get(i + 1) }
+        i = i + 2
+    }
+    ret ""
+}
+
+/// MIME type for a path/extension. Case-insensitive.
+pub fun mimeForPath(path: str): str {
+    val dot = path.lastIndexOf(".")
+    if dot < 0 || dot + 1 >= path.length() { ret "application/octet-stream" }
+    val ext = path.substring(dot + 1, path.length()).lowercase()
+    val t = tableGet(ext)
+    if t.length() == 0 { ret "application/octet-stream" }
+    ret t
+}
+
+/// Preferred extension for a MIME type, without the dot; "" when unknown.
+pub fun extensionFor(mime: str): str {
+    val rows = split(mimeTable(), "|")
+    var i: i64 = 0
+    while i + 1 < rows.size() {
+        if trimChars(rows.get(i + 1)) == trimChars(mime) { ret rows.get(i) }
+        i = i + 2
+    }
+    ret ""
+}
+
+/// True when the type is textual (text/* or a known +json/+xml type).
+pub fun mimeIsText(mime: str): bool {
+    val m = mime.lowercase()
+    ret m.startsWith("text/") || m.contains("+json") || m.contains("+xml") || m == "application/json" || m == "application/xml"
+}
+
+/// Sniff a byte string. Returns `application/octet-stream` for binary data
+/// without a known signature and `text/plain` for printable control-light text.
+pub fun mimeSniff(data: str): str {
+    if data.length() >= 8 && data.substring(0, 8) == textOf(hexDecode("89504e470d0a1a0a")) { ret "image/png" }
+    if data.length() >= 3 && data.substring(0, 3) == textOf(hexDecode("ffd8ff")) { ret "image/jpeg" }
+    if data.length() >= 6 && data.substring(0, 6) == "GIF89a" { ret "image/gif" }
+    if data.length() >= 6 && data.substring(0, 6) == "GIF87a" { ret "image/gif" }
+    if data.length() >= 4 && data.substring(0, 4) == "%PDF" { ret "application/pdf" }
+    if data.length() >= 4 && data.substring(0, 4) == textOf(hexDecode("504b0304")) { ret "application/zip" }
+    if data.length() >= 2 && data.substring(0, 2) == textOf(hexDecode("1f8b")) { ret "application/gzip" }
+    val t = data.trim()
+    if t.length() > 0 {
+        if t.startsWith("{") || t.startsWith("[") { ret "application/json" }
+        if t.startsWith("<?xml") { ret "application/xml" }
+        if t.startsWith("<!DOCTYPE html") || t.startsWith("<html") { ret "text/html" }
+    }
+    var i: i64 = 0
+    var controls: i64 = 0
+    while i < data.length() && i < 512 {
+        val b = data.at(i)
+        if b == 0 { ret "application/octet-stream" }
+        if b < 32 && b != 9 && b != 10 && b != 13 { controls = controls + 1 }
+        i = i + 1
+    }
+    if i > 0 && controls * 100 / i > 5 { ret "application/octet-stream" }
+    ret "text/plain;charset=utf-8"
+}

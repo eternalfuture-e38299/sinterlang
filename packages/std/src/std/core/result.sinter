@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: Result combinators (core.result)
+//
+// `Result<T>` itself lives in `std.result` (it owns the runtime representation
+// and the `okInt` / `errInt` / `okStr` / `errStr` factories).  This module
+// imports it and adds generic, type-changing combinators that are awkward to
+// express as methods on the container.
+//
+//     import std.result
+//     import std.core.result
+//
+//     val r = resultMap<i64, str>(okInt(21), fun (v: i64): str => "${v * 2}")
+module std.core.result
+
+import std
+import std.result
+
+/// Apply `f` to the success value, leaving an error untouched.
+pub fun resultMap<R, T>(r: Result<T>, f: (T) -> R): Result<R> {
+    if r.isOk() { ret Result<R>(true, f(r.expect("resultMap")), "") }
+    ret Result<R>(false, sinter_gen_blank(), r.errorOr(""))
+}
+
+/// Chain another fallible operation (Rust `and_then`).
+pub fun resultAndThen<R, T>(r: Result<T>, f: (T) -> Result<R>): Result<R> {
+    if r.isOk() { ret f(r.expect("resultAndThen")) }
+    ret Result<R>(false, sinter_gen_blank(), r.errorOr(""))
+}
+
+/// Replace the error message on failure (Rust `map_err` as a free function).
+pub fun resultMapErr<T>(r: Result<T>, f: (str) -> str): Result<T> => r.mapErr(f)
+
+/// Return the success value or `fallback`.
+pub fun resultOr<T>(r: Result<T>, fallback: T): T {
+    if r.isOk() { ret r.expect("resultOr") }
+    ret fallback
+}
+
+/// True when the result is successful.
+pub fun resultIsOk<T>(r: Result<T>): bool => r.isOk()
+
+/// True when the result is an error.
+pub fun resultIsErr<T>(r: Result<T>): bool => r.isErr()
+
+/// The error message, or `fallback` on success.
+pub fun resultErrorOr<T>(r: Result<T>, fallback: str): str => r.errorOr(fallback)

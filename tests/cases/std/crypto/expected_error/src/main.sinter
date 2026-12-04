@@ -1,0 +1,7 @@
+module main
+import std
+import std.crypto.sha
+fun main(): void {
+    val h = sha256("abc")
+    println(h.noSuchMember())
+}

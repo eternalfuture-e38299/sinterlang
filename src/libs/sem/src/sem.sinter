@@ -13,6 +13,34 @@ import std.platform
 import std.env
 import syntax
 
+bind C fun sinter_sem_simd_cpu_has(isa: cstr): i64
+
+embed C {
+#include <string.h>
+
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
+static int sinter_sem_simd_cpu_has_impl(const char* isa) {
+    __builtin_cpu_init();
+    if (strcmp(isa, "sse2") == 0) return __builtin_cpu_supports("sse2") ? 1 : 0;
+    if (strcmp(isa, "sse4.2") == 0) return __builtin_cpu_supports("sse4.2") ? 1 : 0;
+    if (strcmp(isa, "avx") == 0) return __builtin_cpu_supports("avx") ? 1 : 0;
+    if (strcmp(isa, "avx2") == 0) return __builtin_cpu_supports("avx2") ? 1 : 0;
+    if (strcmp(isa, "fma") == 0) return __builtin_cpu_supports("fma") ? 1 : 0;
+    if (strcmp(isa, "avx512f") == 0) return __builtin_cpu_supports("avx512f") ? 1 : 0;
+    return 0;
+}
+#else
+static int sinter_sem_simd_cpu_has_impl(const char* isa) {
+    (void)isa;
+    return 0;
+}
+#endif
+
+int64_t sinter_sem_simd_cpu_has(const char* isa) {
+    return (int64_t)sinter_sem_simd_cpu_has_impl(isa);
+}
+}
+
 const F_EXTERN: i64 = 4096
 
 fun hasFlag(flags: i64, want: i64): bool {
@@ -772,6 +800,7 @@ class Transform {
     fun warn(n: i64, code: str, msg: str): void => self.diags.add(self.ast.line(n), self.ast.col(n), "warning[" + code + "]: " + msg)
 
     fun error(n: i64, code: str, msg: str): void => self.diags.add(self.ast.line(n), self.ast.col(n), "[" + code + "] " + msg)
+    fun errorCode(n: i64, code: str, msg: str): void => self.diags.add(self.ast.line(n), self.ast.col(n), "error[" + code + "]: " + msg)
 
     fun deprecatedMsg(n: i64): str {
         var msg = self.ast.annotationArg(n, "deprecated", 0)
@@ -1411,6 +1440,68 @@ class Transform {
         }
     }
 
+    /// True when the target architecture/CPU can run `isa`.  Native builds use
+    /// the compiler host CPU; cross builds only trust the target architecture
+    /// and therefore accept just that architecture's baseline.
+    fun simdIsaAvailable(isa0: str): bool {
+        val isa = self.trim(isa0)
+        val arch = std.platform.arch()
+        val cross = std.platform.target().length() > 0
+        if isa == "scalar" { ret true }
+        if isa == "sse2" {
+            if arch == "x86_64" { ret true }
+            if arch == "x86" && !cross { ret sinter_sem_simd_cpu_has(isa.toCStr()) != 0 }
+            ret false
+        }
+        if isa == "neon" { ret arch == "aarch64" }
+        // std.simd has vector_size backends only; SVE/SVE2 are recognised so
+        // the diagnostic is "unavailable" rather than "unknown".
+        if isa == "sve" || isa == "sve2" { ret false }
+        if arch == "x86_64" || arch == "x86" {
+            if cross { ret false }
+            ret sinter_sem_simd_cpu_has(isa.toCStr()) != 0
+        }
+        ret false
+    }
+
+    /// Compiler gate for opt-in SIMD/io_uring requirements.  Programs without
+    /// these annotations take exactly the same path as before.
+    fun scanPlatformRequirements(n: i64): void {
+        if self.ast.hasAnnotation(n, "simd_require") {
+            var i: i64 = 0
+            var found = false
+            while i < 16 {
+                val isa = self.ast.annotationArg(n, "simd_require", i)
+                if isa.length() == 0 { break }
+                found = true
+                if !self.simdIsaAvailable(isa) {
+                    self.errorCode(n, "E_SIMD_UNAVAILABLE",
+                        "@simd_require(\"" + isa + "\") is not available on target " +
+                        std.platform.name())
+                    break
+                }
+                i = i + 1
+            }
+            if !found {
+                self.errorCode(n, "E_SIMD_UNAVAILABLE",
+                    "@simd_require needs at least one ISA name, for example \"sse2\" or \"avx2\"")
+            }
+        }
+        if self.ast.hasAnnotation(n, "require_uring") {
+            val requested = self.ast.annotationArg(n, "require_uring", 0)
+            val targetOs = requested.length() > 0 ? requested : std.platform.os()
+            if targetOs != "linux" {
+                self.errorCode(n, "E_URING_UNAVAILABLE",
+                    "io_uring is not available on target " + targetOs)
+            }
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.scanPlatformRequirements(self.ast.child(n, i))
+            i = i + 1
+        }
+    }
+
     fun run(): void {
         val condNames = List<str>()
         self.collectCondNames(self.root, condNames)
@@ -1420,6 +1511,7 @@ class Transform {
         self.collectComptime()
         self.collectConsts()
         self.scanUnimplemented(self.root)
+        self.scanPlatformRequirements(self.root)
         self.processCompile(self.root, false)
         self.hoistTopLevel()
         self.collectDeprecated()

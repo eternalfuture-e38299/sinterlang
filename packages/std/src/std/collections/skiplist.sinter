@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: `SkipList<K, V>` (collections.skiplist)
+//
+// A probabilistic ordered map.  Nodes live in flat arrays and hold forward
+// links for their random level; the structure needs no rebalancing and gives
+// O(log n) expected search/insert/remove with ordered iteration at level 0.
+//
+//     import std.collections.skiplist
+//
+//     val s = SkipList<i64, str>()
+//     s.put(2, "b"); s.put(1, "a")
+//     println(s.firstKey())   // 1
+module std.collections.skiplist
+
+import std
+import std.generic
+import std.alloc.allocator
+import std.list
+
+pub const SKIPLIST_MAX_LEVEL: i64 = 12
+
+pub class SkipList<K, V> : Any {
+    var keys: *K
+    var vals: *V
+    var next: *i64
+    var levels: *i64
+    var head: i64
+    var nodes: i64
+    var cap: i64
+    var cnt: i64
+    var topLevel: i64
+    var freeHead: i64
+    var seed: i64
+
+    SkipList() {
+        self.keys = null
+        self.vals = null
+        self.next = null
+        self.levels = null
+        self.head = 0
+        self.nodes = 0
+        self.cap = 0
+        self.cnt = 0
+        self.topLevel = 1
+        self.freeHead = -1
+        self.seed = 88172645463325252
+        self.ensure(1)
+        self.initNode(0, SKIPLIST_MAX_LEVEL)
+        self.nodes = 1
+    }
+
+    ~SkipList() {
+        var i: i64 = 0
+        while i < self.nodes {
+            if self.levels[i] >= 0 {
+                sinter_gen_drop(self.keys[i], K)
+                sinter_gen_drop(self.vals[i], V)
+            }
+            i = i + 1
+        }
+        if self.keys != null { free(self.keys) }
+        if self.vals != null { free(self.vals) }
+        if self.next != null { freeBytes(self.next as ptr) }
+        if self.levels != null { freeBytes(self.levels as ptr) }
+        self.keys = null
+        self.vals = null
+        self.next = null
+        self.levels = null
+    }
+
+    fun MAX_LEVEL_INTERNAL(): i64 => SKIPLIST_MAX_LEVEL
+    fun stride(): i64 => SKIPLIST_MAX_LEVEL
+
+    fun ensure(need: i64): void {
+        if need <= self.cap { ret }
+        var nextCap = self.cap
+        if nextCap < 8 { nextCap = 8 }
+        while nextCap < need { nextCap = nextCap * 2 }
+        val emptyK: *K = null
+        val nk: *K = sinter_gen_grow(emptyK, nextCap, K)
+        if nk == null { ret }
+        val emptyV: *V = null
+        val nv: *V = sinter_gen_grow(emptyV, nextCap, V)
+        if nv == null { free(nk); ret }
+        val nn: *i64 = allocBytes(nextCap * self.stride() * 8) as *i64
+        if nn == null { free(nk); free(nv); ret }
+        val nl: *i64 = allocBytes(nextCap * 8) as *i64
+        if nl == null { free(nk); free(nv); freeBytes(nn as ptr); ret }
+
+        var i: i64 = 0
+        while i < self.nodes {
+            nk[i] = self.keys[i]
+            nv[i] = self.vals[i]
+            var j: i64 = 0
+            while j < self.stride() {
+                nn[i * self.stride() + j] = self.next[i * self.stride() + j]
+                j = j + 1
+            }
+            nl[i] = self.levels[i]
+            i = i + 1
+        }
+        i = self.nodes
+        while i < nextCap {
+            var j: i64 = 0
+            while j < self.stride() {
+                nn[i * self.stride() + j] = -1
+                j = j + 1
+            }
+            nl[i] = 0
+            i = i + 1
+        }
+        if self.keys != null { free(self.keys) }
+        if self.vals != null { free(self.vals) }
+        if self.next != null { freeBytes(self.next as ptr) }
+        if self.levels != null { freeBytes(self.levels as ptr) }
+        self.keys = nk
+        self.vals = nv
+        self.next = nn
+        self.levels = nl
+        self.cap = nextCap
+    }
+
+    fun initNode(idx: i64, lev: i64): void {
+        self.keys[idx] = sinter_gen_blank(K)
+        self.vals[idx] = sinter_gen_blank(V)
+        self.levels[idx] = lev
+        var j: i64 = 0
+        while j < self.stride() {
+            self.next[idx * self.stride() + j] = -1
+            j = j + 1
+        }
+    }
+
+    fun randomLevel(): i64 {
+        self.seed = self.seed * 6364136223846793005 + 1442695040888963407
+        var bits = self.seed >> 33
+        var lev: i64 = 1
+        while lev < SKIPLIST_MAX_LEVEL {
+            if bits % 2 == 0 { ret lev }
+            lev = lev + 1
+            bits = bits >> 1
+        }
+        ret lev
+    }
+
+    fun allocNode(): i64 {
+        if self.freeHead >= 0 {
+            val idx = self.freeHead
+            self.freeHead = self.next[idx * self.stride()]
+            return idx
+        }
+        val idx = self.nodes
+        self.ensure(idx + 1)
+        if idx >= self.cap { ret -1 }
+        self.nodes = self.nodes + 1
+        ret idx
+    }
+
+    /// Fill `update[l]` with the last node before the key at every level.
+    fun findUpdate(key: K, update: *i64): void {
+        var x = self.head
+        var lvl = self.topLevel - 1
+        while lvl >= 0 {
+            while true {
+                val n = self.next[x * self.stride() + lvl]
+                if n < 0 { break }
+                if sinter_gen_cmp(self.keys[n], key) < 0 { x = n } else { break }
+            }
+            update[lvl] = x
+            lvl = lvl - 1
+        }
+    }
+
+    pub fun put(key: K, value: V): void {
+        val update: *i64 = allocBytes(8 * SKIPLIST_MAX_LEVEL) as *i64
+        if update == null { ret }
+        self.findUpdate(key, update)
+        val found = self.next[update[0] * self.stride()]
+        if found >= 0 {
+            if sinter_gen_cmp(self.keys[found], key) == 0 {
+                sinter_gen_drop(self.vals[found], V)
+                self.vals[found] = sinter_gen_clone(value, V)
+                freeBytes(update as ptr)
+                ret
+            }
+        }
+        val lev = self.randomLevel()
+        if lev > self.topLevel {
+            var l = self.topLevel
+            while l < lev {
+                update[l] = self.head
+                l = l + 1
+            }
+            self.topLevel = lev
+        }
+        val idx = self.allocNode()
+        if idx < 0 { freeBytes(update as ptr); ret }
+        self.keys[idx] = sinter_gen_clone(key, K)
+        self.vals[idx] = sinter_gen_clone(value, V)
+        self.levels[idx] = lev
+        var l: i64 = 0
+        while l < lev {
+            val prev = update[l]
+            self.next[idx * self.stride() + l] = self.next[prev * self.stride() + l]
+            self.next[prev * self.stride() + l] = idx
+            l = l + 1
+        }
+        self.cnt = self.cnt + 1
+        freeBytes(update as ptr)
+    }
+
+    pub fun getOr(key: K, fallback: V): V {
+        var x = self.head
+        var lvl = self.topLevel - 1
+        while lvl >= 0 {
+            while true {
+                val n = self.next[x * self.stride() + lvl]
+                if n < 0 { break }
+                val c = sinter_gen_cmp(self.keys[n], key)
+                if c < 0 { x = n } else { break }
+            }
+            lvl = lvl - 1
+        }
+        val n = self.next[x * self.stride()]
+        if n >= 0 {
+            if sinter_gen_cmp(self.keys[n], key) == 0 { ret sinter_gen_clone(self.vals[n], V) }
+        }
+        ret fallback
+    }
+
+    pub fun get(key: K): V => self.getOr(key, sinter_gen_blank(V))
+
+    pub fun contains(key: K): bool {
+        var x = self.head
+        var lvl = self.topLevel - 1
+        while lvl >= 0 {
+            while true {
+                val n = self.next[x * self.stride() + lvl]
+                if n < 0 { break }
+                val c = sinter_gen_cmp(self.keys[n], key)
+                if c < 0 { x = n } else { break }
+            }
+            lvl = lvl - 1
+        }
+        val n = self.next[x * self.stride()]
+        ret n >= 0 && sinter_gen_cmp(self.keys[n], key) == 0
+    }
+
+    pub fun containsKey(key: K): bool => self.contains(key)
+
+    pub fun remove(key: K): V {
+        val update: *i64 = allocBytes(8 * SKIPLIST_MAX_LEVEL) as *i64
+        if update == null { ret sinter_gen_blank(V) }
+        self.findUpdate(key, update)
+        val n = self.next[update[0] * self.stride()]
+        if n >= 0 {
+            if sinter_gen_cmp(self.keys[n], key) == 0 {
+                val v: V = sinter_gen_clone(self.vals[n], V)
+                var l: i64 = 0
+                while l < self.levels[n] {
+                    if self.next[update[l] * self.stride() + l] == n {
+                        self.next[update[l] * self.stride() + l] = self.next[n * self.stride() + l]
+                    }
+                    l = l + 1
+                }
+                sinter_gen_drop(self.keys[n], K)
+                sinter_gen_drop(self.vals[n], V)
+                self.keys[n] = sinter_gen_blank(K)
+                self.vals[n] = sinter_gen_blank(V)
+                self.levels[n] = -1
+                self.next[n * self.stride()] = self.freeHead
+                self.freeHead = n
+                self.cnt = self.cnt - 1
+                freeBytes(update as ptr)
+                ret v
+            }
+        }
+        freeBytes(update as ptr)
+        ret sinter_gen_blank(V)
+    }
+
+    pub fun size(): i64 => self.cnt
+    pub fun len(): i64 => self.cnt
+    pub fun isEmpty(): bool => self.cnt == 0
+    pub fun levelsUsed(): i64 => self.topLevel
+
+    pub fun firstKey(): K {
+        val n = self.next[self.head * self.stride()]
+        if n < 0 { ret sinter_gen_blank(K) }
+        ret sinter_gen_clone(self.keys[n], K)
+    }
+
+    pub fun firstValue(): V {
+        val n = self.next[self.head * self.stride()]
+        if n < 0 { ret sinter_gen_blank(V) }
+        ret sinter_gen_clone(self.vals[n], V)
+    }
+
+    pub fun lastKey(): K {
+        var x = self.head
+        var lvl = self.topLevel - 1
+        while lvl >= 0 {
+            while true {
+                val n = self.next[x * self.stride() + lvl]
+                if n < 0 { break }
+                x = n
+            }
+            lvl = lvl - 1
+        }
+        if x == self.head { ret sinter_gen_blank(K) }
+        ret sinter_gen_clone(self.keys[x], K)
+    }
+
+    /// Iterate keys in order without exposing node indices.
+    pub fun keys(): List<K> {
+        val out = List<K>()
+        var x = self.next[self.head * self.stride()]
+        while x >= 0 {
+            out.add(self.keys[x])
+            x = self.next[x * self.stride()]
+        }
+        ret out
+    }
+
+    /// Iterate values in key order.
+    pub fun values(): List<V> {
+        val out = List<V>()
+        var x = self.next[self.head * self.stride()]
+        while x >= 0 {
+            out.add(self.vals[x])
+            x = self.next[x * self.stride()]
+        }
+        ret out
+    }
+
+    pub fun clear(): void {
+        var x = self.next[self.head * self.stride()]
+        while x >= 0 {
+            val n = self.next[x * self.stride()]
+            sinter_gen_drop(self.keys[x], K)
+            sinter_gen_drop(self.vals[x], V)
+            self.keys[x] = sinter_gen_blank(K)
+            self.vals[x] = sinter_gen_blank(V)
+            self.levels[x] = -1
+            x = n
+        }
+        var l: i64 = 0
+        while l < self.stride() {
+            self.next[self.head * self.stride() + l] = -1
+            l = l + 1
+        }
+        self.cnt = 0
+        self.freeHead = -1
+        self.nodes = 1
+        self.topLevel = 1
+    }
+
+    pub override fun toString(): str {
+        val sb: *u8 = sinter_gen_sb_new()
+        sinter_gen_sb_mark(sb, 2)
+        var x = self.next[self.head * self.stride()]
+        var first = true
+        while x >= 0 {
+            if !first { sinter_gen_sb_mark(sb, 4) }
+            val kt: str = sinter_gen_text(self.keys[x])
+            sinter_gen_sb_append_text(sb, kt)
+            sinter_gen_sb_mark(sb, 5)
+            val vt: str = sinter_gen_text(self.vals[x])
+            sinter_gen_sb_append_text(sb, vt)
+            first = false
+            x = self.next[x * self.stride()]
+        }
+        sinter_gen_sb_mark(sb, 3)
+        ret sinter_gen_sb_finish(sb)
+    }
+}

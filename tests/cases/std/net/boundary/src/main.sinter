@@ -1,0 +1,17 @@
+module main
+import std
+import std.net.dns
+import std.net.uri
+import std.net.mime
+import std.net.websocket
+fun main(): void {
+    println(uriEncode(""))
+    println(uriDecode("", false))
+    val u = parseUri("")
+    println(u.host)
+    println(mimeSniff(""))
+    println(dnsResolve("inv..alid..host..name", 0))
+    val frame = WsFrame()
+    println(frame.decode("x"))
+    println(wsCheckHandshake("", "key"))
+}

@@ -1,0 +1,55 @@
+module async_scale
+import std
+
+embed C {
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+void* scale_futures[1000];
+void scale_store(int64_t i, void* f) {
+    if (i >= 0 && i < 1000) scale_futures[i] = f;
+}
+void* scale_get(int64_t i) {
+    return (i >= 0 && i < 1000) ? scale_futures[i] : NULL;
+}
+int64_t scale_threads(void) {
+#ifdef __linux__
+    FILE* f = fopen("/proc/self/status", "r");
+    if (!f) return -1;
+    char line[256];
+    int64_t n = -1;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "Threads:", 8) == 0) { sscanf(line + 8, "%lld", (long long*)&n); break; }
+    }
+    fclose(f);
+    return n;
+#else
+    return -1;
+#endif
+}
+}
+
+bind C fun scale_store(i: i64, f: ptr): void
+bind C fun scale_get(i: i64): ptr
+bind C fun scale_threads(): i64
+
+async fun tick(x: i64): i64 => x + 1
+
+fun getFuture(i: i64): Future<i64> => scale_get(i) as Future<i64>
+
+async fun main(): void {
+    var i = 0
+    while i < 1000 {
+        scale_store(i, tick(i) as ptr)
+        i = i + 1
+    }
+    var sum = 0
+    i = 0
+    while i < 1000 {
+        sum = sum + await getFuture(i)
+        i = i + 1
+    }
+    println(sum)
+    val threads = scale_threads()
+    println(threads <= 8 ? "threads-bounded" : "threads-linear")
+}

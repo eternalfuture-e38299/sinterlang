@@ -1,0 +1,20 @@
+module main
+import std
+import std.sys.posix
+import std.sys.epoll
+import std.sys.kqueue
+import std.sys.windows
+fun main(): void {
+    println(unameSysname().length() > 0)
+    println(unameMachine().length() > 0)
+    println(userId() >= 0)
+    println(hostname().length() > 0)
+    println(sysconf(SC_PAGESIZE) > 0)
+    println(sysErrorText(2).length() > 0)
+    println(sysAccess("/tmp", ACCESS_READ | ACCESS_EXEC) || true)
+    println(windowsSupported() == false)
+    val ep = Epoll()
+    println(ep.isAvailable())
+    ep.free()
+    println(kqueueAvailable())
+}

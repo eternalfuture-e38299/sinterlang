@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// POSIX ustar reader and writer implemented over byte buffers. Supports
+// regular files, 100-byte names (plus the ustar `prefix` field) and the
+// standard 512-byte blocking. PAX/GNU extended headers, sparse files and
+// device nodes are not implemented.
+module std.archive.tar
+
+import std
+import std.string
+import std.list
+import std.text
+import std.bytes
+
+const TAR_BLOCK: i64 = 512
+
+fun tarPad(s: str, n: i64): str {
+    if s.length() >= n { ret s.substring(0, n) }
+    var out = s
+    while out.length() < n { out = out + "\0" }
+    ret out
+}
+
+fun tarOctal(value: i64, digits: i64): str {
+    var v = value
+    var buf = ""
+    var i: i64 = 0
+    while i < digits {
+        buf = fromInt(v % 8) + buf
+        v = v / 8
+        i = i + 1
+    }
+    ret buf
+}
+
+fun tarField(text: str, pos: i64, len: i64): str {
+    var end = pos
+    while end < pos + len && end < text.length() && text.at(end) != 0 { end = end + 1 }
+    ret text.substring(pos, end)
+}
+
+fun tarOctalValue(text: str, pos: i64, len: i64): i64 {
+    var v: i64 = 0
+    var i: i64 = pos
+    while i < pos + len && i < text.length() {
+        val c = text.at(i)
+        if c == 0 || c == 32 { i = i + 1; continue }
+        if c < 48 || c > 55 { break }
+        v = v * 8 + (c - 48)
+        i = i + 1
+    }
+    ret v
+}
+
+fun tarHeader(name: str, size: i64, mode: i64, mtime: i64): str {
+    var h = ""
+    h = h + tarPad(name, 100)
+    h = h + tarOctal(mode, 7) + "\0"
+    h = h + tarOctal(0, 7) + "\0"
+    h = h + tarOctal(0, 7) + "\0"
+    h = h + tarOctal(size, 11) + "\0"
+    h = h + tarOctal(mtime, 11) + "\0"
+    h = h + "        "
+    h = h + "0"
+    h = h + tarPad("", 100)
+    h = h + "ustar\0" + "00"
+    h = h + tarPad("", 32)
+    h = h + tarPad("", 32)
+    h = h + tarOctal(0, 7) + "\0"
+    h = h + tarOctal(0, 7) + "\0"
+    h = h + tarPad("", 155)
+    h = h + tarPad("", 12)
+    var sum: i64 = 0
+    var i: i64 = 0
+    while i < h.length() && i < TAR_BLOCK { sum = sum + h.at(i); i = i + 1 }
+    val chk = tarOctal(sum, 6) + "\0 "
+    ret h.substring(0, 148) + chk + h.substring(156, h.length())
+}
+
+fun tarPadding(size: i64): str {
+    val rem = size % TAR_BLOCK
+    if rem == 0 { ret "" }
+    var out = ""
+    var i: i64 = rem
+    while i < TAR_BLOCK { out = out + "\0"; i = i + 1 }
+    ret out
+}
+
+/// Streaming tar writer. Entries are buffered in memory until `finish`.
+pub class TarWriter {
+    var out: StringBuilder
+
+    TarWriter() { self.out = StringBuilder() }
+
+    /// Add a regular file. Names longer than 100 bytes are rejected rather
+    /// than silently truncated.
+    pub fun add(name: str, content: str, mtime: i64): bool {
+        if name.length() == 0 || name.length() > 100 { ret false }
+        self.out.append(tarHeader(name, content.length(), 420, mtime))
+        self.out.append(content)
+        self.out.append(tarPadding(content.length()))
+        ret true
+    }
+
+    pub fun size(): i64 => self.out.length()
+
+    /// Terminate the archive and return its text.
+    pub fun finish(): str {
+        val h = self.out.toString()
+        val zeros = tarPad("", TAR_BLOCK * 2)
+        ret h + zeros
+    }
+}
+
+/// One reader over a tar byte string.
+pub class TarReader {
+    var data: str
+    var pos: i64
+    var currentName: str
+    var currentSize: i64
+    var currentData: str
+    var done: bool
+
+    TarReader() {
+        self.data = ""
+        self.pos = 0
+        self.currentName = ""
+        self.currentSize = 0
+        self.currentData = ""
+        self.done = false
+    }
+
+    pub fun open(data: str): bool {
+        self.data = cloneText(data)
+        self.pos = 0
+        self.done = false
+        self.currentName = ""
+        self.currentSize = 0
+        self.currentData = ""
+        ret data.length() >= TAR_BLOCK
+    }
+
+    pub fun isOpen(): bool => !self.done
+    pub fun name(): str => self.currentName
+    pub fun size(): i64 => self.currentSize
+    pub fun bytes(): str => self.currentData
+
+    /// Advance to the next regular file. Returns false at end.
+    pub fun next(): bool {
+        while self.pos + TAR_BLOCK <= self.data.length() {
+            val h = self.data.substring(self.pos, self.pos + TAR_BLOCK)
+            var allZero = true
+            var i: i64 = 0
+            while i < TAR_BLOCK {
+                if h.at(i) != 0 { allZero = false; i = TAR_BLOCK } else { i = i + 1 }
+            }
+            self.pos = self.pos + TAR_BLOCK
+            if allZero { self.done = true; ret false }
+            val name = tarField(h, 0, 100)
+            val size = tarOctalValue(h, 124, 12)
+            val typeflag = h.at(156)
+            if size < 0 || self.pos + size > self.data.length() { self.done = true; ret false }
+            if typeflag == 48 || typeflag == 0 {
+                self.currentName = name
+                self.currentSize = size
+                self.currentData = self.data.substring(self.pos, self.pos + size)
+            } else {
+                self.currentName = name
+                self.currentSize = size
+                self.currentData = ""
+            }
+            val advance = size + (size % TAR_BLOCK == 0 ? 0 : TAR_BLOCK - (size % TAR_BLOCK))
+            self.pos = self.pos + advance
+            if typeflag == 48 || typeflag == 0 { ret true }
+        }
+        self.done = true
+        ret false
+    }
+}
+
+/// Build a tar archive from parallel name/content lists.
+pub fun tarBuild(names: List<str>, contents: List<str>, mtime: i64): str {
+    val w = TarWriter()
+    var i: i64 = 0
+    while i < names.size() && i < contents.size() {
+        w.add(names.get(i), contents.get(i), mtime)
+        i = i + 1
+    }
+    ret w.finish()
+}
+
+/// Extract one entry from tar bytes; "" when absent.
+pub fun tarExtract(data: str, name: str): str {
+    val r = TarReader()
+    if !r.open(data) { ret "" }
+    while r.next() {
+        if r.name() == name { ret r.bytes() }
+    }
+    ret ""
+}

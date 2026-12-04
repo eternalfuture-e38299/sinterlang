@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: number-theory algorithms (algo.numeric)
+//
+// Complements the small scalar helpers in `std.core.numeric` with algorithms
+// that need loops/arrays: primality, sieves, factorisation and sequences.
+//
+//     import std.algo.numeric
+//
+//     println(isPrime64(97))          // true
+//     println(primesUpTo(10).toString())  // [2, 3, 5, 7]
+module std.algo.numeric
+
+import std
+import std.arrays
+import std.list
+
+pub fun isPrime64(n: i64): bool {
+    if n < 2 { ret false }
+    if n % 2 == 0 { ret n == 2 }
+    if n % 3 == 0 { ret n == 3 }
+    var i: i64 = 5
+    while i <= n / i {
+        if n % i == 0 { ret false }
+        if n % (i + 2) == 0 { ret false }
+        i = i + 6
+    }
+    ret true
+}
+
+/// Sieve of Eratosthenes; returns all primes <= `n` in ascending order.
+pub fun primesUpTo(n: i64): Array<i64> {
+    if n < 2 { ret intArray(0, 0) }
+    val composite = intArray(n + 1, 0)
+    var i: i64 = 2
+    while i <= n / i {
+        if composite.get(i) == 0 {
+            var j = i * i
+            while j <= n {
+                composite.set(j, 1)
+                j = j + i
+            }
+        }
+        i = i + 1
+    }
+    val out = List<i64>()
+    var k: i64 = 2
+    while k <= n {
+        if composite.get(k) == 0 { out.add(k) }
+        k = k + 1
+    }
+    val arr = intArray(out.size(), 0)
+    i = 0
+    while i < out.size() {
+        arr.set(i, out.get(i))
+        i = i + 1
+    }
+    ret arr
+}
+
+/// Prime factors with multiplicity, ascending (empty for n < 2).
+pub fun primeFactors(n: i64): Array<i64> {
+    val out = List<i64>()
+    var x = n
+    if x < 0 { x = -x }
+    var p: i64 = 2
+    while p <= x / p {
+        while x % p == 0 {
+            out.add(p)
+            x = x / p
+        }
+        p = p + 1
+    }
+    if x > 1 { out.add(x) }
+    val arr = intArray(out.size(), 0)
+    var i: i64 = 0
+    while i < out.size() {
+        arr.set(i, out.get(i))
+        i = i + 1
+    }
+    ret arr
+}
+
+pub fun factorial(n: i64): i64 {
+    if n < 0 { ret 0 }
+    var acc: i64 = 1
+    var i: i64 = 2
+    while i <= n {
+        acc = acc * i
+        i = i + 1
+    }
+    ret acc
+}
+
+/// Iterative Fibonacci; F(0)=0, F(1)=1.
+pub fun fibonacci(n: i64): i64 {
+    if n < 0 { ret 0 }
+    if n < 2 { ret n }
+    var a: i64 = 0
+    var b: i64 = 1
+    var i: i64 = 2
+    while i <= n {
+        val c = a + b
+        a = b
+        b = c
+        i = i + 1
+    }
+    ret b
+}
+
+/// Binomial coefficient n choose k (multiplicative formula).
+pub fun binomial(n: i64, k: i64): i64 {
+    if k < 0 || n < 0 || k > n { ret 0 }
+    var kk = k
+    if kk > n - kk { kk = n - kk }
+    var acc: i64 = 1
+    var i: i64 = 1
+    while i <= kk {
+        acc = acc * (n - kk + i) / i
+        i = i + 1
+    }
+    ret acc
+}
+
+pub fun catalan(n: i64): i64 {
+    if n < 0 { ret 0 }
+    ret binomial(2 * n, n) / (n + 1)
+}
+
+pub fun digitSum(n: i64): i64 {
+    var x = n
+    if x < 0 { x = -x }
+    var total: i64 = 0
+    while x > 0 {
+        total = total + x % 10
+        x = x / 10
+    }
+    ret total
+}
+
+pub fun reverseDigits(n: i64): i64 {
+    var x = n
+    val neg = x < 0
+    if neg { x = -x }
+    var out: i64 = 0
+    while x > 0 {
+        out = out * 10 + x % 10
+        x = x / 10
+    }
+    if neg { ret -out }
+    ret out
+}
+
+pub fun isPerfectSquare(n: i64): bool {
+    if n < 0 { ret false }
+    var x = n
+    var y = (x + 1) / 2
+    while y < x {
+        x = y
+        y = (x + n / x) / 2
+    }
+    ret x * x == n
+}
+
+/// Largest n such that n! <= bound (0 when bound < 1).
+pub fun maxFactorial(bound: i64): i64 {
+    if bound < 1 { ret 0 }
+    var acc: i64 = 1
+    var n: i64 = 0
+    while acc <= bound / (n + 1) {
+        n = n + 1
+        acc = acc * n
+    }
+    ret n
+}

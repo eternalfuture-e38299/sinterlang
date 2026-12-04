@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Template interpolation helper. Placeholders are `{0}`, `{1}`, … and are
+// replaced from a `List<str>`. `{{` and `}}` produce literal braces. A
+// placeholder with no corresponding value is left intact, never silently
+// replaced by an empty string.
+module std.text.template
+
+import std
+import std.list
+import std.text
+
+/// Render `tmpl` with positional values.
+pub fun renderTemplate(tmpl: str, values: List<str>): str {
+    var out = ""
+    var i: i64 = 0
+    while i < tmpl.length() {
+        val c = tmpl.at(i)
+        if c == 123 { // {
+            if i + 1 < tmpl.length() && tmpl.at(i + 1) == 123 {
+                out = out + "{"
+                i = i + 2
+            } else {
+                var j = i + 1
+                var num = ""
+                while j < tmpl.length() && tmpl.at(j) >= 48 && tmpl.at(j) <= 57 {
+                    num = num + tmpl.substring(j, j + 1)
+                    j = j + 1
+                }
+                if j < tmpl.length() && tmpl.at(j) == 125 && num.length() > 0 {
+                    val idx = num.toLong()
+                    if idx >= 0 && idx < values.size() {
+                        out = out + values.get(idx)
+                    } else {
+                        out = out + tmpl.substring(i, j + 1)
+                    }
+                    i = j + 1
+                } else {
+                    out = out + "{"
+                    i = i + 1
+                }
+            }
+        } else if c == 125 { // }
+            if i + 1 < tmpl.length() && tmpl.at(i + 1) == 125 {
+                out = out + "}"
+                i = i + 2
+            } else {
+                out = out + "}"
+                i = i + 1
+            }
+        } else {
+            out = out + tmpl.substring(i, i + 1)
+            i = i + 1
+        }
+    }
+    ret out
+}
+
+/// Render with one value.
+pub fun renderTemplate1(tmpl: str, a: str): str {
+    val vs = List<str>()
+    vs.add(a)
+    ret renderTemplate(tmpl, vs)
+}
+
+/// Render with two values.
+pub fun renderTemplate2(tmpl: str, a: str, b: str): str {
+    val vs = List<str>()
+    vs.add(a)
+    vs.add(b)
+    ret renderTemplate(tmpl, vs)
+}
+
+/// Render with three values.
+pub fun renderTemplate3(tmpl: str, a: str, b: str, c: str): str {
+    val vs = List<str>()
+    vs.add(a)
+    vs.add(b)
+    vs.add(c)
+    ret renderTemplate(tmpl, vs)
+}
+
+/// Named-variable rendering: `{name}` is substituted from parallel key/value
+/// lists. Braces without a matching key are preserved.
+pub fun renderTemplateNamed(tmpl: str, keys: List<str>, values: List<str>): str {
+    var out = ""
+    var i: i64 = 0
+    while i < tmpl.length() {
+        if tmpl.at(i) == 123 && i + 1 < tmpl.length() && tmpl.at(i + 1) == 123 {
+            out = out + "{"
+            i = i + 2
+        } else if tmpl.at(i) == 123 {
+            val close = tmpl.indexOfFrom("}", i + 1)
+            if close > i {
+                val key = tmpl.substring(i + 1, close)
+                var found = -1
+                var k: i64 = 0
+                while k < keys.size() {
+                    if keys.get(k) == key { found = k; k = keys.size() }
+                    else { k = k + 1 }
+                }
+                if found >= 0 && found < values.size() {
+                    out = out + values.get(found)
+                } else {
+                    out = out + tmpl.substring(i, close + 1)
+                }
+                i = close + 1
+            } else {
+                out = out + "{"
+                i = i + 1
+            }
+        } else if tmpl.at(i) == 125 && i + 1 < tmpl.length() && tmpl.at(i + 1) == 125 {
+            out = out + "}"
+            i = i + 2
+        } else {
+            out = out + tmpl.substring(i, i + 1)
+            i = i + 1
+        }
+    }
+    ret out
+}

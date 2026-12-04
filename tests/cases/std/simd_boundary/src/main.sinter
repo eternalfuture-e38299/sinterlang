@@ -1,0 +1,26 @@
+// Boundary widths for the fixed-vector helpers: zero, one and a tail shorter
+// than a lane.  These must stay well-defined rather than reading past `n`.
+module simd_boundary
+
+import std
+import std.memory
+import std.simd
+
+fun main(): void {
+    val a = alloc(16) as *i32
+    val b = alloc(16) as *i32
+    val c = alloc(16) as *i32
+    a[0] = 7; a[1] = 8; a[2] = 9; a[3] = 10
+    b[0] = 1; b[1] = 1; b[2] = 1; b[3] = 1
+
+    addI32(c, a, b, 0)
+    println("zero=" + c[0])
+    addI32(c, a, b, 1)
+    println("one=" + c[0] + "," + c[1])
+    addI32(c, a, b, 3)
+    println("three=" + c[0] + "," + c[1] + "," + c[2] + "," + c[3])
+    addI32x4(c, a, b)
+    println("lane=" + c[0] + "," + c[3])
+
+    dealloc(a); dealloc(b); dealloc(c)
+}

@@ -1,0 +1,7 @@
+module main
+import std
+import std.file
+fun main(): void {
+    val f = File("/tmp")
+    println(f.noSuchMember())
+}

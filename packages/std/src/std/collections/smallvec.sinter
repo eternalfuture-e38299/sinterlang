@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: `SmallVec<T>` (collections.smallvec)
+//
+// Four elements live inline in the object (fields `e0`..`e3`); the fifth and
+// later elements spill into a `List<T>`.  This removes the allocation for the
+// common small-case while preserving the full vector interface.
+//
+//     import std.collections.smallvec
+//
+//     val v = SmallVec<i64>()
+//     v.push(1); v.push(2)
+//     println(v.isInline())   // true
+module std.collections.smallvec
+
+import std
+import std.list
+import std.generic
+
+pub const SMALL_VEC_INLINE: i64 = 4
+
+pub class SmallVec<T> : Any {
+    var e0: T
+    var e1: T
+    var e2: T
+    var e3: T
+    var used: i64
+    var overflow: List<T>
+
+    SmallVec() {
+        self.e0 = sinter_gen_blank()
+        self.e1 = sinter_gen_blank()
+        self.e2 = sinter_gen_blank()
+        self.e3 = sinter_gen_blank()
+        self.used = 0
+        self.overflow = List<T>()
+    }
+
+    ~SmallVec() {
+        self.dropAt(0)
+        self.dropAt(1)
+        self.dropAt(2)
+        self.dropAt(3)
+        self.used = 0
+    }
+
+    fun dropAt(i: i64): void {
+        if i == 0 { sinter_gen_drop(self.e0) }
+        if i == 1 { sinter_gen_drop(self.e1) }
+        if i == 2 { sinter_gen_drop(self.e2) }
+        if i == 3 { sinter_gen_drop(self.e3) }
+    }
+
+    pub fun len(): i64 => self.used
+    pub fun size(): i64 => self.used
+    pub fun isEmpty(): bool => self.used == 0
+    pub fun isInline(): bool => self.used <= SMALL_VEC_INLINE
+
+    pub fun push(v: T): void {
+        if self.used == 0 { self.e0 = sinter_gen_clone(v) }
+        if self.used == 1 { self.e1 = sinter_gen_clone(v) }
+        if self.used == 2 { self.e2 = sinter_gen_clone(v) }
+        if self.used == 3 { self.e3 = sinter_gen_clone(v) }
+        if self.used >= SMALL_VEC_INLINE { self.overflow.add(v) }
+        self.used = self.used + 1
+    }
+
+    pub fun pop(): T {
+        if self.used == 0 { ret sinter_gen_blank() }
+        self.used = self.used - 1
+        if self.used >= SMALL_VEC_INLINE { ret self.overflow.removeLast() }
+        if self.used == 0 {
+            val v = sinter_gen_clone(self.e0)
+            sinter_gen_drop(self.e0)
+            self.e0 = sinter_gen_blank()
+            ret v
+        }
+        if self.used == 1 {
+            val v = sinter_gen_clone(self.e1)
+            sinter_gen_drop(self.e1)
+            self.e1 = sinter_gen_blank()
+            ret v
+        }
+        if self.used == 2 {
+            val v = sinter_gen_clone(self.e2)
+            sinter_gen_drop(self.e2)
+            self.e2 = sinter_gen_blank()
+            ret v
+        }
+        val v = sinter_gen_clone(self.e3)
+        sinter_gen_drop(self.e3)
+        self.e3 = sinter_gen_blank()
+        ret v
+    }
+
+    pub fun get(i: i64): T {
+        if i < 0 || i >= self.used { ret sinter_gen_blank() }
+        if i == 0 { ret sinter_gen_clone(self.e0) }
+        if i == 1 { ret sinter_gen_clone(self.e1) }
+        if i == 2 { ret sinter_gen_clone(self.e2) }
+        if i == 3 { ret sinter_gen_clone(self.e3) }
+        ret self.overflow.get(i - SMALL_VEC_INLINE)
+    }
+
+    pub fun set(i: i64, v: T): void {
+        if i < 0 || i >= self.used { ret }
+        if i == 0 { sinter_gen_drop(self.e0); self.e0 = sinter_gen_clone(v); ret }
+        if i == 1 { sinter_gen_drop(self.e1); self.e1 = sinter_gen_clone(v); ret }
+        if i == 2 { sinter_gen_drop(self.e2); self.e2 = sinter_gen_clone(v); ret }
+        if i == 3 { sinter_gen_drop(self.e3); self.e3 = sinter_gen_clone(v); ret }
+        self.overflow.set(i - SMALL_VEC_INLINE, v)
+    }
+
+    pub fun clear(): void {
+        while self.used > 0 { self.pop() }
+    }
+
+    /// Copy the inline and spilled elements into a contiguous list.
+    pub fun toList(): List<T> {
+        val out = List<T>()
+        var i: i64 = 0
+        while i < self.used {
+            out.add(self.get(i))
+            i = i + 1
+        }
+        ret out
+    }
+
+    pub override fun toString(): str => self.toList().toString()
+}

@@ -1,0 +1,17 @@
+// @lite
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Negative boundary for the lite gate: a // @lite module (and anything in the
+// std-lite package) may not use floating point.
+module std_lite_bad
+
+import std.lite.arena
+
+fun main(): void {
+    val ratio: f32 = 1.5
+    val capacity = arenaInit(16)
+    if ratio > 0.0 && capacity == 0 {
+        arenaReset()
+    }
+}

@@ -1,0 +1,29 @@
+module main
+import std
+import std.text.utf8
+import std.text.utf16
+import std.text.utf32
+import std.text.regex
+import std.text.glob
+import std.text.format
+import std.text.template
+import std.text.icu
+fun main(): void {
+    println(utf8Valid(""))
+    println(utf8Length(""))
+    println(utf16Decode("") == "")
+    println(utf32Decode("") == "")
+    println(utf8Valid("\xff"))
+    println(globMatchPath("*.txt", "a.md"))
+    println(formatPadInt(7, 0))
+    println(formatFloatFixed(1.0, 0))
+    val vals = List<str>()
+    println(renderTemplate("{0} {1}", vals))
+    val re = Regex("x*")
+    println(re.findAll("").size())
+    try {
+        icuNormalize("x", "NFC")
+    } catch (e: str) {
+        println(e.startsWith("error[E_NOT_IMPLEMENTED]"))
+    }
+}

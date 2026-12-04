@@ -1,0 +1,22 @@
+module case_std_collections_deque
+import std
+import std.collections.deque
+
+fun main(): void {
+    val d = Deque<i64>()
+    d.pushBack(2)
+    d.pushFront(1)
+    d.pushBack(3)
+    println(d.toString())
+    println(d.popFront())
+    println(d.popBack())
+    println(d.front())
+    println(d.back())
+    println(d.size())
+    d.pushFront(5)
+    d.set(1, 8)
+    println(d.get(0))
+    println(d.get(1))
+    d.clear()
+    println(d.isEmpty())
+}

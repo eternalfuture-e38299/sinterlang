@@ -1,0 +1,14 @@
+module main
+import std
+import std.list
+import std.test.bench
+import std.test.param
+import std.test.fuzz
+fun tick(): void { }
+fun main(): void {
+    println(benchNanos(tick, 0))
+    val r = FuzzRng(0)
+    println(r.bytes(0).length())
+    println(pairwise(List<str>(), List<str>()).size())
+    println(fuzzMutate("", 3).length() > 0)
+}

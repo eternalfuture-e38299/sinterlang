@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: `BTreeMap<K, V>` (collections.btreemap)
+//
+// A real B-tree of order 4 (at most three keys / four children per node).
+// Nodes live in flat arrays and are addressed by index, so the generic key and
+// value storage stays monomorphized with `sinter_gen_*` and no per-node boxing
+// is required.  Insertion splits top-down-recursively; removal rebuilds the
+// tree from the surviving in-order pairs (O(n log n), correct and simple).
+//
+//     import std.collections.btreemap
+//
+//     val m = BTreeMap<i64, str>()
+//     m.put(2, "b"); m.put(1, "a")
+//     println(m.firstKey())   // 1
+module std.collections.btreemap
+
+import std
+import std.generic
+import std.list
+import std.alloc.allocator
+
+const BT_MAX_KEYS: i64 = 3
+const BT_MAX_CHILDREN: i64 = 4
+const BT_KEY_STRIDE: i64 = 4
+const BT_CHILD_STRIDE: i64 = 5
+
+pub class BTreeMap<K, V> : Any {
+    var keys: *K
+    var vals: *V
+    var child: *i64
+    var nkeys: *i64
+    var leaf: *u8
+    var nodeCount: i64
+    var capNodes: i64
+    var cnt: i64
+
+    // Split result shared between a recursive call and its parent.
+    var upKey: K
+    var upVal: V
+    var upRight: i64
+
+    BTreeMap() {
+        self.keys = null
+        self.vals = null
+        self.child = null
+        self.nkeys = null
+        self.leaf = null
+        self.nodeCount = 0
+        self.capNodes = 0
+        self.cnt = 0
+        self.upKey = sinter_gen_blank(K)
+        self.upVal = sinter_gen_blank(V)
+        self.upRight = -1
+        self.ensure(1)
+        self.initNode(0, true)
+        self.nodeCount = 1
+    }
+
+    ~BTreeMap() {
+        self.dropContents()
+        if self.keys != null { free(self.keys) }
+        if self.vals != null { free(self.vals) }
+        if self.child != null { free(self.child) }
+        if self.nkeys != null { free(self.nkeys) }
+        if self.leaf != null { free(self.leaf) }
+        self.keys = null
+        self.vals = null
+        self.child = null
+        self.nkeys = null
+        self.leaf = null
+    }
+
+    pub override fun typeLabel(): str => "BTreeMap"
+
+    fun ensure(need: i64): void {
+        if need <= self.capNodes { ret }
+        var nextCap = self.capNodes
+        if nextCap < 8 { nextCap = 8 }
+        while nextCap < need { nextCap = nextCap * 2 }
+
+        val emptyK: *K = null
+        val nk: *K = sinter_gen_grow(emptyK, nextCap * BT_KEY_STRIDE, K)
+        if nk == null { ret }
+        val emptyV: *V = null
+        val nv: *V = sinter_gen_grow(emptyV, nextCap * BT_KEY_STRIDE, V)
+        if nv == null { free(nk); ret }
+        val emptyI: *i64 = null
+        val nc: *i64 = sinter_gen_grow(emptyI, nextCap * BT_CHILD_STRIDE)
+        if nc == null { free(nk); free(nv); ret }
+        val nn: *i64 = sinter_gen_grow(emptyI, nextCap)
+        if nn == null { free(nk); free(nv); free(nc); ret }
+        val emptyB: *u8 = null
+        val nl: *u8 = sinter_gen_grow(emptyB, nextCap)
+        if nl == null { free(nk); free(nv); free(nc); free(nn); ret }
+
+        var i: i64 = 0
+        while i < self.nodeCount * BT_KEY_STRIDE {
+            nk[i] = self.keys[i]
+            nv[i] = self.vals[i]
+            i = i + 1
+        }
+        i = 0
+        while i < self.nodeCount * BT_CHILD_STRIDE {
+            nc[i] = self.child[i]
+            i = i + 1
+        }
+        i = 0
+        while i < self.nodeCount {
+            nn[i] = self.nkeys[i]
+            nl[i] = self.leaf[i]
+            i = i + 1
+        }
+        if self.keys != null { free(self.keys) }
+        if self.vals != null { free(self.vals) }
+        if self.child != null { free(self.child) }
+        if self.nkeys != null { free(self.nkeys) }
+        if self.leaf != null { free(self.leaf) }
+        self.keys = nk
+        self.vals = nv
+        self.child = nc
+        self.nkeys = nn
+        self.leaf = nl
+        self.capNodes = nextCap
+    }
+
+    fun initNode(idx: i64, isLeaf: bool): void {
+        self.nkeys[idx] = 0
+        self.leaf[idx] = isLeaf ? 1 as u8 : 0 as u8
+        var j: i64 = 0
+        while j < BT_KEY_STRIDE {
+            self.keys[idx * BT_KEY_STRIDE + j] = sinter_gen_blank(K)
+            self.vals[idx * BT_KEY_STRIDE + j] = sinter_gen_blank(V)
+            j = j + 1
+        }
+        j = 0
+        while j < BT_CHILD_STRIDE {
+            self.child[idx * BT_CHILD_STRIDE + j] = -1
+            j = j + 1
+        }
+    }
+
+    fun newNode(isLeaf: bool): i64 {
+        val idx = self.nodeCount
+        self.ensure(idx + 1)
+        if idx >= self.capNodes { ret -1 }
+        self.initNode(idx, isLeaf)
+        self.nodeCount = self.nodeCount + 1
+        ret idx
+    }
+
+    fun findPos(node: i64, key: K): i64 {
+        var lo: i64 = 0
+        var hi: i64 = self.nkeys[node]
+        val base = node * BT_KEY_STRIDE
+        while lo < hi {
+            val mid = (lo + hi) / 2
+            if sinter_gen_cmp(self.keys[base + mid], key) < 0 {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        ret lo
+    }
+
+    fun findValue(node: i64, key: K, found: *u8): V {
+        val pos = self.findPos(node, key)
+        val base = node * BT_KEY_STRIDE
+        if pos < self.nkeys[node] {
+            if sinter_gen_cmp(self.keys[base + pos], key) == 0 {
+                found[0] = 1
+                ret sinter_gen_clone(self.vals[base + pos], V)
+            }
+        }
+        if self.leaf[node] != 0 { ret sinter_gen_blank(V) }
+        val ch = self.child[node * BT_CHILD_STRIDE + pos]
+        if ch < 0 { ret sinter_gen_blank(V) }
+        ret self.findValue(ch, key, found)
+    }
+
+    fun markFound(node: i64, key: K, found: *u8): void {
+        val pos = self.findPos(node, key)
+        val base = node * BT_KEY_STRIDE
+        if pos < self.nkeys[node] {
+            if sinter_gen_cmp(self.keys[base + pos], key) == 0 {
+                found[0] = 1
+                ret
+            }
+        }
+        if self.leaf[node] != 0 { ret }
+        val ch = self.child[node * BT_CHILD_STRIDE + pos]
+        if ch >= 0 { self.markFound(ch, key, found) }
+    }
+
+    fun setAt(node: i64, pos: i64, k: K, v: V): void {
+        val base = node * BT_KEY_STRIDE
+        self.keys[base + pos] = k
+        self.vals[base + pos] = v
+    }
+
+    fun insertRec(node: i64, key: K, value: V): bool {
+        val pos = self.findPos(node, key)
+        val base = node * BT_KEY_STRIDE
+        if pos < self.nkeys[node] {
+            if sinter_gen_cmp(self.keys[base + pos], key) == 0 {
+                sinter_gen_drop(self.vals[base + pos], V)
+                self.vals[base + pos] = sinter_gen_clone(value, V)
+                ret false
+            }
+        }
+
+        if self.leaf[node] != 0 {
+            var j = self.nkeys[node]
+            while j > pos {
+                self.keys[base + j] = self.keys[base + j - 1]
+                self.vals[base + j] = self.vals[base + j - 1]
+                j = j - 1
+            }
+            self.keys[base + pos] = sinter_gen_clone(key, K)
+            self.vals[base + pos] = sinter_gen_clone(value, V)
+            self.nkeys[node] = self.nkeys[node] + 1
+            if self.nkeys[node] <= BT_MAX_KEYS { ret false }
+            self.splitNode(node)
+            ret true
+        }
+
+        var ch = self.child[node * BT_CHILD_STRIDE + pos]
+        if ch < 0 {
+            ch = self.newNode(true)
+            if ch < 0 { ret false }
+            self.child[node * BT_CHILD_STRIDE + pos] = ch
+        }
+        if !self.insertRec(ch, key, value) { ret false }
+
+        // Insert the promoted key/value/right-child into this internal node.
+        var j = self.nkeys[node]
+        while j > pos {
+            self.keys[base + j] = self.keys[base + j - 1]
+            self.vals[base + j] = self.vals[base + j - 1]
+            j = j - 1
+        }
+        val cbase = node * BT_CHILD_STRIDE
+        j = self.nkeys[node] + 1
+        while j > pos + 1 {
+            self.child[cbase + j] = self.child[cbase + j - 1]
+            j = j - 1
+        }
+        self.keys[base + pos] = self.upKey
+        self.vals[base + pos] = self.upVal
+        self.child[cbase + pos + 1] = self.upRight
+        self.upKey = sinter_gen_blank(K)
+        self.upVal = sinter_gen_blank(V)
+        self.upRight = -1
+        self.nkeys[node] = self.nkeys[node] + 1
+        if self.nkeys[node] <= BT_MAX_KEYS { ret false }
+        self.splitNode(node)
+        ret true
+    }
+
+    fun splitNode(node: i64): void {
+        val base = node * BT_KEY_STRIDE
+        val cbase = node * BT_CHILD_STRIDE
+        val total = self.nkeys[node]
+        val mid = 1
+        val isLeaf = self.leaf[node] != 0
+        val right = self.newNode(isLeaf)
+        if right < 0 { ret }
+
+        self.upKey = self.keys[base + mid]
+        self.upVal = self.vals[base + mid]
+        self.upRight = right
+
+        var j: i64 = mid + 1
+        var k: i64 = 0
+        while j < total {
+            self.keys[right * BT_KEY_STRIDE + k] = self.keys[base + j]
+            self.vals[right * BT_KEY_STRIDE + k] = self.vals[base + j]
+            self.keys[base + j] = sinter_gen_blank(K)
+            self.vals[base + j] = sinter_gen_blank(V)
+            j = j + 1
+            k = k + 1
+        }
+        self.nkeys[right] = total - mid - 1
+        self.nkeys[node] = mid
+        self.keys[base + mid] = sinter_gen_blank(K)
+        self.vals[base + mid] = sinter_gen_blank(V)
+
+        if !isLeaf {
+            // left keeps children 0..mid, right gets mid+1..total
+            var ci: i64 = mid + 1
+            var cj: i64 = 0
+            while ci <= total {
+                self.child[right * BT_CHILD_STRIDE + cj] = self.child[cbase + ci]
+                self.child[cbase + ci] = -1
+                ci = ci + 1
+                cj = cj + 1
+            }
+        }
+    }
+
+    fun promoteToRoot(): void {
+        val oldRoot = self.newNode(false)
+        if oldRoot < 0 { ret }
+        // Move node 0 into oldRoot.
+        self.nkeys[oldRoot] = self.nkeys[0]
+        self.leaf[oldRoot] = self.leaf[0]
+        var j: i64 = 0
+        while j < BT_KEY_STRIDE {
+            self.keys[oldRoot * BT_KEY_STRIDE + j] = self.keys[j]
+            self.vals[oldRoot * BT_KEY_STRIDE + j] = self.vals[j]
+            j = j + 1
+        }
+        j = 0
+        while j < BT_CHILD_STRIDE {
+            self.child[oldRoot * BT_CHILD_STRIDE + j] = self.child[j]
+            self.child[j] = -1
+            j = j + 1
+        }
+        self.nkeys[0] = 0
+        self.leaf[0] = 0
+        j = 0
+        while j < BT_KEY_STRIDE {
+            self.keys[j] = sinter_gen_blank(K)
+            self.vals[j] = sinter_gen_blank(V)
+            j = j + 1
+        }
+        self.keys[0] = self.upKey
+        self.vals[0] = self.upVal
+        self.nkeys[0] = 1
+        self.child[0] = oldRoot
+        self.child[1] = self.upRight
+        self.upKey = sinter_gen_blank(K)
+        self.upVal = sinter_gen_blank(V)
+        self.upRight = -1
+    }
+
+    /// Insert or replace a mapping.
+    pub fun put(key: K, value: V): void {
+        if self.nodeCount == 0 {
+            self.ensure(1)
+            self.initNode(0, true)
+            self.nodeCount = 1
+        }
+        val existing: *u8 = self.allocFound()
+        existing[0] = 0
+        self.markFound(0, key, existing)
+        if existing[0] != 0 {
+            self.replaceExisting(0, key, value)
+            self.freeFound(existing)
+            ret
+        }
+        self.freeFound(existing)
+        if self.insertRec(0, key, value) {
+            self.promoteToRoot()
+        }
+        self.cnt = self.cnt + 1
+    }
+
+    fun replaceExisting(node: i64, key: K, value: V): bool {
+        val pos = self.findPos(node, key)
+        val base = node * BT_KEY_STRIDE
+        if pos < self.nkeys[node] {
+            if sinter_gen_cmp(self.keys[base + pos], key) == 0 {
+                sinter_gen_drop(self.vals[base + pos], V)
+                self.vals[base + pos] = sinter_gen_clone(value, V)
+                ret true
+            }
+        }
+        if self.leaf[node] != 0 { ret false }
+        val ch = self.child[node * BT_CHILD_STRIDE + pos]
+        if ch < 0 { ret false }
+        ret self.replaceExisting(ch, key, value)
+    }
+
+    // Tiny helpers keep the public `put` readable while using Sinter's pointer
+    // out-parameter convention for the "found" flag.
+    fun allocFound(): *u8 {
+        val p: *u8 = allocBytes(1) as *u8
+        if p != null { p[0] = 0 as u8 }
+        ret p
+    }
+
+    fun freeFound(p: *u8): void { if p != null { freeBytes(p as ptr) } }
+
+    pub fun getOr(key: K, fallback: V): V {
+        val f = self.allocFound()
+        if f == null { ret fallback }
+        val v = self.findValue(0, key, f)
+        val had = f[0]
+        self.freeFound(f)
+        if had != 0 { ret v }
+        ret fallback
+    }
+
+    pub fun get(key: K): V => self.getOr(key, sinter_gen_blank(V))
+
+    pub fun containsKey(key: K): bool {
+        val f = self.allocFound()
+        if f == null { ret false }
+        self.markFound(0, key, f)
+        val had = f[0]
+        self.freeFound(f)
+        ret had != 0
+    }
+
+    pub fun contains(key: K): bool => self.containsKey(key)
+
+    pub fun size(): i64 => self.cnt
+    pub fun len(): i64 => self.cnt
+    pub fun isEmpty(): bool => self.cnt == 0
+
+    fun collect(node: i64, outK: List<K>, outV: List<V>): void {
+        val n = self.nkeys[node]
+        var i: i64 = 0
+        while i < n {
+            if self.leaf[node] == 0 {
+                val ch = self.child[node * BT_CHILD_STRIDE + i]
+                if ch >= 0 { self.collect(ch, outK, outV) }
+            }
+            outK.add(self.keys[node * BT_KEY_STRIDE + i])
+            outV.add(self.vals[node * BT_KEY_STRIDE + i])
+            i = i + 1
+        }
+        if self.leaf[node] == 0 {
+            val ch = self.child[node * BT_CHILD_STRIDE + n]
+            if ch >= 0 { self.collect(ch, outK, outV) }
+        }
+    }
+
+    fun dropContents(): void {
+        var n: i64 = 0
+        while n < self.nodeCount {
+            var j: i64 = 0
+            while j < self.nkeys[n] {
+                sinter_gen_drop(self.keys[n * BT_KEY_STRIDE + j], K)
+                sinter_gen_drop(self.vals[n * BT_KEY_STRIDE + j], V)
+                j = j + 1
+            }
+            n = n + 1
+        }
+    }
+
+    pub fun clear(): void {
+        self.dropContents()
+        self.nodeCount = 0
+        self.ensure(1)
+        self.initNode(0, true)
+        self.nodeCount = 1
+        self.cnt = 0
+    }
+
+    pub fun remove(key: K): V {
+        val f = self.allocFound()
+        if f == null { ret sinter_gen_blank(V) }
+        val old = self.findValue(0, key, f)
+        val had = f[0]
+        self.freeFound(f)
+        if had == 0 { ret sinter_gen_blank(V) }
+
+        val ks = List<K>()
+        val vs = List<V>()
+        self.collect(0, ks, vs)
+        self.clear()
+        var i: i64 = 0
+        while i < ks.size() {
+            val k = ks.get(i)
+            if sinter_gen_cmp(k, key) != 0 { self.put(k, vs.get(i)) }
+            i = i + 1
+        }
+        ret old
+    }
+
+    pub fun keys(): List<K> {
+        val ks = List<K>()
+        val vs = List<V>()
+        self.collect(0, ks, vs)
+        ret ks
+    }
+
+    pub fun values(): List<V> {
+        val ks = List<K>()
+        val vs = List<V>()
+        self.collect(0, ks, vs)
+        ret vs
+    }
+
+    pub fun keyAt(i: i64): K {
+        val ks = self.keys()
+        ret ks.get(i)
+    }
+
+    pub fun valueAt(i: i64): V {
+        val vs = self.values()
+        ret vs.get(i)
+    }
+
+    pub fun firstKey(): K {
+        var node: i64 = 0
+        while self.leaf[node] == 0 {
+            val ch = self.child[node * BT_CHILD_STRIDE]
+            if ch < 0 { ret sinter_gen_blank(K) }
+            node = ch
+        }
+        if self.nkeys[node] == 0 { ret sinter_gen_blank(K) }
+        ret sinter_gen_clone(self.keys[node * BT_KEY_STRIDE], K)
+    }
+
+    pub fun lastKey(): K {
+        var node: i64 = 0
+        while self.leaf[node] == 0 {
+            val ch = self.child[node * BT_CHILD_STRIDE + self.nkeys[node]]
+            if ch < 0 { ret sinter_gen_blank(K) }
+            node = ch
+        }
+        if self.nkeys[node] == 0 { ret sinter_gen_blank(K) }
+        ret sinter_gen_clone(self.keys[node * BT_KEY_STRIDE + self.nkeys[node] - 1], K)
+    }
+
+    /// First key >= `key`, or a blank value when none exists.
+    pub fun lowerBound(key: K): K {
+        val ks = self.keys()
+        var i: i64 = 0
+        while i < ks.size() {
+            if sinter_gen_cmp(ks.get(i), key) >= 0 { ret ks.get(i) }
+            i = i + 1
+        }
+        ret sinter_gen_blank(K)
+    }
+
+    pub override fun toString(): str {
+        val sb: *u8 = sinter_gen_sb_new()
+        sinter_gen_sb_mark(sb, 2)
+        val ks = self.keys()
+        val vs = self.values()
+        var i: i64 = 0
+        while i < ks.size() {
+            if i > 0 { sinter_gen_sb_mark(sb, 4) }
+            val kt: str = sinter_gen_text(ks.get(i))
+            sinter_gen_sb_append_text(sb, kt)
+            sinter_gen_sb_mark(sb, 5)
+            val vt: str = sinter_gen_text(vs.get(i))
+            sinter_gen_sb_append_text(sb, vt)
+            i = i + 1
+        }
+        sinter_gen_sb_mark(sb, 3)
+        ret sinter_gen_sb_finish(sb)
+    }
+}

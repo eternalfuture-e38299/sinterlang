@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Structured logging with levels and optional JSON lines. Output goes to
+// stderr so programs can keep stdout for data.
+module std.log.logger
+
+import std
+import std.list
+import std.time.clock
+import std.time.zone
+
+pub const LOG_DEBUG: i64 = 0
+pub const LOG_INFO: i64 = 1
+pub const LOG_WARN: i64 = 2
+pub const LOG_ERROR: i64 = 3
+
+fun levelName(level: i64): str {
+    if level == LOG_DEBUG { ret "DEBUG" }
+    if level == LOG_WARN { ret "WARN" }
+    if level == LOG_ERROR { ret "ERROR" }
+    ret "INFO"
+}
+
+fun jsonEscape(s: str): str {
+    var out = ""
+    var i: i64 = 0
+    while i < s.length() {
+        val c = s.at(i)
+        if c == 34 { out = out + "\\\"" }
+        else if c == 92 { out = out + "\\\\" }
+        else if c == 10 { out = out + "\\n" }
+        else if c == 13 { out = out + "\\r" }
+        else if c == 9 { out = out + "\\t" }
+        else if c < 32 { out = out + "?" }
+        else { out = out + s.substring(i, i + 1) }
+        i = i + 1
+    }
+    ret out
+}
+
+/// A logger with a fixed minimum level and optional JSON encoding.
+pub class Logger {
+    var minimum: i64
+    var name: str
+    var json: bool
+    var fields: List<str>
+
+    Logger(name: str) {
+        self.minimum = LOG_INFO
+        self.name = name
+        self.json = false
+        self.fields = List<str>()
+    }
+
+    pub fun setLevel(level: i64): void => self.minimum = level
+    pub fun setJson(enabled: bool): void => self.json = enabled
+    /// Add a persistent field (`key=value`), emitted on every line.
+    pub fun addField(key: str, value: str): void => self.fields.add(key + "=" + value)
+
+    pub fun enabled(level: i64): bool => level >= self.minimum
+
+    pub fun log(level: i64, message: str): void {
+        if !self.enabled(level) { ret }
+        val now = realtimeNanos() / 1000000000
+        val ts = zoneIso(now)
+        if self.json {
+            var line = "{\"ts\":\"" + ts + "\",\"level\":\"" + levelName(level) + "\",\"logger\":\"" + jsonEscape(self.name) + "\",\"msg\":\"" + jsonEscape(message) + "\""
+            var i: i64 = 0
+            while i < self.fields.size() {
+                val f = self.fields.get(i)
+                val eq = f.indexOf("=")
+                if eq > 0 {
+                    line = line + ",\"" + jsonEscape(f.substring(0, eq)) + "\":\"" + jsonEscape(f.substring(eq + 1, f.length())) + "\""
+                }
+                i = i + 1
+            }
+            line = line + "}"
+            eprintln(line)
+        } else {
+            var line = ts + " " + levelName(level) + " [" + self.name + "] " + message
+            var i: i64 = 0
+            while i < self.fields.size() { line = line + " " + self.fields.get(i); i = i + 1 }
+            eprintln(line)
+        }
+    }
+
+    pub fun debug(message: str): void => self.log(LOG_DEBUG, message)
+    pub fun info(message: str): void => self.log(LOG_INFO, message)
+    pub fun warn(message: str): void => self.log(LOG_WARN, message)
+    pub fun error(message: str): void => self.log(LOG_ERROR, message)
+}
+
+/// Create a logger. `level` defaults to INFO.
+pub fun loggerNew(name: str): Logger => Logger(name)

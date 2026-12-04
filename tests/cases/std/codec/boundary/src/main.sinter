@@ -1,0 +1,21 @@
+module main
+import std
+import std.codec.json
+import std.codec.yaml
+import std.codec.xml
+import std.codec.msgpack
+import std.codec.cbor
+import std.codec.protobuf
+fun main(): void {
+    println(jsonIsValid(""))
+    val y = yamlParse("")
+    println(y.isValid())
+    println(y.count())
+    println(xmlParse("").isValid())
+    val mr = MsgpackReader("")
+    println(mr.kind())
+    val cr = CborReader("")
+    println(cr.readArrayHeader())
+    val pr = ProtobufReader("")
+    println(pr.nextField())
+}

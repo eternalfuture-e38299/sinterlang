@@ -1,0 +1,13 @@
+// @lite
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// std-lite package entry: pulls the independent embedded modules together.
+// Importing this module is equivalent to importing every std.lite.* module.
+module std.lite
+
+import std.lite.core
+import std.lite.arena
+import std.lite.buf
+import std.lite.sm
+import std.lite.arch

@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// RFC 3986 style URI parsing plus percent-encoding and query helpers.
+// Parsing is deliberately non-validating beyond the component boundaries:
+// it never invents a host or silently drops malformed text.
+module std.net.uri
+
+import std
+import std.list
+import std.text
+
+pub class Uri {
+    var scheme: str
+    var userinfo: str
+    var host: str
+    var port: i64
+    var path: str
+    var query: str
+    var fragment: str
+
+    Uri() {
+        self.scheme = ""
+        self.userinfo = ""
+        self.host = ""
+        self.port = -1
+        self.path = ""
+        self.query = ""
+        self.fragment = ""
+    }
+
+    pub fun parse(text: str): bool {
+        self.scheme = ""
+        self.userinfo = ""
+        self.host = ""
+        self.port = -1
+        self.path = ""
+        self.query = ""
+        self.fragment = ""
+        if text.length() == 0 { ret false }
+        var rest = text
+        val schemeSep = rest.indexOf("://")
+        if schemeSep > 0 {
+            self.scheme = rest.substring(0, schemeSep)
+            rest = rest.substring(schemeSep + 3, rest.length())
+        } else if rest.startsWith("//") {
+            rest = rest.substring(2, rest.length())
+        } else {
+            // relative reference: no authority
+            self.path = rest
+            self.splitTail()
+            ret true
+        }
+        val slash = rest.indexOf("/")
+        var authority = rest
+        if slash >= 0 {
+            authority = rest.substring(0, slash)
+            rest = rest.substring(slash, rest.length())
+        } else {
+            rest = ""
+        }
+        val at = authority.lastIndexOf("@")
+        if at >= 0 {
+            self.userinfo = authority.substring(0, at)
+            authority = authority.substring(at + 1, authority.length())
+        }
+        val colon = authority.lastIndexOf(":")
+        if colon > 0 && !authority.startsWith("[") {
+            val p = authority.substring(colon + 1, authority.length())
+            if p.length() > 0 && p.toLong() >= 0 { self.port = p.toLong(); authority = authority.substring(0, colon) }
+        }
+        self.host = authority
+        self.path = rest
+        self.splitTail()
+        ret true
+    }
+
+    fun splitTail(): void {
+        val hash = self.path.indexOf("#")
+        if hash >= 0 {
+            self.fragment = self.path.substring(hash + 1, self.path.length())
+            self.path = self.path.substring(0, hash)
+        }
+        val q = self.path.indexOf("?")
+        if q >= 0 {
+            self.query = self.path.substring(q + 1, self.path.length())
+            self.path = self.path.substring(0, q)
+        }
+    }
+
+    pub fun authority(): str {
+        var out = ""
+        if self.userinfo.length() > 0 { out = out + self.userinfo + "@" }
+        out = out + self.host
+        if self.port >= 0 { out = out + ":" + self.port }
+        ret out
+    }
+
+    pub fun toString(): str {
+        var out = ""
+        if self.scheme.length() > 0 { out = self.scheme + "://" }
+        out = out + self.authority() + self.path
+        if self.query.length() > 0 { out = out + "?" + self.query }
+        if self.fragment.length() > 0 { out = out + "#" + self.fragment }
+        ret out
+    }
+}
+
+fun hexValue(ch: i64): i64 {
+    if ch >= 48 && ch <= 57 { ret ch - 48 }
+    if ch >= 65 && ch <= 70 { ret ch - 55 }
+    if ch >= 97 && ch <= 102 { ret ch - 87 }
+    ret -1
+}
+
+fun isUnreserved(ch: i64): bool {
+    if ch >= 48 && ch <= 57 { ret true }
+    if ch >= 65 && ch <= 90 { ret true }
+    if ch >= 97 && ch <= 122 { ret true }
+    ret ch == 45 || ch == 46 || ch == 95 || ch == 126
+}
+
+/// Percent-encode every byte except RFC 3986 unreserved characters.
+pub fun uriEncode(text: str): str {
+    val hex = "0123456789ABCDEF"
+    var out = ""
+    var i: i64 = 0
+    while i < text.length() {
+        val b = text.at(i)
+        if isUnreserved(b) {
+            out = out + text.substring(i, i + 1)
+        } else {
+            out = out + "%" + hex.substring((b / 16) % 16, (b / 16) % 16 + 1)
+            out = out + hex.substring(b % 16, b % 16 + 1)
+        }
+        i = i + 1
+    }
+    ret out
+}
+
+/// Decode `%XX`; malformed escapes are preserved literally.
+pub fun uriDecode(text: str, plusAsSpace: bool): str {
+    val out = StringBuilder()
+    var i: i64 = 0
+    while i < text.length() {
+        val c = text.at(i)
+        if c == 37 && i + 2 < text.length() {
+            val hi = hexValue(text.at(i + 1))
+            val lo = hexValue(text.at(i + 2))
+            if hi >= 0 && lo >= 0 {
+                out.appendByte(((hi * 16 + lo) % 256) as u8)
+                i = i + 3
+            } else {
+                out.append(text.substring(i, i + 1))
+                i = i + 1
+            }
+        } else if plusAsSpace && c == 43 {
+            out.append(" ")
+            i = i + 1
+        } else {
+            out.append(text.substring(i, i + 1))
+            i = i + 1
+        }
+    }
+    ret out.toString()
+}
+
+/// First value of a query parameter, or "" when absent.
+pub fun uriQueryGet(query: str, name: str): str {
+    val parts = split(query, "&")
+    var i: i64 = 0
+    while i < parts.size() {
+        val part = parts.get(i)
+        val eq = part.indexOf("=")
+        val key = eq < 0 ? part : part.substring(0, eq)
+        if uriDecode(key, true) == name {
+            if eq < 0 { ret "" }
+            ret uriDecode(part.substring(eq + 1, part.length()), true)
+        }
+        i = i + 1
+    }
+    ret ""
+}
+
+/// Parse a query string into `key=value` lines with decoded values.
+pub fun uriQueryPairs(query: str): List<str> {
+    val out = List<str>()
+    val parts = split(query, "&")
+    var i: i64 = 0
+    while i < parts.size() {
+        val part = parts.get(i)
+        if part.length() > 0 {
+            val eq = part.indexOf("=")
+            if eq < 0 {
+                out.add(uriDecode(part, true) + "=")
+            } else {
+                out.add(uriDecode(part.substring(0, eq), true) + "=" + uriDecode(part.substring(eq + 1, part.length()), true))
+            }
+        }
+        i = i + 1
+    }
+    ret out
+}
+
+/// Parse a URI into a `Uri` value. Returns false only for empty input.
+pub fun parseUri(text: str): Uri {
+    val u = Uri()
+    u.parse(text)
+    ret u
+}
+
+/// Join a base path and a relative reference (single-level `..` handling).
+pub fun uriJoin(base: str, ref: str): str {
+    if ref.startsWith("/") { ret ref }
+    val slash = base.lastIndexOf("/")
+    if slash < 0 { ret ref }
+    var dir = base.substring(0, slash + 1)
+    if ref.startsWith("./") { ref = ref.substring(2, ref.length()) }
+    while ref.startsWith("../") {
+        ref = ref.substring(3, ref.length())
+        if dir.length() > 0 { dir = dir.substring(0, dir.length() - 1) }
+        val s = dir.lastIndexOf("/")
+        if s >= 0 { dir = dir.substring(0, s + 1) } else { dir = "" }
+    }
+    ret dir + ref
+}

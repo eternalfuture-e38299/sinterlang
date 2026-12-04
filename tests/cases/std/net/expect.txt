@@ -1,0 +1,12 @@
+true
+example.com
+8080
+a%20b
+a b
+application/json
+application/json
+true
+hi
+s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+true
+true

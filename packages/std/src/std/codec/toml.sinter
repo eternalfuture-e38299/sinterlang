@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// TOML convenience over `std.toml` (a real parser/serializer covering tables,
+// arrays, strings, numbers, dates and comments).
+module std.codec.toml
+
+import std
+import std.toml
+
+/// True when `text` parses as TOML.
+pub fun tomlIsValid(text: str): bool {
+    val d = Toml()
+    ret d.parse(text)
+}
+
+/// Parse and serialize, preserving comments where the parser records them.
+pub fun tomlFormat(text: str): str {
+    val d = Toml()
+    if !d.parse(text) { ret "" }
+    ret d.serialize()
+}

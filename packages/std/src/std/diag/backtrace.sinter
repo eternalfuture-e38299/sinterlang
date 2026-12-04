@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Backtraces and symbolization through the platform C library. POSIX uses
+// `backtrace(3)` and `dladdr`; when these are unavailable the functions throw
+// `error[E_NOT_IMPLEMENTED]`.
+module std.diag.backtrace
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#if defined(__linux__) || defined(__APPLE__)
+#include <execinfo.h>
+#include <dlfcn.h>
+#if defined(__linux__) && !defined(__USE_GNU)
+typedef struct { const char* dli_fname; void* dli_fbase; const char* dli_sname; void* dli_saddr; } Dl_info;
+extern int dladdr(const void*, Dl_info*);
+#endif
+#define SINTER_HAVE_BT 1
+#else
+#define SINTER_HAVE_BT 0
+#endif
+
+    int64_t sinter_diag_bt_available(void) { return SINTER_HAVE_BT ? 1 : 0; }
+
+    sinter_string sinter_diag_backtrace(int64_t depth, int64_t skip) {
+#if SINTER_HAVE_BT
+        if (depth <= 0 || depth > 128) depth = 32;
+        if (skip < 0) skip = 0;
+        void* frames[128];
+        int n = backtrace(frames, (int)depth + (int)skip);
+        if (n <= (int)skip) return sinter_string_from_literal("", 0);
+        char** syms = backtrace_symbols(frames, n);
+        sinter_string out = sinter_string_from_literal("", 0);
+        for (int i = (int)skip; i < n; ++i) {
+            const char* s = syms ? syms[i] : "??";
+            sinter_string line = sinter_string_from_cstr(s);
+            if (out.len > 0) {
+                sinter_string nl = sinter_string_from_literal("\n", 1);
+                sinter_string tmp = sinter_string_concat(out, nl);
+                sinter_string_free(out); sinter_string_free(nl);
+                out = tmp;
+            }
+            sinter_string tmp = sinter_string_concat(out, line);
+            sinter_string_free(out); sinter_string_free(line);
+            out = tmp;
+        }
+        free(syms);
+        return out;
+#else
+        (void)depth; (void)skip;
+        return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    sinter_string sinter_diag_symbolize(int64_t address) {
+#if SINTER_HAVE_BT
+        Dl_info info;
+        if (dladdr((void*)(intptr_t)address, &info) == 0) {
+            char buf[32];
+            snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)address);
+            return sinter_string_from_cstr(buf);
+        }
+        const char* name = info.dli_sname ? info.dli_sname : "?";
+        const char* file = info.dli_fname ? info.dli_fname : "?";
+        char buf[512];
+        snprintf(buf, sizeof(buf), "%s (%s) [%s]", name, file, info.dli_saddr ? "resolved" : "static");
+        return sinter_string_from_cstr(buf);
+#else
+        (void)address;
+        return sinter_string_from_literal("", 0);
+#endif
+    }
+}
+
+bind C fun sinter_diag_bt_available(): i64
+bind C fun sinter_diag_backtrace(depth: i64, skip: i64): str
+bind C fun sinter_diag_symbolize(address: i64): str
+
+/// True when the platform provides `backtrace(3)`.
+pub fun backtraceAvailable(): bool => sinter_diag_bt_available() != 0
+
+/// Up to `depth` frames, skipping `skip` frames, one per line.
+pub fun backtraceText(depth: i64, skip: i64): str {
+    if !backtraceAvailable() { throw "error[E_NOT_IMPLEMENTED]: backtrace unavailable" }
+    ret sinter_diag_backtrace(depth, skip)
+}
+
+/// Resolve an address to `symbol (file)`.
+pub fun symbolizeAddress(address: i64): str {
+    if !backtraceAvailable() { throw "error[E_NOT_IMPLEMENTED]: symbolization unavailable" }
+    ret sinter_diag_symbolize(address)
+}

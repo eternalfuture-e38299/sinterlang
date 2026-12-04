@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Shell-style glob matching and pathname expansion over the real filesystem
+// (`fnmatch`/`glob` from libc).
+module std.text.glob
+
+import std
+import std.text
+import std.list
+
+embed C {
+#include <fnmatch.h>
+#include <glob.h>
+#include <stdlib.h>
+
+    int64_t sinter_glob_match(sinter_string pattern, sinter_string text, int64_t flags) {
+        char* p = (char*)malloc((size_t)pattern.len + 1);
+        char* t = (char*)malloc((size_t)text.len + 1);
+        if (!p || !t) { free(p); free(t); return 0; }
+        if (pattern.len > 0) memcpy(p, pattern.data, (size_t)pattern.len);
+        if (text.len > 0) memcpy(t, text.data, (size_t)text.len);
+        p[pattern.len] = '\0';
+        t[text.len] = '\0';
+        int f = 0;
+        if (flags & 1) f |= FNM_PATHNAME;
+        if (flags & 2) f |= FNM_PERIOD;
+        if (flags & 4) f |= FNM_NOESCAPE;
+#ifdef FNM_CASEFOLD
+        if (flags & 8) f |= FNM_CASEFOLD;
+#endif
+        int rc = fnmatch(p, t, f);
+        free(p);
+        free(t);
+        return rc == 0 ? 1 : 0;
+    }
+
+    /* Newline-separated expansion. Empty string means no matches. */
+    sinter_string sinter_glob_expand(sinter_string pattern) {
+        char* p = (char*)malloc((size_t)pattern.len + 1);
+        if (!p) return sinter_string_from_literal("", 0);
+        if (pattern.len > 0) memcpy(p, pattern.data, (size_t)pattern.len);
+        p[pattern.len] = '\0';
+        glob_t g;
+        int rc = glob(p, 0, NULL, &g);
+        free(p);
+        if (rc != 0) { globfree(&g); return sinter_string_from_literal("", 0); }
+        sinter_string out = sinter_string_from_literal("", 0);
+        for (size_t i = 0; i < g.gl_pathc; ++i) {
+            sinter_string s = sinter_string_from_cstr(g.gl_pathv[i]);
+            if (i > 0) {
+                sinter_string nl = sinter_string_from_literal("\n", 1);
+                sinter_string tmp = sinter_string_concat(out, nl);
+                sinter_string_free(out); sinter_string_free(nl);
+                out = tmp;
+            }
+            sinter_string tmp = sinter_string_concat(out, s);
+            sinter_string_free(out); sinter_string_free(s);
+            out = tmp;
+        }
+        globfree(&g);
+        return out;
+    }
+}
+
+bind C fun sinter_glob_match(pattern: str, text: str, flags: i64): i64
+bind C fun sinter_glob_expand(pattern: str): str
+
+/// `*` and `?` do not cross `/`.
+pub const GLOB_PATHNAME: i64 = 1
+/// A leading dot must be matched explicitly.
+pub const GLOB_PERIOD: i64 = 2
+/// Treat backslash literally.
+pub const GLOB_NOESCAPE: i64 = 4
+/// ASCII case folding (where the platform provides `FNM_CASEFOLD`).
+pub const GLOB_CASEFOLD: i64 = 8
+
+/// Match one path segment with shell rules (wildcards do not cross `/`).
+pub fun globMatchPath(pattern: str, text: str): bool => sinter_glob_match(pattern, text, GLOB_PATHNAME) != 0
+
+/// Match arbitrary text (`*` also matches `/`).
+pub fun globMatch(pattern: str, text: str): bool => sinter_glob_match(pattern, text, 0) != 0
+
+/// Match with explicit flags.
+pub fun globMatchFlags(pattern: str, text: str, flags: i64): bool =>
+    sinter_glob_match(pattern, text, flags) != 0
+
+/// Expand a pattern against the filesystem. Returns one path per line; an
+/// empty string means no match. Like the C `glob`, `~` is not expanded.
+pub fun globExpand(pattern: str): str => sinter_glob_expand(pattern)
+
+/// Expanded paths as a list (empty list when nothing matched).
+pub fun globExpandList(pattern: str): List<str> {
+    val out = List<str>()
+    val text = sinter_glob_expand(pattern)
+    if text.length() == 0 { ret out }
+    val parts = split(text, "\n")
+    var i: i64 = 0
+    while i < parts.size() { out.add(parts.get(i)); i = i + 1 }
+    ret out
+}

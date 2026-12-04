@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Future controls for values produced by `async fun`. These are prefixed
+// wrappers around the runtime helpers in `std.async`.
+module std.task.future
+
+import std
+import std.async
+
+pub fun futureCancel(future: ptr): void => cancel(future)
+pub fun futureIsReady(future: ptr): bool => isReady(future)
+pub fun futureIsCancelled(future: ptr): bool => isCancelled(future)
+pub fun futureWaitTimeout(future: ptr, millis: i64): ptr => waitTimeout(future, millis)
+pub fun futureRelease(future: ptr): void => release(future)
+pub fun futureSelect(a: ptr, b: ptr): ptr => select(a, b)

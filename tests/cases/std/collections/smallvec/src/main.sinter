@@ -1,0 +1,23 @@
+module case_std_collections_smallvec
+import std
+import std.collections.smallvec
+
+fun main(): void {
+    val v = SmallVec<i64>()
+    var i: i64 = 0
+    while i < 7 {
+        v.push(i)
+        i = i + 1
+    }
+    println(v.len())
+    println(v.isInline())
+    println(v.get(0))
+    println(v.get(5))
+    v.set(5, 50)
+    println(v.get(5))
+    println(v.pop())
+    println(v.len())
+    println(v.toList().toString())
+    v.clear()
+    println(v.isEmpty())
+}

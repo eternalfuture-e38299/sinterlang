@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// E_LITE_MIX: one module may not import both the independent std-lite layer
+// and the ordinary std layer. The two object/runtime models are incompatible.
+module lite_mix
+
+import std.lite.core
+import std.core
+
+fun main(): void {
+}

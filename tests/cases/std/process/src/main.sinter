@@ -1,0 +1,19 @@
+module main
+import std
+import std.process.exec
+import std.process.env
+import std.process.shm
+import std.process.rlimit
+fun main(): void {
+    println(processId() > 0)
+    println(processCapture("echo hi").trim())
+    println(envSet("SINTER_CASE_ENV", "yes"))
+    println(envGet("SINTER_CASE_ENV"))
+    println(envUnset("SINTER_CASE_ENV"))
+    println(rlimitSoft(RLIMIT_NOFILE) >= 0)
+    val shm = SharedMemory()
+    println(shm.create("/sinter_case_shm", 64))
+    println(shm.writeAt(0, "abc"))
+    println(shm.read(0, 3))
+    shm.close()
+}

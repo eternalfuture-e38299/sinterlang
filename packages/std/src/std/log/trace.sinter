@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Lightweight tracing spans with real monotonic durations. Spans are stored as
+// parallel primitive lists (IDs are i64), so no class object is shared between
+// the tracer and the caller. This is an in-process recorder, not an
+// OpenTelemetry exporter; `exportText` returns newline-delimited records.
+module std.log.trace
+
+import std
+import std.list
+import std.time.clock
+
+/// A span recorder. IDs are local to this tracer.
+pub class Tracer {
+    var nextId: i64
+    var ids: List<i64>
+    var parents: List<i64>
+    var names: List<str>
+    var starts: List<i64>
+    var ends: List<i64>
+
+    Tracer() {
+        self.nextId = 1
+        self.ids = List<i64>()
+        self.parents = List<i64>()
+        self.names = List<str>()
+        self.starts = List<i64>()
+        self.ends = List<i64>()
+    }
+
+    /// Start a span; `parent` is 0 for a root. Returns the new span ID.
+    pub fun start(name: str, parent: i64): i64 {
+        val id = self.nextId
+        self.nextId = self.nextId + 1
+        self.ids.add(id)
+        self.parents.add(parent)
+        self.names.add(name)
+        self.starts.add(monotonicNanos())
+        self.ends.add(0)
+        ret id
+    }
+
+    fun indexOf(id: i64): i64 {
+        var i: i64 = 0
+        while i < self.ids.size() {
+            if self.ids.get(i) == id { ret i }
+            i = i + 1
+        }
+        ret -1
+    }
+
+    pub fun finish(id: i64): bool {
+        val i = self.indexOf(id)
+        if i < 0 { ret false }
+        if self.ends.get(i) == 0 { self.ends.set(i, monotonicNanos()) }
+        ret true
+    }
+
+    pub fun durationNanos(id: i64): i64 {
+        val i = self.indexOf(id)
+        if i < 0 { ret 0 }
+        val end = self.ends.get(i)
+        if end == 0 { ret monotonicNanos() - self.starts.get(i) }
+        ret end - self.starts.get(i)
+    }
+
+    pub fun count(): i64 => self.ids.size()
+
+    /// Newline-delimited `id|parent|name|duration_ns`.
+    pub fun exportText(): str {
+        var out = ""
+        var i: i64 = 0
+        while i < self.ids.size() {
+            if i > 0 { out = out + "\n" }
+            val id = self.ids.get(i)
+            out = out + id + "|" + self.parents.get(i) + "|" + self.names.get(i) + "|" + self.durationNanos(id)
+            i = i + 1
+        }
+        ret out
+    }
+
+    pub fun clear(): void {
+        self.ids.clear()
+        self.parents.clear()
+        self.names.clear()
+        self.starts.clear()
+        self.ends.clear()
+    }
+}

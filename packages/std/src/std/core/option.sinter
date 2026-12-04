@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: Option combinators (core.option)
+//
+// `Option<T>` and its factories live in `std.option`; this module adds the
+// generic, type-changing combinators (`map`, `and_then`, `or_else`, `flatten`)
+// as free functions so the container itself stays small.
+//
+//     import std.option
+//     import std.core.option
+//
+//     val o = optionMap<i64, str>(someInt(7), fun (v: i64): str => "v=${v}")
+module std.core.option
+
+import std
+import std.option
+
+/// Apply `f` to a present value.
+pub fun optionMap<R, T>(o: Option<T>, f: (T) -> R): Option<R> {
+    if o.isSome() { ret Option<R>(true, f(o.expect("optionMap"))) }
+    ret Option<R>(false, sinter_gen_blank())
+}
+
+/// Chain another optional operation.
+pub fun optionAndThen<R, T>(o: Option<T>, f: (T) -> Option<R>): Option<R> {
+    if o.isSome() { ret f(o.expect("optionAndThen")) }
+    ret Option<R>(false, sinter_gen_blank())
+}
+
+/// Return `o` when present, otherwise `other`.
+pub fun optionOr<T>(o: Option<T>, other: Option<T>): Option<T> => o.orElse(other)
+
+/// Keep the value when `pred` holds.
+pub fun optionFilter<T>(o: Option<T>, pred: (T) -> bool): Option<T> => o.filter(pred)
+
+/// Collapse `Option<Option<T>>` (written here as two nested calls for clarity;
+/// Sinter monomorphizes both instantiations).
+pub fun optionFlatten<T>(outer: Option<Option<T>>): Option<T> {
+    if outer.isSome() { ret outer.expect("optionFlatten") }
+    ret Option<T>(false, sinter_gen_blank())
+}
+
+/// Value or fallback, mirroring `unwrap_or`.
+pub fun optionOrValue<T>(o: Option<T>, fallback: T): T => o.getOr(fallback)
+
+pub fun optionIsSome<T>(o: Option<T>): bool => o.isSome()
+pub fun optionIsNone<T>(o: Option<T>): bool => o.isNone()

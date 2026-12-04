@@ -1,0 +1,18 @@
+module case_std_algo_search
+import std
+import std.arrays
+import std.algo.search
+
+fun main(): void {
+    println(kmpSearch("abracadabra", "cad"))
+    println(kmpSearch("abc", "z"))
+    println(horspoolSearch("abracadabra", "cad"))
+    println(findSubstring("hello", "ll"))
+    println(findSubstring("hello", "z"))
+    println(kmpFindAll("aaaa", "aa").toString())
+    println(countSubstring("abababa", "aba"))
+    println(countSubstring("abc", ""))
+    println(editDistance("kitten", "sitting"))
+    println(isPalindrome("racecar"))
+    println(isPalindrome("sinter"))
+}

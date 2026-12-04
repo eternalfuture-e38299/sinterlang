@@ -1,0 +1,34 @@
+module case_std_iter_combinators
+import std
+import std.list
+import std.iter.iterator
+import std.iter.combinators
+import std.iter.parallel
+
+fun work(i: i64): void { }
+
+fun main(): void {
+    val r = range(0, 100).take(5).skip(2)
+    while r.hasNext() { println(r.next()) }
+    println(range(0, 5).sum())
+    println(range(0, 10).take(3).toList().toString())
+    println(collectInts(range(0, 4)).toString())
+    println(countRange(range(0, 7)))
+
+    val xs = List<i64>()
+    xs.add(1)
+    xs.add(2)
+    xs.add(3)
+    xs.add(4)
+    val it = listIter<i64>(xs).skip(1).take(2)
+    println(it.toList().toString())
+    println(iterMap<i64, str>(xs, fun (v: i64): str => "v=${v}").toString())
+    println(iterFilter<i64>(xs, fun (v: i64): bool => v % 2 == 0).toString())
+    println(iterFold<i64, i64>(xs, 0, fun (a: i64, b: i64): i64 => a + b))
+    println(iterAny<i64>(xs, fun (v: i64): bool => v > 3))
+    println(iterAll<i64>(xs, fun (v: i64): bool => v > 0))
+    println(iterFindIndex<i64>(xs, fun (v: i64): bool => v == 3))
+    println(iterSumI64(xs))
+    parallelFor(0, 16, 2, work)
+    println("parallel ok")
+}

@@ -1,0 +1,12 @@
+module main
+import std
+import std.ffi.types
+import std.ffi.libc
+fun main(): void {
+    val p = libcMalloc(0)
+    println(isNull(p) || !isNull(p))
+    libcFree(p)
+    println(ptrDiff(ptrFromInt(5), ptrFromInt(5)))
+    println(libcStrlen(null))
+    println(libcTextCompare("", ""))
+}

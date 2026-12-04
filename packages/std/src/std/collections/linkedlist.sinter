@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: `LinkedList<T>` (collections.linkedlist)
+//
+// A doubly linked list whose nodes live in parallel arrays (`values`, `next`,
+// `prev`) and are referenced by stable integer indices.  This keeps generic
+// element ownership identical to the other containers (no per-node boxing) and
+// makes front/back insertion and removal O(1).
+//
+//     import std.collections.linkedlist
+//
+//     val l = LinkedList<i64>()
+//     l.pushBack(1); l.pushFront(0)
+//     println(l.get(0))       // 0
+module std.collections.linkedlist
+
+import std
+import std.generic
+import std.alloc.allocator
+
+pub class LinkedList<T> : Any {
+    var values: *T
+    var next: *i64
+    var prev: *i64
+    var head: i64
+    var tail: i64
+    var freeHead: i64
+    var cnt: i64
+    var allocated: i64
+    var cap: i64
+
+    LinkedList() {
+        self.values = null
+        self.next = null
+        self.prev = null
+        self.head = -1
+        self.tail = -1
+        self.freeHead = -1
+        self.cnt = 0
+        self.allocated = 0
+        self.cap = 0
+    }
+
+    ~LinkedList() {
+        self.clear()
+        if self.values != null { free(self.values) }
+        if self.next != null { freeBytes(self.next as ptr) }
+        if self.prev != null { freeBytes(self.prev as ptr) }
+        self.values = null
+        self.next = null
+        self.prev = null
+    }
+
+    pub override fun typeLabel(): str => "LinkedList"
+
+    pub override fun toString(): str {
+        val sb: *u8 = sinter_gen_sb_new()
+        sinter_gen_sb_mark(sb, 0)
+        var at = self.head
+        var first = true
+        while at >= 0 {
+            if !first { sinter_gen_sb_mark(sb, 4) }
+            val t: str = sinter_gen_text(self.values[at])
+            sinter_gen_sb_append_text(sb, t)
+            first = false
+            at = self.next[at]
+        }
+        sinter_gen_sb_mark(sb, 1)
+        ret sinter_gen_sb_finish(sb)
+    }
+
+    pub fun size(): i64 => self.cnt
+    pub fun len(): i64 => self.cnt
+    pub fun isEmpty(): bool => self.cnt == 0
+
+    fun grow(need: i64): void {
+        if need <= self.cap { ret }
+        var nextCap = self.cap
+        if nextCap < 8 { nextCap = 8 }
+        while nextCap < need { nextCap = nextCap * 2 }
+
+        val empty: *T = null
+        val nv: *T = sinter_gen_grow(empty, nextCap)
+        if nv == null { ret }
+        val nn: *i64 = allocBytes(nextCap * 8) as *i64
+        if nn == null { free(nv); ret }
+        val pp: *i64 = allocBytes(nextCap * 8) as *i64
+        if pp == null { free(nv); freeBytes(nn as ptr); ret }
+
+        var i: i64 = 0
+        while i < self.allocated {
+            nv[i] = self.values[i]
+            i = i + 1
+        }
+        i = self.allocated
+        while i < nextCap {
+            nn[i] = -1
+            pp[i] = -1
+            i = i + 1
+        }
+        if self.values != null { free(self.values) }
+        self.values = nv
+        self.next = nn
+        self.prev = pp
+        self.cap = nextCap
+    }
+
+    fun allocNode(v: T): i64 {
+        var idx = self.freeHead
+        if idx >= 0 {
+            self.freeHead = self.next[idx]
+        } else {
+            idx = self.allocated
+            self.grow(idx + 1)
+            if idx >= self.cap { ret -1 }
+            self.allocated = self.allocated + 1
+        }
+        self.values[idx] = sinter_gen_clone(v)
+        self.next[idx] = -1
+        self.prev[idx] = -1
+        ret idx
+    }
+
+    fun unlink(idx: i64): T {
+        val v = sinter_gen_clone(self.values[idx])
+        val p = self.prev[idx]
+        val n = self.next[idx]
+        if p >= 0 { self.next[p] = n } else { self.head = n }
+        if n >= 0 { self.prev[n] = p } else { self.tail = p }
+        sinter_gen_drop(self.values[idx])
+        self.values[idx] = sinter_gen_blank()
+        self.next[idx] = self.freeHead
+        self.prev[idx] = -1
+        self.freeHead = idx
+        self.cnt = self.cnt - 1
+        ret v
+    }
+
+    pub fun pushBack(v: T): void {
+        val idx = self.allocNode(v)
+        if idx < 0 { ret }
+        self.prev[idx] = self.tail
+        if self.tail >= 0 { self.next[self.tail] = idx } else { self.head = idx }
+        self.tail = idx
+        self.cnt = self.cnt + 1
+    }
+
+    pub fun pushFront(v: T): void {
+        val idx = self.allocNode(v)
+        if idx < 0 { ret }
+        self.next[idx] = self.head
+        if self.head >= 0 { self.prev[self.head] = idx } else { self.tail = idx }
+        self.head = idx
+        self.cnt = self.cnt + 1
+    }
+
+    pub fun popBack(): T {
+        if self.tail < 0 { ret sinter_gen_blank() }
+        ret self.unlink(self.tail)
+    }
+
+    pub fun popFront(): T {
+        if self.head < 0 { ret sinter_gen_blank() }
+        ret self.unlink(self.head)
+    }
+
+    pub fun front(): T {
+        if self.head < 0 { ret sinter_gen_blank() }
+        ret sinter_gen_clone(self.values[self.head])
+    }
+
+    pub fun back(): T {
+        if self.tail < 0 { ret sinter_gen_blank() }
+        ret sinter_gen_clone(self.values[self.tail])
+    }
+
+    fun nodeAt(i: i64): i64 {
+        if i < 0 || i >= self.cnt { ret -1 }
+        var at = self.head
+        if i * 2 > self.cnt {
+            at = self.tail
+            var k = self.cnt - 1
+            while k > i && at >= 0 {
+                at = self.prev[at]
+                k = k - 1
+            }
+            ret at
+        }
+        var k: i64 = 0
+        while k < i && at >= 0 {
+            at = self.next[at]
+            k = k + 1
+        }
+        ret at
+    }
+
+    pub fun get(i: i64): T {
+        val at = self.nodeAt(i)
+        if at < 0 { ret sinter_gen_blank() }
+        ret sinter_gen_clone(self.values[at])
+    }
+
+    pub fun set(i: i64, v: T): void {
+        val at = self.nodeAt(i)
+        if at < 0 { ret }
+        sinter_gen_drop(self.values[at])
+        self.values[at] = sinter_gen_clone(v)
+    }
+
+    pub fun removeAt(i: i64): T {
+        val at = self.nodeAt(i)
+        if at < 0 { ret sinter_gen_blank() }
+        ret self.unlink(at)
+    }
+
+    pub fun indexOf(v: T): i64 {
+        var at = self.head
+        var i: i64 = 0
+        while at >= 0 {
+            if sinter_gen_cmp(self.values[at], v) == 0 { ret i }
+            at = self.next[at]
+            i = i + 1
+        }
+        ret -1
+    }
+
+    pub fun contains(v: T): bool => self.indexOf(v) >= 0
+
+    pub fun clear(): void {
+        var at = self.head
+        while at >= 0 {
+            val n = self.next[at]
+            sinter_gen_drop(self.values[at])
+            self.values[at] = sinter_gen_blank()
+            self.next[at] = -1
+            self.prev[at] = -1
+            at = n
+        }
+        self.head = -1
+        self.tail = -1
+        self.freeHead = -1
+        self.cnt = 0
+        self.allocated = 0
+    }
+}

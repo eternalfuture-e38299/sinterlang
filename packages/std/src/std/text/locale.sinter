@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Locale and collation helpers backed by the C library (`setlocale`,
+// `strcoll`, `localeconv`). Locales must be installed on the host; when a
+// locale name is unavailable `setLocale` returns the still-active locale.
+module std.text.locale
+
+import std
+
+embed C {
+#include <locale.h>
+#include <string.h>
+#include <stdlib.h>
+
+    sinter_string sinter_locale_set(sinter_string name) {
+        char* p = (char*)malloc((size_t)name.len + 1);
+        if (!p) return sinter_string_from_literal("C", 1);
+        if (name.len > 0) memcpy(p, name.data, (size_t)name.len);
+        p[name.len] = '\0';
+        const char* r = setlocale(LC_ALL, p);
+        free(p);
+        if (!r) return sinter_string_from_cstr(setlocale(LC_ALL, NULL));
+        return sinter_string_from_cstr(r);
+    }
+
+    sinter_string sinter_locale_current(void) {
+        const char* r = setlocale(LC_ALL, NULL);
+        return sinter_string_from_cstr(r ? r : "C");
+    }
+
+    int64_t sinter_locale_collate(sinter_string a, sinter_string b) {
+        char* p = (char*)malloc((size_t)a.len + 1);
+        char* q = (char*)malloc((size_t)b.len + 1);
+        if (!p || !q) { free(p); free(q); return 0; }
+        if (a.len > 0) memcpy(p, a.data, (size_t)a.len);
+        if (b.len > 0) memcpy(q, b.data, (size_t)b.len);
+        p[a.len] = '\0'; q[b.len] = '\0';
+        int r = strcoll(p, q);
+        free(p); free(q);
+        return (int64_t)r;
+    }
+
+    sinter_string sinter_locale_decimal(void) {
+        struct lconv* lc = localeconv();
+        if (!lc || !lc->decimal_point) return sinter_string_from_literal(".", 1);
+        return sinter_string_from_cstr(lc->decimal_point);
+    }
+
+    sinter_string sinter_locale_thousands(void) {
+        struct lconv* lc = localeconv();
+        if (!lc || !lc->thousands_sep) return sinter_string_from_literal(",", 1);
+        return sinter_string_from_cstr(lc->thousands_sep);
+    }
+}
+
+bind C fun sinter_locale_set(name: str): str
+bind C fun sinter_locale_current(): str
+bind C fun sinter_locale_collate(a: str, b: str): i64
+bind C fun sinter_locale_decimal(): str
+bind C fun sinter_locale_thousands(): str
+
+/// Set all locale categories. Returns the active locale name.
+pub fun localeSet(name: str): str => sinter_locale_set(name)
+
+/// Active locale name.
+pub fun localeCurrent(): str => sinter_locale_current()
+
+/// Locale-aware three-way comparison (`strcoll`).
+pub fun localeCollate(a: str, b: str): i64 => sinter_locale_collate(a, b)
+
+/// Locale-aware equality.
+pub fun localeCollateEqual(a: str, b: str): bool => sinter_locale_collate(a, b) == 0
+
+/// Decimal separator for the active locale.
+pub fun localeDecimalPoint(): str => sinter_locale_decimal()
+
+/// Thousands separator for the active locale.
+pub fun localeThousandsSeparator(): str => sinter_locale_thousands()

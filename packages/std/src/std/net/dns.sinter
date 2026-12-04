@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// DNS resolution through `getaddrinfo` / `getnameinfo`. Addresses are returned
+// as text, one per line; IPv4 and IPv6 are both covered.
+module std.net.dns
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netdb.h>
+#include <arpa/inet.h>
+#endif
+#ifndef NI_MAXHOST
+#define NI_MAXHOST 1025
+#endif
+
+    static char* sinter_dns_cstr(sinter_string s) {
+        char* p = (char*)malloc((size_t)s.len + 1);
+        if (!p) return NULL;
+        if (s.len > 0) memcpy(p, s.data, (size_t)s.len);
+        p[s.len] = '\0';
+        return p;
+    }
+
+    /* Newline-separated numeric addresses. Empty on failure. */
+    sinter_string sinter_dns_resolve(sinter_string host, int64_t family) {
+        char* h = sinter_dns_cstr(host);
+        if (!h) return sinter_string_from_literal("", 0);
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = family == 6 ? AF_INET6 : (family == 4 ? AF_INET : AF_UNSPEC);
+        hints.ai_socktype = SOCK_STREAM;
+        struct addrinfo* res = NULL;
+        int rc = getaddrinfo(h, NULL, &hints, &res);
+        free(h);
+        if (rc != 0) return sinter_string_from_literal("", 0);
+        sinter_string out = sinter_string_from_literal("", 0);
+        for (struct addrinfo* p = res; p; p = p->ai_next) {
+            char buf[INET6_ADDRSTRLEN];
+            const char* at = NULL;
+            if (p->ai_family == AF_INET) {
+                at = inet_ntop(AF_INET, &((struct sockaddr_in*)p->ai_addr)->sin_addr, buf, sizeof(buf));
+            } else if (p->ai_family == AF_INET6) {
+                at = inet_ntop(AF_INET6, &((struct sockaddr_in6*)p->ai_addr)->sin6_addr, buf, sizeof(buf));
+            }
+            if (!at) continue;
+            sinter_string s = sinter_string_from_cstr(at);
+            if (out.len > 0) {
+                sinter_string nl = sinter_string_from_literal("\n", 1);
+                sinter_string tmp = sinter_string_concat(out, nl);
+                sinter_string_free(out); sinter_string_free(nl);
+                out = tmp;
+            }
+            sinter_string tmp = sinter_string_concat(out, s);
+            sinter_string_free(out); sinter_string_free(s);
+            out = tmp;
+        }
+        freeaddrinfo(res);
+        return out;
+    }
+
+    /* Canonical name for an address, or "" when unavailable. */
+    sinter_string sinter_dns_reverse(sinter_string address) {
+        char* a = sinter_dns_cstr(address);
+        if (!a) return sinter_string_from_literal("", 0);
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        hints.ai_flags = AI_NUMERICHOST;
+        struct addrinfo* res = NULL;
+        int rc = getaddrinfo(a, NULL, &hints, &res);
+        free(a);
+        if (rc != 0) return sinter_string_from_literal("", 0);
+        char host[NI_MAXHOST];
+        rc = getnameinfo(res->ai_addr, (socklen_t)res->ai_addrlen, host, sizeof(host), NULL, 0, NI_NAMEREQD);
+        freeaddrinfo(res);
+        if (rc != 0) return sinter_string_from_literal("", 0);
+        return sinter_string_from_cstr(host);
+    }
+
+    int64_t sinter_dns_is_numeric(sinter_string address) {
+        char* a = sinter_dns_cstr(address);
+        if (!a) return 0;
+        unsigned char buf[sizeof(struct in6_addr)];
+        int ok = inet_pton(AF_INET, a, buf) == 1 || inet_pton(AF_INET6, a, buf) == 1;
+        free(a);
+        return ok ? 1 : 0;
+    }
+}
+
+bind C fun sinter_dns_resolve(host: str, family: i64): str
+bind C fun sinter_dns_reverse(address: str): str
+bind C fun sinter_dns_is_numeric(address: str): i64
+
+/// Resolve a hostname to numeric addresses, one per line. `family` is 0 (any),
+/// 4 (IPv4) or 6 (IPv6). Empty on failure.
+pub fun dnsResolve(host: str, family: i64): str => sinter_dns_resolve(host, family)
+
+/// IPv4 and IPv6 addresses, one per line.
+pub fun dnsResolveAll(host: str): str => sinter_dns_resolve(host, 0)
+
+/// Reverse lookup (PTR); empty when no name exists.
+pub fun dnsReverse(address: str): str => sinter_dns_reverse(address)
+
+/// True when the text is a numeric IPv4/IPv6 address.
+pub fun dnsIsNumeric(address: str): bool => sinter_dns_is_numeric(address) != 0
+
+/// First resolved address, or "".
+pub fun dnsFirst(host: str): str {
+    val all = dnsResolveAll(host)
+    if all.length() == 0 { ret "" }
+    val nl = all.indexOf("\n")
+    if nl < 0 { ret all }
+    ret all.substring(0, nl)
+}

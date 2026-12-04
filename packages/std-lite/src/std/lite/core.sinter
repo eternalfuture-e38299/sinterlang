@@ -1,10 +1,74 @@
+// @lite
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sinter contributors
-// @lite
 
-// std-lite::core intentionally re-exports the one canonical std::core source
-// instead of copying it.  The // @lite marker turns on E_LITE_VIOLATION checks
-// for this file: no heap, threads, filesystem, or floating point.
+// std-lite: status codes and integer helpers for ROM-constrained targets.
+//
+// This module is a standalone implementation. It does not import `std` (or any
+// `std.*` module), performs no allocation, uses no threads or filesystem APIs,
+// and exposes no floating-point surface. Errors are plain `i32` status codes.
 module std.lite.core
 
-import std.core
+// ---- status codes ---------------------------------------------------------
+pub const LITE_OK: i32 = 0
+pub const LITE_ERR_FULL: i32 = -1
+pub const LITE_ERR_EMPTY: i32 = -2
+pub const LITE_ERR_RANGE: i32 = -3
+pub const LITE_ERR_INVALID: i32 = -4
+pub const LITE_ERR_OVERFLOW: i32 = -5
+pub const LITE_ERR_UNAVAILABLE: i32 = -6
+
+/// True for the single success status.
+pub fun liteOk(status: i32): bool => status == LITE_OK
+
+/// True for any negative status code.
+pub fun liteIsError(status: i32): bool => status < 0
+
+// ---- integer helpers ------------------------------------------------------
+pub fun minI64(a: i64, b: i64): i64 {
+    if a < b { ret a }
+    ret b
+}
+
+pub fun maxI64(a: i64, b: i64): i64 {
+    if a > b { ret a }
+    ret b
+}
+
+pub fun absI64(v: i64): i64 {
+    if v < 0 { ret -v }
+    ret v
+}
+
+/// Clamp `v` into `[lo, hi]`. An inverted range leaves `v` unchanged.
+pub fun clampI64(v: i64, lo: i64, hi: i64): i64 {
+    if lo > hi { ret v }
+    if v < lo { ret lo }
+    if v > hi { ret hi }
+    ret v
+}
+
+/// True when `v` is a positive power of two.
+pub fun isPow2(v: i64): bool {
+    if v <= 0 { ret false }
+    ret (v & (v - 1)) == 0
+}
+
+/// Round `value` up to the next multiple of `align`.
+/// Non-power-of-two or non-positive alignment leaves `value` unchanged.
+pub fun alignUp(value: i64, align: i64): i64 {
+    if !isPow2(align) { ret value }
+    ret (value + align - 1) & -align
+}
+
+/// Round `value` down to the previous multiple of `align`.
+pub fun alignDown(value: i64, align: i64): i64 {
+    if !isPow2(align) { ret value }
+    ret value & -align
+}
+
+/// Number of `align`-sized units needed to hold `size` bytes.
+pub fun divRoundUp(size: i64, align: i64): i64 {
+    if !isPow2(align) || size <= 0 { ret 0 }
+    ret (size + align - 1) / align
+}

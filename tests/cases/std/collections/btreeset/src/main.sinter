@@ -1,0 +1,19 @@
+module case_std_collections_btreeset
+import std
+import std.collections.btreeset
+
+fun main(): void {
+    val s = BTreeSet<i64>()
+    s.add(3)
+    s.add(1)
+    s.add(2)
+    s.add(2)
+    println(s.size())
+    println(s.toList().toString())
+    println(s.first())
+    println(s.last())
+    println(s.contains(2))
+    s.remove(2)
+    println(s.size())
+    println(s.lowerBound(2))
+}

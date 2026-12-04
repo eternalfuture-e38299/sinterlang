@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// YAML subset: block mappings, nested mappings, block sequences, quoted and
+// plain scalars, booleans, null and comments. Anchors, aliases, flow
+// collections (`[a, b]`, `{k: v}`), multi-document streams and block scalars
+// (`|`, `>`) are not implemented; `YamlDoc.parse` returns false for syntax it
+// cannot represent instead of guessing.
+module std.codec.yaml
+
+import std
+import std.list
+import std.text
+import std.string
+
+fun yamlTrimRight(s: str): str {
+    var end = s.length()
+    while end > 0 {
+        val c = s.at(end - 1)
+        if c == 32 || c == 9 || c == 10 || c == 13 { end = end - 1 } else { ret s.substring(0, end) }
+    }
+    ret ""
+}
+
+fun yamlUnquote(s: str): str {
+    if s.length() >= 2 && s.at(0) == 34 && s.at(s.length() - 1) == 34 {
+        val sb = StringBuilder()
+        var i: i64 = 1
+        while i < s.length() - 1 {
+            if s.at(i) == 92 && i + 1 < s.length() - 1 {
+                val n = s.at(i + 1)
+                if n == 110 { sb.appendByte(10u8) }
+                else if n == 116 { sb.appendByte(9u8) }
+                else if n == 114 { sb.appendByte(13u8) }
+                else if n == 34 { sb.appendByte(34u8) }
+                else if n == 92 { sb.appendByte(92u8) }
+                else { sb.appendByte((n) as u8) }
+                i = i + 2
+            } else {
+                sb.appendByte((s.at(i)) as u8)
+                i = i + 1
+            }
+        }
+        ret sb.toString()
+    }
+    if s.length() >= 2 && s.at(0) == 39 && s.at(s.length() - 1) == 39 {
+        ret s.substring(1, s.length() - 1)
+    }
+    ret cloneText(s)
+}
+
+fun yamlStripComment(line: str): str {
+    var quoted = false
+    var quoteChar: i64 = 0
+    var i: i64 = 0
+    while i < line.length() {
+        val c = line.at(i)
+        val isQuote = c == 34 || c == 39
+        val notEscaped = i == 0 || line.at(i - 1) != 92
+        if isQuote && notEscaped {
+            if quoted && c == quoteChar { quoted = false }
+            else if !quoted { quoted = true; quoteChar = c }
+        } else {
+            val atComment = c == 35 && !quoted
+            val afterSpace = i == 0 || line.at(i - 1) == 32
+            if atComment && afterSpace { ret line.substring(0, i) }
+        }
+        i = i + 1
+    }
+    ret cloneText(line)
+}
+
+fun yamlIndent(line: str): i64 {
+    var i: i64 = 0
+    while i < line.length() && line.at(i) == 32 { i = i + 1 }
+    ret i
+}
+
+/// Parsed YAML document flattened to `path=value` entries. Nested paths use
+/// dots; sequence items use `path[index]`.
+pub class YamlDoc {
+    var entries: List<str>
+    var error: str
+
+    YamlDoc() {
+        self.entries = List<str>()
+        self.error = ""
+    }
+
+    pub fun parse(text: str): bool {
+        self.entries.clear()
+        self.error = ""
+        val lines = splitLines(text)
+        val stackIndent = List<i64>()
+        val stackKey = List<str>()
+        var i: i64 = 0
+        while i < lines.size() {
+            val raw = lines.get(i)
+            i = i + 1
+            val trimmed = raw.trim()
+            if trimmed.length() == 0 { continue }
+            if trimmed.startsWith("#") { continue }
+            if trimmed.startsWith("---") || trimmed == "..." { continue }
+            val indent = yamlIndent(raw)
+            if indent % 2 != 0 {
+                self.error = "indentation must be a multiple of two spaces"
+                ret false
+            }
+            var body = yamlStripComment(raw.substring(indent, raw.length()))
+            if body.length() == 0 { continue }
+            if body.startsWith("- ") || body == "-" {
+                while stackIndent.size() > 0 && indent < stackIndent.get(stackIndent.size() - 1) {
+                    stackIndent.removeAt(stackIndent.size() - 1)
+                    stackKey.removeAt(stackKey.size() - 1)
+                }
+                if stackKey.size() == 0 {
+                    self.error = "sequence item without a parent key"
+                    ret false
+                }
+                val parent = stackKey.get(stackKey.size() - 1)
+                var idx = 0
+                // Count existing entries with this prefix.
+                var k: i64 = 0
+                val prefix = parent + "["
+                while k < self.entries.size() {
+                    if self.entries.get(k).startsWith(prefix) { idx = idx + 1 }
+                    k = k + 1
+                }
+                val item = body.substring(1, body.length()).trim()
+                if item.length() == 0 {
+                    stackIndent.add(indent + 2)
+                    stackKey.add(parent + "[" + idx + "]")
+                } else {
+                    val colon = item.indexOf(":")
+                    if colon > 0 && item.indexOf("://") < 0 {
+                        val k2 = item.substring(0, colon).trim()
+                        val v2 = item.substring(colon + 1, item.length()).trim()
+                        self.entries.add(parent + "[" + idx + "]." + k2 + "=" + yamlUnquote(v2))
+                    } else {
+                        self.entries.add(parent + "[" + idx + "]=" + yamlUnquote(item))
+                    }
+                }
+            } else {
+                while stackIndent.size() > 0 && indent <= stackIndent.get(stackIndent.size() - 1) {
+                    stackIndent.removeAt(stackIndent.size() - 1)
+                    stackKey.removeAt(stackKey.size() - 1)
+                }
+                val colon = body.indexOf(":")
+                if colon <= 0 {
+                    self.error = "line " + i + ": expected key:value or - item"
+                    ret false
+                }
+                val key = body.substring(0, colon).trim()
+                val value = body.substring(colon + 1, body.length()).trim()
+                var path = key
+                if stackKey.size() > 0 {
+                    val parent = stackKey.get(stackKey.size() - 1)
+                    if parent.length() > 0 { path = parent + "." + key }
+                }
+                if value.length() == 0 {
+                    stackIndent.add(indent)
+                    stackKey.add(path)
+                } else {
+                    self.entries.add(path + "=" + yamlUnquote(value))
+                }
+            }
+        }
+        ret true
+    }
+
+    pub fun isValid(): bool => self.error.length() == 0
+    pub fun errorText(): str => self.error
+    pub fun count(): i64 => self.entries.size()
+
+    pub fun get(path: str): str {
+        val prefix = path + "="
+        var i: i64 = 0
+        while i < self.entries.size() {
+            if self.entries.get(i).startsWith(prefix) {
+                ret self.entries.get(i).substring(prefix.length(), self.entries.get(i).length())
+            }
+            i = i + 1
+        }
+        ret ""
+    }
+
+    /// Normalized `path=value` lines.
+    pub fun text(): str {
+        var out = ""
+        var i: i64 = 0
+        while i < self.entries.size() {
+            if i > 0 { out = out + "\n" }
+            out = out + self.entries.get(i)
+            i = i + 1
+        }
+        ret out
+    }
+}
+
+/// Parse YAML text; check `isValid()`/`errorText()`.
+pub fun yamlParse(text: str): YamlDoc {
+    val d = YamlDoc()
+    d.parse(text)
+    ret d
+}

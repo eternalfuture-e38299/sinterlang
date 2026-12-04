@@ -1,0 +1,2 @@
+E_COMPILE_ERROR
+E_NOT_IMPLEMENTED: core expected_error probe

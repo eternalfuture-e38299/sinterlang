@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// File metadata beyond `std.file`: symlinks, permissions, ownership, real
+// paths, hard links and filesystem capacity. POSIX values are returned
+// directly; unsupported Windows calls return -1/false and set errno.
+module std.fs.metadata
+
+import std
+import std.arrays
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#ifndef _WIN32
+#include <unistd.h>
+#include <limits.h>
+#include <sys/statvfs.h>
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+extern char* realpath(const char*, char*);
+#endif
+
+    static char* sinter_fs_cstr(sinter_string s) {
+        char* p = (char*)malloc((size_t)s.len + 1);
+        if (!p) return NULL;
+        if (s.len > 0) memcpy(p, s.data, (size_t)s.len);
+        p[s.len] = '\0';
+        return p;
+    }
+
+    int64_t sinter_fs_stat_size(sinter_string path) {
+        char* p = sinter_fs_cstr(path);
+        if (!p) return -1;
+        struct stat st;
+        int rc = stat(p, &st);
+        free(p);
+        return rc == 0 ? (int64_t)st.st_size : -1;
+    }
+
+    int64_t sinter_fs_stat_mode(sinter_string path) {
+        char* p = sinter_fs_cstr(path);
+        if (!p) return -1;
+        struct stat st;
+        int rc = stat(p, &st);
+        free(p);
+        return rc == 0 ? (int64_t)(st.st_mode & 07777) : -1;
+    }
+
+    int64_t sinter_fs_stat_uid(sinter_string path) {
+        char* p = sinter_fs_cstr(path);
+        if (!p) return -1;
+        struct stat st;
+        int rc = stat(p, &st);
+        free(p);
+        return rc == 0 ? (int64_t)st.st_uid : -1;
+    }
+
+    int64_t sinter_fs_stat_gid(sinter_string path) {
+        char* p = sinter_fs_cstr(path);
+        if (!p) return -1;
+        struct stat st;
+        int rc = stat(p, &st);
+        free(p);
+        return rc == 0 ? (int64_t)st.st_gid : -1;
+    }
+
+    int64_t sinter_fs_stat_mtime(sinter_string path) {
+        char* p = sinter_fs_cstr(path);
+        if (!p) return -1;
+        struct stat st;
+        int rc = stat(p, &st);
+        free(p);
+        return rc == 0 ? (int64_t)st.st_mtime : -1;
+    }
+
+    int64_t sinter_fs_stat_inode(sinter_string path) {
+        char* p = sinter_fs_cstr(path);
+        if (!p) return -1;
+        struct stat st;
+        int rc = stat(p, &st);
+        free(p);
+        return rc == 0 ? (int64_t)st.st_ino : -1;
+    }
+
+    int64_t sinter_fs_stat_links(sinter_string path) {
+        char* p = sinter_fs_cstr(path);
+        if (!p) return -1;
+        struct stat st;
+        int rc = stat(p, &st);
+        free(p);
+        return rc == 0 ? (int64_t)st.st_nlink : -1;
+    }
+
+    int64_t sinter_fs_is_regular(sinter_string path) {
+        char* p = sinter_fs_cstr(path);
+        if (!p) return 0;
+        struct stat st;
+        int rc = stat(p, &st);
+        free(p);
+        return rc == 0 && S_ISREG(st.st_mode) ? 1 : 0;
+    }
+
+    int64_t sinter_fs_is_directory(sinter_string path) {
+        char* p = sinter_fs_cstr(path);
+        if (!p) return 0;
+        struct stat st;
+        int rc = stat(p, &st);
+        free(p);
+        return rc == 0 && S_ISDIR(st.st_mode) ? 1 : 0;
+    }
+
+    /* Uses lstat, so a symlink is reported as a link, not its target. */
+    int64_t sinter_fs_is_symlink(sinter_string path) {
+#ifndef _WIN32
+        char* p = sinter_fs_cstr(path);
+        if (!p) return 0;
+        struct stat st;
+        int rc = lstat(p, &st);
+        free(p);
+        return rc == 0 && S_ISLNK(st.st_mode) ? 1 : 0;
+#else
+        (void)path; return 0;
+#endif
+    }
+
+    int64_t sinter_fs_chmod(sinter_string path, int64_t mode) {
+#ifndef _WIN32
+        char* p = sinter_fs_cstr(path);
+        if (!p) return -1;
+        int rc = chmod(p, (mode_t)mode);
+        free(p);
+        return rc == 0 ? 0 : -1;
+#else
+        (void)path; (void)mode; errno = ENOSYS; return -1;
+#endif
+    }
+
+    int64_t sinter_fs_chown(sinter_string path, int64_t uid, int64_t gid) {
+#ifndef _WIN32
+        char* p = sinter_fs_cstr(path);
+        if (!p) return -1;
+        int rc = chown(p, (uid_t)uid, (gid_t)gid);
+        free(p);
+        return rc == 0 ? 0 : -1;
+#else
+        (void)path; (void)uid; (void)gid; errno = ENOSYS; return -1;
+#endif
+    }
+
+    sinter_string sinter_fs_real_path(sinter_string path) {
+#ifndef _WIN32
+        char* p = sinter_fs_cstr(path);
+        if (!p) return sinter_string_from_literal("", 0);
+        char buf[PATH_MAX];
+        const char* r = realpath(p, buf);
+        free(p);
+        if (!r) return sinter_string_from_literal("", 0);
+        return sinter_string_from_cstr(r);
+#else
+        (void)path; return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    sinter_string sinter_fs_read_link(sinter_string path) {
+#ifndef _WIN32
+        char* p = sinter_fs_cstr(path);
+        if (!p) return sinter_string_from_literal("", 0);
+        char buf[4096];
+        ssize_t n = readlink(p, buf, sizeof(buf) - 1);
+        free(p);
+        if (n < 0) return sinter_string_from_literal("", 0);
+        buf[n] = '\0';
+        return sinter_string_from_buf(buf, (int64_t)n);
+#else
+        (void)path; return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    int64_t sinter_fs_symlink(sinter_string target, sinter_string path) {
+#ifndef _WIN32
+        char* t = sinter_fs_cstr(target);
+        char* p = sinter_fs_cstr(path);
+        if (!t || !p) { free(t); free(p); return -1; }
+        int rc = symlink(t, p);
+        free(t); free(p);
+        return rc == 0 ? 0 : -1;
+#else
+        (void)target; (void)path; errno = ENOSYS; return -1;
+#endif
+    }
+
+    int64_t sinter_fs_hard_link(sinter_string existing, sinter_string path) {
+#ifndef _WIN32
+        char* a = sinter_fs_cstr(existing);
+        char* b = sinter_fs_cstr(path);
+        if (!a || !b) { free(a); free(b); return -1; }
+        int rc = link(a, b);
+        free(a); free(b);
+        return rc == 0 ? 0 : -1;
+#else
+        (void)existing; (void)path; errno = ENOSYS; return -1;
+#endif
+    }
+
+    int64_t sinter_fs_disk_total(sinter_string path) {
+#ifndef _WIN32
+        char* p = sinter_fs_cstr(path);
+        if (!p) return -1;
+        struct statvfs st;
+        int rc = statvfs(p, &st);
+        free(p);
+        if (rc != 0) return -1;
+        return (int64_t)((uint64_t)st.f_blocks * (uint64_t)st.f_frsize);
+#else
+        (void)path; return -1;
+#endif
+    }
+
+    int64_t sinter_fs_disk_available(sinter_string path) {
+#ifndef _WIN32
+        char* p = sinter_fs_cstr(path);
+        if (!p) return -1;
+        struct statvfs st;
+        int rc = statvfs(p, &st);
+        free(p);
+        if (rc != 0) return -1;
+        return (int64_t)((uint64_t)st.f_bavail * (uint64_t)st.f_frsize);
+#else
+        (void)path; return -1;
+#endif
+    }
+
+    /* Capacity in bytes, packed as total << 32 | available, or -1. */
+    int64_t sinter_fs_disk_space(sinter_string path) {
+#ifndef _WIN32
+        char* p = sinter_fs_cstr(path);
+        if (!p) return -1;
+        struct statvfs st;
+        int rc = statvfs(p, &st);
+        free(p);
+        if (rc != 0) return -1;
+        uint64_t total = (uint64_t)st.f_blocks * (uint64_t)st.f_frsize;
+        uint64_t avail = (uint64_t)st.f_bavail * (uint64_t)st.f_frsize;
+        int64_t out = (int64_t)((total & 4294967295ULL) << 32 | (avail & 4294967295ULL));
+        return out;
+#else
+        (void)path; return -1;
+#endif
+    }
+}
+
+bind C fun sinter_fs_stat_size(path: str): i64
+bind C fun sinter_fs_stat_mode(path: str): i64
+bind C fun sinter_fs_stat_uid(path: str): i64
+bind C fun sinter_fs_stat_gid(path: str): i64
+bind C fun sinter_fs_stat_mtime(path: str): i64
+bind C fun sinter_fs_stat_inode(path: str): i64
+bind C fun sinter_fs_stat_links(path: str): i64
+bind C fun sinter_fs_is_regular(path: str): i64
+bind C fun sinter_fs_is_directory(path: str): i64
+bind C fun sinter_fs_is_symlink(path: str): i64
+bind C fun sinter_fs_chmod(path: str, mode: i64): i64
+bind C fun sinter_fs_chown(path: str, uid: i64, gid: i64): i64
+bind C fun sinter_fs_real_path(path: str): str
+bind C fun sinter_fs_read_link(path: str): str
+bind C fun sinter_fs_symlink(target: str, path: str): i64
+bind C fun sinter_fs_hard_link(existing: str, path: str): i64
+bind C fun sinter_fs_disk_total(path: str): i64
+bind C fun sinter_fs_disk_available(path: str): i64
+bind C fun sinter_fs_disk_space(path: str): i64
+
+/// Byte size from `stat`; -1 on failure.
+pub fun fsSize(path: str): i64 => sinter_fs_stat_size(path)
+/// Permission bits (`07777` mask).
+pub fun fsMode(path: str): i64 => sinter_fs_stat_mode(path)
+pub fun fsUid(path: str): i64 => sinter_fs_stat_uid(path)
+pub fun fsGid(path: str): i64 => sinter_fs_stat_gid(path)
+pub fun fsMtime(path: str): i64 => sinter_fs_stat_mtime(path)
+pub fun fsInode(path: str): i64 => sinter_fs_stat_inode(path)
+pub fun fsLinkCount(path: str): i64 => sinter_fs_stat_links(path)
+pub fun fsIsRegular(path: str): bool => sinter_fs_is_regular(path) != 0
+pub fun fsIsDirectory(path: str): bool => sinter_fs_is_directory(path) != 0
+pub fun fsIsSymlink(path: str): bool => sinter_fs_is_symlink(path) != 0
+pub fun fsChmod(path: str, mode: i64): bool => sinter_fs_chmod(path, mode) == 0
+pub fun fsChown(path: str, uid: i64, gid: i64): bool => sinter_fs_chown(path, uid, gid) == 0
+pub fun fsRealPath(path: str): str => sinter_fs_real_path(path)
+pub fun fsReadLink(path: str): str => sinter_fs_read_link(path)
+pub fun fsSymlink(target: str, path: str): bool => sinter_fs_symlink(target, path) == 0
+pub fun fsHardLink(existing: str, path: str): bool => sinter_fs_hard_link(existing, path) == 0
+
+/// Total filesystem capacity in bytes, or -1.
+pub fun fsDiskTotal(path: str): i64 => sinter_fs_disk_total(path)
+/// Available bytes for unprivileged users, or -1.
+pub fun fsDiskAvailable(path: str): i64 => sinter_fs_disk_available(path)
+
+/// Total and available bytes as two elements; empty when unsupported.
+pub fun fsDiskSpace(path: str): Array<i64> {
+    val total = sinter_fs_disk_total(path)
+    val avail = sinter_fs_disk_available(path)
+    if total < 0 || avail < 0 { ret emptyIntArray() }
+    ret intArrayOf(total, avail)
+}

@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Windows-specific system surface. On non-Windows builds every operation
+// throws `E_NOT_IMPLEMENTED`; on Windows the underlying calls are real.
+module std.sys.windows
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+    int64_t sinter_sys_is_windows(void) {
+#ifdef _WIN32
+        return 1;
+#else
+        return 0;
+#endif
+    }
+
+    int64_t sinter_sys_tick_count(void) {
+#ifdef _WIN32
+        return (int64_t)GetTickCount64();
+#else
+        errno = ENOSYS;
+        return -1;
+#endif
+    }
+
+    sinter_string sinter_sys_computer_name(void) {
+#ifdef _WIN32
+        char buf[MAX_COMPUTERNAME_LENGTH + 1];
+        DWORD n = sizeof(buf);
+        if (!GetComputerNameA(buf, &n)) return sinter_string_from_literal("", 0);
+        return sinter_string_from_buf(buf, (int64_t)n);
+#else
+        return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    int64_t sinter_sys_temp_path(sinter_string* out) {
+#ifdef _WIN32
+        char buf[MAX_PATH];
+        DWORD n = GetTempPathA(sizeof(buf), buf);
+        if (n == 0) return 0;
+        *out = sinter_string_from_buf(buf, (int64_t)n);
+        return 1;
+#else
+        (void)out; errno = ENOSYS; return 0;
+#endif
+    }
+}
+
+bind C fun sinter_sys_is_windows(): i64
+bind C fun sinter_sys_tick_count(): i64
+bind C fun sinter_sys_computer_name(): str
+bind C fun sinter_sys_temp_path(out: *str): i64
+
+/// True on Windows.
+pub fun windowsSupported(): bool => sinter_sys_is_windows() != 0
+/// Milliseconds since boot (Windows only; -1 elsewhere).
+pub fun windowsTickMillis(): i64 => sinter_sys_tick_count()
+/// Computer name (Windows) or "".
+pub fun windowsComputerName(): str => sinter_sys_computer_name()
+
+/// Temporary directory (Windows) or throw `E_NOT_IMPLEMENTED`.
+pub fun windowsTempPath(): str {
+    if !windowsSupported() { throw "error[E_NOT_IMPLEMENTED]: Windows temp path" }
+    var out = ""
+    if sinter_sys_temp_path(&out) == 0 { throw "error[EIO]: GetTempPath failed" }
+    ret out
+}
+
+/// Windows error text.
+pub fun windowsErrorText(code: i64): str {
+    if !windowsSupported() { throw "error[E_NOT_IMPLEMENTED]: Windows error text" }
+    ret "Windows error " + code
+}

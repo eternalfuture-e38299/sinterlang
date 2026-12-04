@@ -1,0 +1,25 @@
+// io_uring edge sizes: the smallest ring, zero-length I/O, and an invalid fd
+// must fail with a negative status instead of pretending to succeed.
+module uring_boundary
+
+import std
+import std.bytes
+import std.memory
+import std.sys.uring
+
+fun main(): void {
+    if !uringAvailable() {
+        println("io_uring: unsupported")
+        ret
+    }
+    val ring = Ring(1)
+    val path = "/tmp/sinter_uring_boundary.txt"
+    val fd = ring.openAt(path, O_RDWR | O_CREAT | O_TRUNC, 0x1a4)
+    println("fd=" + (fd >= 0 ? "ok" : "bad"))
+    println("zero-write=" + ring.write(fd, "", 0))
+    val buf = byteArray(1, 0)
+    println("zero-read=" + ring.read(fd, buf.data, 0, 0))
+    println("bad-read=" + (ring.read(-1, buf.data, 1, 0) < 0 ? "rejected" : "accepted"))
+    println("close=" + ring.closeFd(fd))
+    ring.closeRing()
+}

@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: dynamic `BitSet` (collections.bitset)
+//
+// A growable packed bit vector (`u64` words).  Unlike the scalar helpers in
+// `std.core.bits`, this owns storage and supports word-level set operations.
+//
+//     import std.collections.bitset
+//
+//     val b = BitSet(8)
+//     b.set(3); b.set(7)
+//     println(b.count())       // 2
+//     println(b.test(3))       // true
+module std.collections.bitset
+
+import std
+import std.core.bits
+import std.alloc.allocator
+
+pub class BitSet : Any {
+    var words: *u64
+    var capWords: i64
+    var nbits: i64
+
+    BitSet(bits: i64 = 0) {
+        self.words = null
+        self.capWords = 0
+        self.nbits = 0
+        if bits > 0 { self.resize(bits) }
+    }
+
+    ~BitSet() {
+        if self.words != null { freeBytes(self.words as ptr) }
+        self.words = null
+        self.capWords = 0
+        self.nbits = 0
+    }
+
+    pub fun size(): i64 => self.nbits
+    pub fun capacityBits(): i64 => self.capWords * 64
+    pub fun isEmpty(): bool => self.count() == 0
+
+    fun wordsFor(bits: i64): i64 {
+        if bits <= 0 { ret 0 }
+        ret (bits + 63) / 64
+    }
+
+    fun reserveBits(bits: i64): void {
+        val need = self.wordsFor(bits)
+        if need <= self.capWords { ret }
+        var next = self.capWords
+        if next < 4 { next = 4 }
+        while next < need { next = next * 2 }
+        val grown: *u64 = reallocBytes(self.words as ptr, next * 8) as *u64
+        if grown == null { ret }
+        var i = self.capWords
+        while i < next {
+            grown[i] = 0u64
+            i = i + 1
+        }
+        self.words = grown
+        self.capWords = next
+    }
+
+    /// Grow or shrink to `bits` bits; new bits are zero.
+    pub fun resize(bits: i64): void {
+        if bits < 0 { ret }
+        if bits > self.nbits { self.reserveBits(bits) }
+        if bits > self.nbits {
+            // Zero any bits between the old limit and the new limit.
+            var i = self.nbits
+            while i < bits {
+                if self.words != null {
+                    val w = i / 64
+                    self.words[w] = self.words[w] & ~((1u64 << (i % 64)) as u64)
+                }
+                i = i + 1
+            }
+        }
+        self.nbits = bits
+        self.maskUnused()
+    }
+
+    /// Clear bits above `nbits` so word-level operations stay well-defined.
+    fun maskUnused(): void {
+        if self.words == null || self.nbits == 0 { ret }
+        val used = self.nbits % 64
+        if used != 0 {
+            val w = self.nbits / 64
+            if w < self.capWords {
+                self.words[w] = self.words[w] & maskLow64(used)
+            }
+        }
+    }
+
+    pub fun set(i: i64): void {
+        if i < 0 { ret }
+        if i >= self.nbits { self.resize(i + 1) }
+        if i >= self.nbits { ret }
+        self.words[i / 64] = setBit64(self.words[i / 64], i % 64)
+    }
+
+    pub fun clearBit(i: i64): void {
+        if i < 0 || i >= self.nbits { ret }
+        self.words[i / 64] = clearBit64(self.words[i / 64], i % 64)
+    }
+
+    pub fun toggle(i: i64): void {
+        if i < 0 { ret }
+        if i >= self.nbits { self.resize(i + 1) }
+        if i >= self.nbits { ret }
+        self.words[i / 64] = toggleBit64(self.words[i / 64], i % 64)
+    }
+
+    pub fun test(i: i64): bool {
+        if i < 0 || i >= self.nbits || self.words == null { ret false }
+        ret testBit64(self.words[i / 64], i % 64)
+    }
+
+    pub fun setValue(i: i64, v: bool): void {
+        if v { self.set(i) } else { self.clearBit(i) }
+    }
+
+    pub fun count(): i64 {
+        if self.words == null { ret 0 }
+        var n: i64 = 0
+        var i: i64 = 0
+        val full = self.nbits / 64
+        while i < full {
+            n = n + popcount64(self.words[i])
+            i = i + 1
+        }
+        if self.nbits % 64 != 0 {
+            n = n + popcount64(self.words[full] & maskLow64(self.nbits % 64))
+        }
+        ret n
+    }
+
+    pub fun any(): bool => self.count() > 0
+    pub fun all(): bool => self.count() == self.nbits
+
+    pub fun clearAll(): void {
+        var i: i64 = 0
+        while i < self.capWords {
+            self.words[i] = 0u64
+            i = i + 1
+        }
+    }
+
+    pub fun wordAt(i: i64): u64 {
+        if self.words == null || i < 0 || i >= self.capWords { ret 0u64 }
+        ret self.words[i]
+    }
+
+    pub fun setWord(i: i64, v: u64): void {
+        if i < 0 { ret }
+        val bits = (i + 1) * 64
+        if bits > self.nbits { self.resize(bits) }
+        if i >= self.capWords { ret }
+        self.words[i] = v
+        self.maskUnused()
+    }
+
+    /// In-place union with `other`.
+    pub fun unionWith(other: BitSet): void {
+        if other.nbits > self.nbits { self.resize(other.nbits) }
+        var i: i64 = 0
+        while i < other.capWords {
+            if i < self.capWords { self.words[i] = self.words[i] | other.words[i] }
+            i = i + 1
+        }
+        self.maskUnused()
+    }
+
+    /// In-place intersection with `other`.
+    pub fun intersectWith(other: BitSet): void {
+        if other.nbits < self.nbits { self.resize(other.nbits) }
+        var i: i64 = 0
+        while i < self.capWords {
+            if i < other.capWords {
+                self.words[i] = self.words[i] & other.words[i]
+            } else {
+                self.words[i] = 0u64
+            }
+            i = i + 1
+        }
+        self.maskUnused()
+    }
+
+    /// In-place symmetric difference.
+    pub fun xorWith(other: BitSet): void {
+        if other.nbits > self.nbits { self.resize(other.nbits) }
+        var i: i64 = 0
+        while i < self.capWords {
+            if i < other.capWords { self.words[i] = self.words[i] ^ other.words[i] }
+            i = i + 1
+        }
+        self.maskUnused()
+    }
+
+    /// In-place complement within the current bit length.
+    pub fun complement(): void {
+        var i: i64 = 0
+        while i < self.capWords {
+            self.words[i] = ~self.words[i]
+            i = i + 1
+        }
+        self.maskUnused()
+    }
+
+    /// Index of the next set bit at or after `from`; -1 when none.
+    pub fun nextSetBit(from: i64): i64 {
+        var i = from
+        if i < 0 { i = 0 }
+        while i < self.nbits {
+            if self.test(i) { ret i }
+            i = i + 1
+        }
+        ret -1
+    }
+
+    /// `10110` style string, highest bit first.
+    pub override fun toString(): str {
+        if self.nbits == 0 { ret "" }
+        var out = ""
+        var i = self.nbits - 1
+        while i >= 0 {
+            out = out + (self.test(i) ? "1" : "0")
+            i = i - 1
+        }
+        ret out
+    }
+}

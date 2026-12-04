@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// ZIP convenience over `std.zip` (real stored/deflate reader and writer).
+module std.archive.zip
+
+import std
+import std.list
+import std.bytes
+import std.zip
+
+/// Entry names, one per line.
+pub fun zipList(data: str): str => zipNames(bytesOf(data))
+
+/// Entry count.
+pub fun zipEntryCount(data: str): i64 => zipCount(bytesOf(data))
+
+/// Extract one entry as text; "" when absent.
+pub fun zipExtract(data: str, name: str): str {
+    val b = zipGet(bytesOf(data), name)
+    ret textOf(b)
+}
+
+/// Whether an entry is present.
+pub fun zipHas(data: str, name: str): bool => zipContains(bytesOf(data), name)
+
+/// Build a ZIP from parallel name/content lists.
+pub fun zipBuild(names: List<str>, contents: List<str>): str {
+    val w = ZipWriter()
+    var i: i64 = 0
+    while i < names.size() && i < contents.size() {
+        w.addBytes(names.get(i), bytesOf(contents.get(i)))
+        i = i + 1
+    }
+    ret textOf(w.finishBytes())
+}
+
+/// Add one entry to an existing ZIP byte string.
+pub fun zipAddEntry(data: str, name: str, content: str): str {
+    val out = ZipWriter()
+    val old = zipNames(bytesOf(data))
+    val names = split(old, "\n")
+    var i: i64 = 0
+    while i < names.size() {
+        val n = names.get(i)
+        if n.length() > 0 && n != name {
+            out.addBytes(n, zipGet(bytesOf(data), n))
+        }
+        i = i + 1
+    }
+    out.addBytes(name, bytesOf(content))
+    ret textOf(out.finishBytes())
+}

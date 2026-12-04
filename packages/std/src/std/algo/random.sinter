@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: algorithm-oriented randomness (algo.random)
+//
+// Reproducible xorshift/LCG helpers for shuffles and sampling.  This module is
+// deliberately separate from `std.random` so algorithms can own a seeded state
+// without touching the general-purpose `Random` class.
+//
+//     import std.algo.random
+//
+//     val rng = AlgoRandom(42)
+//     val xs = intArrayOf(1, 2, 3, 4)
+//     rng.shuffleInts(xs)
+module std.algo.random
+
+import std
+import std.arrays
+
+embed C {
+    #include <stdint.h>
+    double sinter_algo_random_i64_to_f64(int64_t v) { return (double)v; }
+}
+
+bind C fun sinter_algo_random_i64_to_f64(v: i64): f64
+
+pub class AlgoRandom : Any {
+    var state: i64
+
+    AlgoRandom(seed: i64 = 88172645463325252) {
+        self.state = seed == 0 ? 88172645463325252 : seed
+    }
+
+    fun bump(): i64 {
+        self.state = self.state * 6364136223846793005 + 1442695040888963407
+        ret self.state
+    }
+
+    /// Non-negative pseudo-random i64.
+    pub fun nextInt(): i64 {
+        val v = self.bump() >> 1
+        ret v
+    }
+
+    /// Uniform value in [0, bound); returns 0 when bound <= 0.
+    pub fun nextBelow(bound: i64): i64 {
+        if bound <= 0 { ret 0 }
+        ret self.nextInt() % bound
+    }
+
+    /// Uniform value in [lo, hi] inclusive.
+    pub fun nextRange(lo: i64, hi: i64): i64 {
+        if hi <= lo { ret lo }
+        ret lo + self.nextBelow(hi - lo + 1)
+    }
+
+    /// Uniform [0, 1).
+    pub fun nextFloat(): f64 {
+        val v = self.nextInt()
+        ret sinter_algo_random_i64_to_f64(v % 9007199254740992) / 9007199254740992.0
+    }
+
+    /// Fisher-Yates shuffle in place.
+    pub fun shuffleInts(xs: Array<i64>): void {
+        var i = xs.size - 1
+        while i > 0 {
+            val j = self.nextBelow(i + 1)
+            val a = xs.get(i)
+            val b = xs.get(j)
+            xs.set(i, b)
+            xs.set(j, a)
+            i = i - 1
+        }
+    }
+
+    /// `k` indices sampled without replacement from [0, n); order is random.
+    pub fun sampleIndices(n: i64, k: i64): Array<i64> {
+        if n <= 0 || k <= 0 { ret intArray(0, 0) }
+        val count = k > n ? n : k
+        val pool = intArray(n, 0)
+        var i: i64 = 0
+        while i < n { pool.set(i, i); i = i + 1 }
+        var r: i64 = 0
+        while r < count {
+            val j = r + self.nextBelow(n - r)
+            val t = pool.get(r)
+            pool.set(r, pool.get(j))
+            pool.set(j, t)
+            r = r + 1
+        }
+        val out = intArray(count, 0)
+        i = 0
+        while i < count {
+            out.set(i, pool.get(i))
+            i = i + 1
+        }
+        ret out
+    }
+
+    /// `k` elements sampled without replacement (array form).
+    pub fun sampleInts(xs: Array<i64>, k: i64): Array<i64> {
+        val idx = self.sampleIndices(xs.size, k)
+        val out = intArray(idx.size, 0)
+        var i: i64 = 0
+        while i < idx.size {
+            out.set(i, xs.get(idx.get(i)))
+            i = i + 1
+        }
+        ret out
+    }
+}
+
+/// One-shot Fisher-Yates with an explicit seed.
+pub fun shuffleWithSeed(xs: Array<i64>, seed: i64): void {
+    val rng = AlgoRandom(seed)
+    rng.shuffleInts(xs)
+}
+
+/// Weighted choice: weights must be non-negative; returns -1 when all are 0.
+pub fun weightedPick(weights: Array<i64>, seed: i64): i64 {
+    var total: i64 = 0
+    var i: i64 = 0
+    while i < weights.size {
+        if weights.get(i) > 0 { total = total + weights.get(i) }
+        i = i + 1
+    }
+    if total <= 0 { ret -1 }
+    val rng = AlgoRandom(seed == 0 ? 1 : seed)
+    var target = rng.nextBelow(total)
+    i = 0
+    while i < weights.size {
+        val w = weights.get(i)
+        if w > 0 {
+            if target < w { ret i }
+            target = target - w
+        }
+        i = i + 1
+    }
+    ret weights.size - 1
+}

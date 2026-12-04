@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Zstandard: compression through a runtime-loaded `libzstd`, decompression
+// through `std.binary`'s in-tree decoder. When libzstd is absent,
+// `zstdAvailable` is false and compression throws `E_NOT_IMPLEMENTED`.
+module std.archive.zstd
+
+import std
+import std.bytes
+import std.binary
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+static void* sinter_zstd_dlopen(void) {
+    const char* names[] = { "zstd.dll", "libzstd.dll" };
+    for (int i = 0; i < 2; ++i) { HMODULE h = LoadLibraryA(names[i]); if (h) return (void*)h; }
+    return NULL;
+}
+static void* sinter_zstd_sym(void* m, const char* n) { return (void*)GetProcAddress((HMODULE)m, n); }
+#else
+#include <dlfcn.h>
+static void* sinter_zstd_dlopen(void) {
+    const char* names[] = { "libzstd.so.1", "libzstd.so", "libzstd.1.dylib", "libzstd.dylib" };
+    for (int i = 0; i < 4; ++i) { void* h = dlopen(names[i], RTLD_NOW | RTLD_LOCAL); if (h) return h; }
+    return NULL;
+}
+static void* sinter_zstd_sym(void* m, const char* n) { return dlsym(m, n); }
+#endif
+
+    typedef size_t (*sinter_zstd_bound_fn)(size_t);
+    typedef size_t (*sinter_zstd_compress_fn)(void*, size_t, const void*, size_t, int);
+    typedef size_t (*sinter_zstd_decompress_fn)(void*, size_t, const void*, size_t);
+    typedef unsigned long long (*sinter_zstd_frame_size_fn)(const void*, size_t);
+    typedef unsigned (*sinter_zstd_is_error_fn)(size_t);
+
+    int64_t sinter_zstd_available(void) {
+        void* m = sinter_zstd_dlopen();
+        if (!m) return 0;
+#ifndef _WIN32
+        dlclose(m);
+#else
+        FreeLibrary((HMODULE)m);
+#endif
+        return 1;
+    }
+
+    sinter_string sinter_zstd_decompress(sinter_string data) {
+        void* m = sinter_zstd_dlopen();
+        if (!m) return sinter_string_from_literal("", 0);
+        union { void* p; sinter_zstd_decompress_fn f; } u0;
+        union { void* p; sinter_zstd_frame_size_fn f; } u1;
+        union { void* p; sinter_zstd_is_error_fn f; } u2;
+        u0.p = sinter_zstd_sym(m, "ZSTD_decompress");
+        u1.p = sinter_zstd_sym(m, "ZSTD_getFrameContentSize");
+        u2.p = sinter_zstd_sym(m, "ZSTD_isError");
+        sinter_zstd_decompress_fn decompress = u0.f;
+        sinter_zstd_frame_size_fn frame_size = u1.f;
+        sinter_zstd_is_error_fn is_error = u2.f;
+        if (!decompress) {
+#ifndef _WIN32
+            dlclose(m);
+#else
+            FreeLibrary((HMODULE)m);
+#endif
+            return sinter_string_from_literal("", 0);
+        }
+        size_t cap = 0;
+        if (frame_size) cap = (size_t)frame_size(data.data, (size_t)data.len);
+        if (cap == 0 || cap > ((size_t)1 << 40)) cap = (size_t)data.len * 64 + 1024;
+        if (cap < 4096) cap = 4096;
+        char* out = (char*)malloc(cap);
+        if (!out) {
+#ifndef _WIN32
+            dlclose(m);
+#else
+            FreeLibrary((HMODULE)m);
+#endif
+            return sinter_string_from_literal("", 0);
+        }
+        size_t n = decompress(out, cap, data.data, (size_t)data.len);
+        if (is_error && is_error(n)) n = (size_t)-1;
+        sinter_string r = (n == (size_t)-1) ? sinter_string_from_literal("", 0) : sinter_string_from_buf(out, (int64_t)n);
+        free(out);
+#ifndef _WIN32
+        dlclose(m);
+#else
+        FreeLibrary((HMODULE)m);
+#endif
+        return r;
+    }
+
+    sinter_string sinter_zstd_compress(sinter_string data, int64_t level) {
+        void* m = sinter_zstd_dlopen();
+        if (!m) return sinter_string_from_literal("", 0);
+        union { void* p; sinter_zstd_bound_fn f; } u0;
+        union { void* p; sinter_zstd_compress_fn f; } u1;
+        u0.p = sinter_zstd_sym(m, "ZSTD_compressBound");
+        u1.p = sinter_zstd_sym(m, "ZSTD_compress");
+        sinter_zstd_bound_fn bound = u0.f;
+        sinter_zstd_compress_fn compress = u1.f;
+        if (!bound || !compress) {
+#ifndef _WIN32
+            dlclose(m);
+#else
+            FreeLibrary((HMODULE)m);
+#endif
+            return sinter_string_from_literal("", 0);
+        }
+        size_t cap = bound((size_t)data.len);
+        char* out = (char*)malloc(cap > 0 ? cap : 1);
+        if (!out) {
+#ifndef _WIN32
+            dlclose(m);
+#else
+            FreeLibrary((HMODULE)m);
+#endif
+            return sinter_string_from_literal("", 0);
+        }
+        size_t n = compress(out, cap, data.data, (size_t)data.len, (int)level);
+        if (n >= ((size_t)1 << 63)) n = 0;
+        sinter_string r = sinter_string_from_buf(out, (int64_t)n);
+        free(out);
+#ifndef _WIN32
+        dlclose(m);
+#else
+        FreeLibrary((HMODULE)m);
+#endif
+        return r;
+    }
+}
+
+bind C fun sinter_zstd_available(): i64
+bind C fun sinter_zstd_compress(data: str, level: i64): str
+bind C fun sinter_zstd_decompress(data: str): str
+
+pub fun zstdAvailable(): bool => sinter_zstd_available() != 0
+
+/// Compress with a zstd level (default 3).
+pub fun zstdCompress(data: str, level: i64): str {
+    if !zstdAvailable() { throw "error[E_NOT_IMPLEMENTED]: libzstd not available" }
+    val out = sinter_zstd_compress(data, level)
+    if out.length() == 0 && data.length() > 0 { throw "error[E_ZSTD]: compression failed" }
+    ret out
+}
+
+/// Decompress a zstd frame. Uses libzstd when loaded, otherwise the in-tree
+/// decoder (`std.binary.unzstd`), which supports a smaller frame subset.
+pub fun zstdDecompress(data: str): str {
+    if !zstdAvailable() {
+        
+        val out = textOf(unzstd(bytesOf(data)))
+        if out.length() == 0 && data.length() > 0 { throw "error[E_ZSTD]: decompression failed" }
+        ret out
+    }
+    val out = sinter_zstd_decompress(data)
+    if out.length() == 0 && data.length() > 0 { throw "error[E_ZSTD]: decompression failed" }
+    ret out
+}

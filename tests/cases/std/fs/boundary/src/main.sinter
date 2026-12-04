@@ -1,0 +1,11 @@
+module main
+import std
+import std.fs.metadata
+import std.fs.walk
+fun main(): void {
+    println(fsSize("/tmp/definitely_missing_sinter_file"))
+    println(fsIsRegular("/tmp/definitely_missing_sinter_file"))
+    println(fsReadLink("/tmp/definitely_missing_sinter_file"))
+    println(fsDiskSpace("/tmp").size)
+    println(walk("/tmp/definitely_missing_sinter_dir").size())
+}

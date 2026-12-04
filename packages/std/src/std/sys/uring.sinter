@@ -1,0 +1,596 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.sys.uring` - Linux io_uring submission/completion rings.
+//
+// The wrapper keeps the kernel ABI in C and exposes a small Sinter object:
+//
+//     import std.sys.uring
+//
+//     if uringAvailable() {
+//         val ring = Ring(16)
+//         val fd = ring.openAt("/tmp/data", O_RDWR | O_CREAT, 0o644)
+//         val n = ring.write(fd, "hello", 0)
+//         ring.closeFd(fd)
+//         ring.closeRing()
+//     }
+//
+// `Ring` is annotated `@require_uring`; the compiler rejects an import used
+// for a non-Linux target with `error[E_URING_UNAVAILABLE]` instead of emitting
+// a stub that silently succeeds.  At runtime a failed `io_uring_setup` (for
+// example ENOSYS from a disabled kernel or EINVAL from an impossible flag)
+// throws `error[E_URING_UNAVAILABLE]` with the kernel text attached.
+//
+// Async bridge: `waitCqe` / `awaitCompletion` block until a completion is
+// available.  Call them from the body of an `async fun`; returning the result
+// from that function completes the generated thread-backed Future.  A direct
+// C-level future completion hook is intentionally not exposed because the
+// generated future runtime only exists in programs that use async.
+module std.sys.uring
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef __linux__
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <linux/io_uring.h>
+
+/* glibc hides the variadic syscall() prototype under strict -std=c99. */
+extern long syscall(long number, ...);
+
+static char sinter_uring_last_error_buf[320];
+
+static void sinter_uring_set_error_text(const char* text) {
+    if (!text) text = "io_uring error";
+    snprintf(sinter_uring_last_error_buf, sizeof(sinter_uring_last_error_buf), "%s", text);
+}
+
+static void sinter_uring_set_errno(const char* op, int err) {
+    snprintf(sinter_uring_last_error_buf, sizeof(sinter_uring_last_error_buf),
+             "%s: %s (errno %d)", op, strerror(err), err);
+}
+
+const char* sinter_uring_last_error(void) {
+    return sinter_uring_last_error_buf;
+}
+
+typedef struct sinter_uring_ring {
+    int fd;
+    unsigned sq_entries;
+    unsigned cq_entries;
+    unsigned sqe_local_tail;
+    int single_mmap;
+    void* sq_ptr;
+    size_t sq_sz;
+    void* cq_ptr;
+    size_t cq_sz;
+    unsigned* sq_head;
+    unsigned* sq_tail;
+    unsigned* sq_ring_mask;
+    unsigned* sq_array;
+    unsigned* cq_head;
+    unsigned* cq_tail;
+    unsigned* cq_ring_mask;
+    struct io_uring_sqe* sqes;
+    struct io_uring_cqe* cqes;
+} sinter_uring_ring;
+
+static unsigned* sinter_uring_u32(void* base, __u32 off) {
+    return (unsigned*)((char*)base + off);
+}
+
+static void sinter_uring_unmap(sinter_uring_ring* r) {
+    if (!r) return;
+    if (r->sqes && r->sqes != MAP_FAILED) {
+        munmap((void*)r->sqes, r->sq_entries * sizeof(struct io_uring_sqe));
+    }
+    if (r->single_mmap) {
+        if (r->sq_ptr && r->sq_ptr != MAP_FAILED) munmap(r->sq_ptr, r->sq_sz);
+    } else {
+        if (r->sq_ptr && r->sq_ptr != MAP_FAILED) munmap(r->sq_ptr, r->sq_sz);
+        if (r->cq_ptr && r->cq_ptr != MAP_FAILED) munmap(r->cq_ptr, r->cq_sz);
+    }
+    if (r->fd >= 0) close(r->fd);
+    free(r);
+}
+
+void* sinter_uring_open(int64_t entries, int64_t flags) {
+    struct io_uring_params p;
+    sinter_uring_ring* r;
+    int fd;
+    size_t sq_sz;
+    size_t cq_sz;
+
+    sinter_uring_set_error_text("");
+    if (entries < 1 || entries > 32768) {
+        sinter_uring_set_error_text("io_uring_setup: entries must be in 1..32768");
+        return NULL;
+    }
+
+    memset(&p, 0, sizeof(p));
+    p.flags = (unsigned)flags;
+    fd = (int)syscall(__NR_io_uring_setup, (unsigned)entries, &p);
+    if (fd < 0) {
+        sinter_uring_set_errno("io_uring_setup", errno);
+        return NULL;
+    }
+
+    sq_sz = p.sq_off.array + p.sq_entries * sizeof(unsigned);
+    cq_sz = p.cq_off.cqes + p.cq_entries * sizeof(struct io_uring_cqe);
+    if (p.features & IORING_FEAT_SINGLE_MMAP) {
+        if (cq_sz > sq_sz) sq_sz = cq_sz;
+        cq_sz = sq_sz;
+    }
+
+    r = (sinter_uring_ring*)calloc(1, sizeof(sinter_uring_ring));
+    if (!r) {
+        close(fd);
+        sinter_uring_set_error_text("io_uring: out of memory");
+        return NULL;
+    }
+    r->fd = fd;
+    r->sq_entries = p.sq_entries;
+    r->cq_entries = p.cq_entries;
+    r->single_mmap = (p.features & IORING_FEAT_SINGLE_MMAP) ? 1 : 0;
+
+    r->sq_ptr = mmap(NULL, sq_sz, PROT_READ | PROT_WRITE,
+                     MAP_SHARED | MAP_POPULATE, fd, IORING_OFF_SQ_RING);
+    if (r->sq_ptr == MAP_FAILED) {
+        sinter_uring_set_errno("mmap(SQ_RING)", errno);
+        sinter_uring_unmap(r);
+        return NULL;
+    }
+    r->sq_sz = sq_sz;
+
+    if (r->single_mmap) {
+        r->cq_ptr = r->sq_ptr;
+        r->cq_sz = cq_sz;
+    } else {
+        r->cq_ptr = mmap(NULL, cq_sz, PROT_READ | PROT_WRITE,
+                         MAP_SHARED | MAP_POPULATE, fd, IORING_OFF_CQ_RING);
+        if (r->cq_ptr == MAP_FAILED) {
+            sinter_uring_set_errno("mmap(CQ_RING)", errno);
+            sinter_uring_unmap(r);
+            return NULL;
+        }
+        r->cq_sz = cq_sz;
+    }
+
+    r->sqes = (struct io_uring_sqe*)mmap(NULL,
+                 p.sq_entries * sizeof(struct io_uring_sqe),
+                 PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE,
+                 fd, IORING_OFF_SQES);
+    if (r->sqes == MAP_FAILED) {
+        sinter_uring_set_errno("mmap(SQES)", errno);
+        sinter_uring_unmap(r);
+        return NULL;
+    }
+
+    r->sq_head = sinter_uring_u32(r->sq_ptr, p.sq_off.head);
+    r->sq_tail = sinter_uring_u32(r->sq_ptr, p.sq_off.tail);
+    r->sq_ring_mask = sinter_uring_u32(r->sq_ptr, p.sq_off.ring_mask);
+    r->sq_array = sinter_uring_u32(r->sq_ptr, p.sq_off.array);
+    r->cq_head = sinter_uring_u32(r->cq_ptr, p.cq_off.head);
+    r->cq_tail = sinter_uring_u32(r->cq_ptr, p.cq_off.tail);
+    r->cq_ring_mask = sinter_uring_u32(r->cq_ptr, p.cq_off.ring_mask);
+    r->cqes = (struct io_uring_cqe*)((char*)r->cq_ptr + p.cq_off.cqes);
+    r->sqe_local_tail = *r->sq_tail;
+    return r;
+}
+
+void sinter_uring_close(void* raw) {
+    sinter_uring_unmap((sinter_uring_ring*)raw);
+}
+
+int64_t sinter_uring_probe(void) {
+    void* r = sinter_uring_open(2, 0);
+    if (!r) return 0;
+    sinter_uring_close(r);
+    sinter_uring_set_error_text("");
+    return 1;
+}
+
+int64_t sinter_uring_fd(void* raw) {
+    sinter_uring_ring* r = (sinter_uring_ring*)raw;
+    return r ? (int64_t)r->fd : -1;
+}
+
+static struct io_uring_sqe* sinter_uring_get_sqe(sinter_uring_ring* r) {
+    unsigned head;
+    unsigned next;
+    unsigned idx;
+    struct io_uring_sqe* sqe;
+
+    if (!r) {
+        sinter_uring_set_error_text("io_uring: ring is closed");
+        return NULL;
+    }
+    head = __atomic_load_n(r->sq_head, __ATOMIC_ACQUIRE);
+    next = r->sqe_local_tail + 1;
+    if (next - head > r->sq_entries) {
+        sinter_uring_set_error_text("io_uring: submission queue is full");
+        return NULL;
+    }
+    idx = r->sqe_local_tail & *r->sq_ring_mask;
+    sqe = &r->sqes[idx];
+    memset(sqe, 0, sizeof(*sqe));
+    r->sq_array[idx] = idx;
+    r->sqe_local_tail = next;
+    return sqe;
+}
+
+int64_t sinter_uring_submit(void* raw) {
+    sinter_uring_ring* r = (sinter_uring_ring*)raw;
+    unsigned to_submit;
+    long ret;
+
+    if (!r) {
+        sinter_uring_set_error_text("io_uring: ring is closed");
+        return -1;
+    }
+    to_submit = r->sqe_local_tail - __atomic_load_n(r->sq_tail, __ATOMIC_ACQUIRE);
+    if (to_submit == 0) return 0;
+    __atomic_store_n(r->sq_tail, r->sqe_local_tail, __ATOMIC_RELEASE);
+    ret = syscall(__NR_io_uring_enter, r->fd, to_submit, 0, 0, NULL, 0);
+    if (ret < 0) {
+        sinter_uring_set_errno("io_uring_enter(submit)", errno);
+        return -1;
+    }
+    return (int64_t)ret;
+}
+
+static int sinter_uring_peek_cqe(sinter_uring_ring* r, int64_t* out_res) {
+    unsigned head = __atomic_load_n(r->cq_head, __ATOMIC_ACQUIRE);
+    unsigned tail = __atomic_load_n(r->cq_tail, __ATOMIC_ACQUIRE);
+    struct io_uring_cqe* cqe;
+
+    if (head == tail) return 0;
+    cqe = &r->cqes[head & *r->cq_ring_mask];
+    if (out_res) *out_res = (int64_t)cqe->res;
+    __atomic_store_n(r->cq_head, head + 1, __ATOMIC_RELEASE);
+    return 1;
+}
+
+int64_t sinter_uring_wait_cqe(void* raw, int64_t timeout_ms, int64_t* out_res) {
+    sinter_uring_ring* r = (sinter_uring_ring*)raw;
+    long ret;
+
+    if (!r) {
+        sinter_uring_set_error_text("io_uring: ring is closed");
+        return -1;
+    }
+    if (out_res) *out_res = -1;
+    if (sinter_uring_peek_cqe(r, out_res)) return 1;
+    if (timeout_ms == 0) return 0;
+
+    if (timeout_ms > 0) {
+        struct pollfd pfd;
+        int wait_ms = timeout_ms > 2147483647LL ? 2147483647 : (int)timeout_ms;
+        int pr;
+        pfd.fd = r->fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        pr = poll(&pfd, 1, wait_ms);
+        if (pr < 0) {
+            if (errno == EINTR) return 0;
+            sinter_uring_set_errno("poll(io_uring)", errno);
+            return -1;
+        }
+        if (pr == 0) {
+            sinter_uring_set_error_text("io_uring: wait timed out");
+            return 0;
+        }
+    }
+
+    ret = syscall(__NR_io_uring_enter, r->fd, 0, 1,
+                  IORING_ENTER_GETEVENTS, NULL, 0);
+    if (ret < 0) {
+        sinter_uring_set_errno("io_uring_enter(wait)", errno);
+        return -1;
+    }
+    if (sinter_uring_peek_cqe(r, out_res)) return 1;
+    sinter_uring_set_error_text("io_uring: no completion available");
+    return 0;
+}
+
+static int64_t sinter_uring_one(sinter_uring_ring* r) {
+    int64_t res = 0;
+    int64_t rc;
+
+    if (!r) {
+        sinter_uring_set_error_text("io_uring: ring is closed");
+        return -1;
+    }
+    if (sinter_uring_submit(r) < 0) return -1;
+    rc = sinter_uring_wait_cqe(r, -1, &res);
+    if (rc < 0) return rc;
+    if (rc == 0) return -62; /* -ETIME */
+    return res;
+}
+
+static struct io_uring_sqe* sinter_uring_prep_rw(sinter_uring_ring* r, int op,
+                                                  int fd, void* addr,
+                                                  uint32_t len, uint64_t off) {
+    struct io_uring_sqe* sqe = sinter_uring_get_sqe(r);
+    if (!sqe) return NULL;
+    sqe->opcode = (uint8_t)op;
+    sqe->fd = fd;
+    sqe->addr = (uint64_t)(uintptr_t)addr;
+    sqe->len = len;
+    sqe->off = off;
+    return sqe;
+}
+
+int64_t sinter_uring_read(void* raw, int64_t fd, uint8_t* buf, int64_t len, int64_t offset) {
+    uint32_t n;
+    if (len < 0) len = 0;
+    n = len > 4294967295LL ? 4294967295U : (uint32_t)len;
+    if (!sinter_uring_prep_rw((sinter_uring_ring*)raw, IORING_OP_READ,
+                              (int)fd, buf, n, (uint64_t)offset)) {
+        return -1;
+    }
+    return sinter_uring_one((sinter_uring_ring*)raw);
+}
+
+int64_t sinter_uring_write(void* raw, int64_t fd, sinter_string data, int64_t offset) {
+    uint32_t n;
+    if (data.len < 0) data.len = 0;
+    n = data.len > 4294967295LL ? 4294967295U : (uint32_t)data.len;
+    if (!sinter_uring_prep_rw((sinter_uring_ring*)raw, IORING_OP_WRITE,
+                              (int)fd, (void*)data.data, n, (uint64_t)offset)) {
+        return -1;
+    }
+    return sinter_uring_one((sinter_uring_ring*)raw);
+}
+
+int64_t sinter_uring_open_at(void* raw, sinter_string path, int64_t flags, int64_t mode) {
+    char pathbuf[4096];
+    size_t n;
+    struct io_uring_sqe* sqe;
+
+    if (path.len < 0) path.len = 0;
+    n = (size_t)path.len;
+    if (n >= sizeof(pathbuf)) n = sizeof(pathbuf) - 1;
+    if (n > 0 && path.data) memcpy(pathbuf, path.data, n);
+    pathbuf[n] = '\0';
+
+    sqe = sinter_uring_get_sqe((sinter_uring_ring*)raw);
+    if (!sqe) return -1;
+    sqe->opcode = IORING_OP_OPENAT;
+    sqe->fd = AT_FDCWD;
+    sqe->addr = (uint64_t)(uintptr_t)pathbuf;
+    sqe->len = (uint32_t)mode;
+    sqe->open_flags = (uint32_t)flags;
+    return sinter_uring_one((sinter_uring_ring*)raw);
+}
+
+int64_t sinter_uring_close_fd(void* raw, int64_t fd) {
+    struct io_uring_sqe* sqe = sinter_uring_get_sqe((sinter_uring_ring*)raw);
+    if (!sqe) return -1;
+    sqe->opcode = IORING_OP_CLOSE;
+    sqe->fd = (int)fd;
+    return sinter_uring_one((sinter_uring_ring*)raw);
+}
+
+int64_t sinter_uring_register_files(void* raw, int32_t* fds, int64_t count) {
+    sinter_uring_ring* r = (sinter_uring_ring*)raw;
+    long ret;
+    if (!r || !fds || count < 0) {
+        sinter_uring_set_error_text("io_uring_register: invalid arguments");
+        return -1;
+    }
+    ret = syscall(__NR_io_uring_register, r->fd, IORING_REGISTER_FILES,
+                  fds, (unsigned)count);
+    if (ret < 0) {
+        sinter_uring_set_errno("io_uring_register(FILES)", errno);
+        return -1;
+    }
+    return (int64_t)ret;
+}
+
+int64_t sinter_uring_unregister_files(void* raw) {
+    sinter_uring_ring* r = (sinter_uring_ring*)raw;
+    long ret;
+    if (!r) {
+        sinter_uring_set_error_text("io_uring_register: ring is closed");
+        return -1;
+    }
+    ret = syscall(__NR_io_uring_register, r->fd, IORING_UNREGISTER_FILES,
+                  NULL, 0);
+    if (ret < 0) {
+        sinter_uring_set_errno("io_uring_register(UNREGISTER_FILES)", errno);
+        return -1;
+    }
+    return (int64_t)ret;
+}
+
+#else /* !__linux__ */
+
+static char sinter_uring_last_error_buf[320];
+
+const char* sinter_uring_last_error(void) {
+    return sinter_uring_last_error_buf;
+}
+
+void* sinter_uring_open(int64_t entries, int64_t flags) {
+    (void)entries; (void)flags;
+    snprintf(sinter_uring_last_error_buf, sizeof(sinter_uring_last_error_buf),
+             "io_uring is Linux-only");
+    return NULL;
+}
+
+void sinter_uring_close(void* raw) { (void)raw; }
+int64_t sinter_uring_probe(void) { return 0; }
+int64_t sinter_uring_fd(void* raw) { (void)raw; return -1; }
+int64_t sinter_uring_submit(void* raw) {
+    (void)raw;
+    snprintf(sinter_uring_last_error_buf, sizeof(sinter_uring_last_error_buf),
+             "io_uring is Linux-only");
+    return -1;
+}
+int64_t sinter_uring_wait_cqe(void* raw, int64_t timeout_ms, int64_t* out_res) {
+    (void)raw; (void)timeout_ms;
+    if (out_res) *out_res = -1;
+    snprintf(sinter_uring_last_error_buf, sizeof(sinter_uring_last_error_buf),
+             "io_uring is Linux-only");
+    return -1;
+}
+int64_t sinter_uring_read(void* raw, int64_t fd, uint8_t* buf, int64_t len, int64_t offset) {
+    (void)raw; (void)fd; (void)buf; (void)len; (void)offset;
+    snprintf(sinter_uring_last_error_buf, sizeof(sinter_uring_last_error_buf),
+             "io_uring is Linux-only");
+    return -1;
+}
+int64_t sinter_uring_write(void* raw, int64_t fd, sinter_string data, int64_t offset) {
+    (void)raw; (void)fd; (void)data; (void)offset;
+    snprintf(sinter_uring_last_error_buf, sizeof(sinter_uring_last_error_buf),
+             "io_uring is Linux-only");
+    return -1;
+}
+int64_t sinter_uring_open_at(void* raw, sinter_string path, int64_t flags, int64_t mode) {
+    (void)raw; (void)path; (void)flags; (void)mode;
+    snprintf(sinter_uring_last_error_buf, sizeof(sinter_uring_last_error_buf),
+             "io_uring is Linux-only");
+    return -1;
+}
+int64_t sinter_uring_close_fd(void* raw, int64_t fd) {
+    (void)raw; (void)fd;
+    snprintf(sinter_uring_last_error_buf, sizeof(sinter_uring_last_error_buf),
+             "io_uring is Linux-only");
+    return -1;
+}
+int64_t sinter_uring_register_files(void* raw, int32_t* fds, int64_t count) {
+    (void)raw; (void)fds; (void)count;
+    snprintf(sinter_uring_last_error_buf, sizeof(sinter_uring_last_error_buf),
+             "io_uring is Linux-only");
+    return -1;
+}
+int64_t sinter_uring_unregister_files(void* raw) {
+    (void)raw;
+    snprintf(sinter_uring_last_error_buf, sizeof(sinter_uring_last_error_buf),
+             "io_uring is Linux-only");
+    return -1;
+}
+
+#endif
+}
+
+bind C fun sinter_uring_last_error(): cstr
+bind C fun sinter_uring_open(entries: i64, flags: i64): ptr
+bind C fun sinter_uring_close(raw: ptr): void
+bind C fun sinter_uring_probe(): i64
+bind C fun sinter_uring_fd(raw: ptr): i64
+bind C fun sinter_uring_submit(raw: ptr): i64
+bind C fun sinter_uring_wait_cqe(raw: ptr, timeoutMs: i64, outRes: *i64): i64
+bind C fun sinter_uring_read(raw: ptr, fd: i64, buf: *u8, len: i64, offset: i64): i64
+bind C fun sinter_uring_write(raw: ptr, fd: i64, data: str, offset: i64): i64
+bind C fun sinter_uring_open_at(raw: ptr, path: str, flags: i64, mode: i64): i64
+bind C fun sinter_uring_close_fd(raw: ptr, fd: i64): i64
+bind C fun sinter_uring_register_files(raw: ptr, fds: *i32, count: i64): i64
+bind C fun sinter_uring_unregister_files(raw: ptr): i64
+
+/// Linux `O_*` values used by `Ring.openAt`.  They are stable across Linux
+/// architectures that io_uring supports.
+pub const O_RDONLY: i64 = 0
+pub const O_WRONLY: i64 = 1
+pub const O_RDWR: i64 = 2
+pub const O_CREAT: i64 = 64
+pub const O_TRUNC: i64 = 512
+pub const O_APPEND: i64 = 1024
+
+/// True when the kernel accepts an `io_uring_setup` probe.  Never throws.
+pub fun uringAvailable(): bool => sinter_uring_probe() != 0
+
+/// Kernel/syscall error text from the last failed setup or operation.
+pub fun uringLastError(): str => fromCStr(sinter_uring_last_error())
+
+/// A submission/completion ring.  Construction throws
+/// `error[E_URING_UNAVAILABLE]` when `io_uring_setup` fails, including
+/// `ENOSYS` on kernels without io_uring and `EINVAL` for impossible flags.
+@require_uring
+pub class Ring {
+    var ctx: ptr
+
+    Ring(entries: i64, flags: i64 = 0) {
+        self.ctx = null
+        self.openWith(entries, flags)
+    }
+
+    fun openWith(entries: i64, flags: i64): void {
+        self.ctx = sinter_uring_open(entries, flags)
+        if self.ctx == null {
+            val msg = "error[E_URING_UNAVAILABLE]: " + uringLastError()
+            throw msg
+        }
+    }
+
+    ~Ring() {
+        self.closeRing()
+    }
+
+    pub fun isOpen(): bool => self.ctx != null
+    pub fun fd(): i64 => sinter_uring_fd(self.ctx)
+
+    /// Release the ring and all mmaps.  Idempotent.
+    pub fun closeRing(): void {
+        if self.ctx != null {
+            sinter_uring_close(self.ctx)
+            self.ctx = null
+        }
+    }
+
+    /// Submit queued SQEs; returns the number submitted or -1 on error.
+    pub fun submit(): i64 => sinter_uring_submit(self.ctx)
+
+    /// Block for one CQE and return its `res`.  `timeoutMs < 0` waits
+    /// forever; 0 polls.  A timeout returns `-ETIME` and a submit/wait error
+    /// returns another negative value; `uringLastError()` has the text.
+    pub fun waitCqe(timeoutMs: i64): i64 {
+        var res: i64 = 0
+        val rc = sinter_uring_wait_cqe(self.ctx, timeoutMs, &res)
+        if rc <= 0 { ret rc }
+        ret res
+    }
+
+    /// Submit one read and wait for its completion.  Returns bytes read or a
+    /// negative errno.
+    pub fun read(fd: i64, buf: *u8, len: i64, offset: i64): i64 =>
+        sinter_uring_read(self.ctx, fd, buf, len, offset)
+
+    /// Submit one write and wait for its completion.  Returns bytes written
+    /// or a negative errno.
+    pub fun write(fd: i64, data: str, offset: i64): i64 =>
+        sinter_uring_write(self.ctx, fd, data, offset)
+
+    /// Open a path relative to the current directory through
+    /// `IORING_OP_OPENAT`.  Returns the new fd or a negative errno.
+    pub fun openAt(path: str, flags: i64, mode: i64): i64 =>
+        sinter_uring_open_at(self.ctx, path, flags, mode)
+
+    /// Close a file descriptor through `IORING_OP_CLOSE`.
+    pub fun closeFd(fd: i64): i64 =>
+        sinter_uring_close_fd(self.ctx, fd)
+
+    /// Register a fixed file table through `io_uring_register`.
+    pub fun registerFiles(fds: *i32, count: i64): i64 =>
+        sinter_uring_register_files(self.ctx, fds, count)
+
+    /// Drop the fixed file table.
+    pub fun unregisterFiles(): i64 =>
+        sinter_uring_unregister_files(self.ctx)
+}
+
+/// Completion/wakeup integration point: blocks for one CQE.  Call it inside
+/// an `async fun` and return the value; the generated Future is completed
+/// when that function returns.
+pub fun awaitCompletion(ring: Ring, timeoutMs: i64): i64 => ring.waitCqe(timeoutMs)

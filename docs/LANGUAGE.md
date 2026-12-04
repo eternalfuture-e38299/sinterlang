@@ -289,12 +289,25 @@ assertEqual(2 + 2, 4, "arithmetic")
 工程只需一个相对 `path:` 依赖 `std`，详见 [`SELFHOST_PACKAGES.md`](SELFHOST_PACKAGES.md)。
 
 嵌入式层位于 [`../packages/std-lite/`](../packages/std-lite/)（独立版本 `0.1.0`）。
-`std.lite.core` 通过 `import std.core` 复用同一份实现，不复制源码。模块顶部写
-`// @lite`（或文件位于 `std-lite` 包内）后，编译器启用 `E_LITE_VIOLATION`：
+它是一份完全独立的实现：`std.lite.core` / `arena` / `buf` / `sm` / `arch`
+不 `import std` 或任何 `std.*` 模块，也不复制 std 源码。存储使用
+`extern C` 静态数组或固定大小句柄，API 不暴露指针，错误统一为 `i32` 状态码
+（`LITE_OK`、`LITE_ERR_FULL` 等），没有堆、线程、文件系统、浮点、异常或 RTTI。
+模块第一行的 `// @lite`（或文件位于 `std-lite` 包内）启用 `E_LITE_VIOLATION`：
 堆分配、线程/async、文件系统、浮点类型/字面量，以及嵌入 C 中的
-`malloc`/`calloc`/`fopen`/`pthread` 都会被拒绝，不会静默生成不可移植代码。
-当前闸门检查 lite 模块自身的声明；`std.core` 自带的浮点辅助仍会随复用导入，
-完整的无浮点裁剪尚未落地。
+`malloc`/`calloc`/`fopen`/`pthread` 都会被拒绝。同一模块同时导入
+`std.lite.*` 与 `std` / `std.*` 会触发 `E_LITE_MIX`，避免混用两套运行时。
+
+ROM 预算默认每模块 `< 4096` 字节、总计 `< 32768` 字节，可运行：
+
+```sh
+packages/std-lite/rom_report.sh
+```
+
+脚本会用当前 `sinter` 生成 C，再用宿主编译器编译为对象并调用 `size(1)`
+输出每个 lite 模块、运行时与总计的实际字节数（CI 友好的纯文本，超预算时
+退出码为 1）。`SINTER=...`、`CC=...`、`LITE_ROM_PROJECT=...`、
+`LITE_ROM_PER_MODULE=...` 与 `LITE_ROM_TOTAL=...` 可覆盖默认值。
 
 ### 模板特化与反射
 

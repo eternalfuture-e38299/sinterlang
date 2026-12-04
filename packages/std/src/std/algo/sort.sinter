@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: sorting and ordered search (algo.sort)
+//
+// Scalar, dependency-free sorts for `Array<i64>` plus a generic callback sort
+// for `List<T>`.  The integer routines are written out rather than delegating
+// to `Array.sort()` so their complexity is explicit and testable.
+//
+//     import std.algo.sort
+//
+//     val xs = intArrayOf(3, 1, 2)
+//     mergeSortInt(xs)
+//     println(xs.joinToString(","))     // 1,2,3
+module std.algo.sort
+
+import std
+import std.arrays
+import std.list
+
+// ---------------------------------------------------------------------------
+// Integer arrays
+// ---------------------------------------------------------------------------
+
+pub fun insertionSortInt(xs: Array<i64>): void {
+    var i: i64 = 1
+    while i < xs.size {
+        val v = xs.get(i)
+        var j = i - 1
+        while j >= 0 && xs.get(j) > v {
+            xs.set(j + 1, xs.get(j))
+            j = j - 1
+        }
+        xs.set(j + 1, v)
+        i = i + 1
+    }
+}
+
+pub fun selectionSortInt(xs: Array<i64>): void {
+    var i: i64 = 0
+    while i < xs.size {
+        var best = i
+        var j = i + 1
+        while j < xs.size {
+            if xs.get(j) < xs.get(best) { best = j }
+            j = j + 1
+        }
+        if best != i {
+            val t = xs.get(i)
+            xs.set(i, xs.get(best))
+            xs.set(best, t)
+        }
+        i = i + 1
+    }
+}
+
+fun siftDownInt(xs: Array<i64>, start: i64, n: i64): void {
+    var i = start
+    while true {
+        var best = i
+        val l = i * 2 + 1
+        val r = i * 2 + 2
+        if l < n && xs.get(l) > xs.get(best) { best = l }
+        if r < n && xs.get(r) > xs.get(best) { best = r }
+        if best == i { ret }
+        val t = xs.get(i)
+        xs.set(i, xs.get(best))
+        xs.set(best, t)
+        i = best
+    }
+}
+
+pub fun heapSortInt(xs: Array<i64>): void {
+    val n = xs.size
+    var i = n / 2 - 1
+    while i >= 0 {
+        siftDownInt(xs, i, n)
+        i = i - 1
+    }
+    var end = n - 1
+    while end > 0 {
+        val t = xs.get(0)
+        xs.set(0, xs.get(end))
+        xs.set(end, t)
+        siftDownInt(xs, 0, end)
+        end = end - 1
+    }
+}
+
+fun mergeRun(xs: Array<i64>, tmp: Array<i64>, lo: i64, mid: i64, hi: i64): void {
+    var i = lo
+    var j = mid
+    var k = lo
+    while i < mid && j < hi {
+        if xs.get(i) <= xs.get(j) {
+            tmp.set(k, xs.get(i))
+            i = i + 1
+        } else {
+            tmp.set(k, xs.get(j))
+            j = j + 1
+        }
+        k = k + 1
+    }
+    while i < mid { tmp.set(k, xs.get(i)); i = i + 1; k = k + 1 }
+    while j < hi { tmp.set(k, xs.get(j)); j = j + 1; k = k + 1 }
+    k = lo
+    while k < hi { xs.set(k, tmp.get(k)); k = k + 1 }
+}
+
+fun mergeSortRec(xs: Array<i64>, tmp: Array<i64>, lo: i64, hi: i64): void {
+    if hi - lo <= 1 { ret }
+    val mid = lo + (hi - lo) / 2
+    mergeSortRec(xs, tmp, lo, mid)
+    mergeSortRec(xs, tmp, mid, hi)
+    mergeRun(xs, tmp, lo, mid, hi)
+}
+
+pub fun mergeSortInt(xs: Array<i64>): void {
+    if xs.size <= 1 { ret }
+    val tmp = intArray(xs.size, 0)
+    mergeSortRec(xs, tmp, 0, xs.size)
+}
+
+pub fun quickSortInt(xs: Array<i64>): void {
+    if xs.size <= 1 { ret }
+    quickRec(xs, 0, xs.size)
+}
+
+fun quickRec(xs: Array<i64>, lo: i64, hi: i64): void {
+    if hi - lo <= 1 { ret }
+    val pivot = xs.get(lo + (hi - lo) / 2)
+    var i = lo
+    var j = hi - 1
+    while i <= j {
+        while i <= j && xs.get(i) < pivot { i = i + 1 }
+        while i <= j && xs.get(j) > pivot { j = j - 1 }
+        if i <= j {
+            val t = xs.get(i)
+            xs.set(i, xs.get(j))
+            xs.set(j, t)
+            i = i + 1
+            j = j - 1
+        }
+    }
+    quickRec(xs, lo, j + 1)
+    quickRec(xs, i, hi)
+}
+
+/// `Array<int>` is already sorted? (non-decreasing)
+pub fun isSortedInt(xs: Array<i64>): bool {
+    var i: i64 = 1
+    while i < xs.size {
+        if xs.get(i - 1) > xs.get(i) { ret false }
+        i = i + 1
+    }
+    ret true
+}
+
+/// Index of `target` in a sorted array, or -1.
+pub fun binarySearchInt(xs: Array<i64>, target: i64): i64 {
+    var lo: i64 = 0
+    var hi: i64 = xs.size
+    while lo < hi {
+        val mid = lo + (hi - lo) / 2
+        val v = xs.get(mid)
+        if v == target { ret mid }
+        if v < target { lo = mid + 1 } else { hi = mid }
+    }
+    ret -1
+}
+
+/// First index whose value is >= target.
+pub fun lowerBoundInt(xs: Array<i64>, target: i64): i64 {
+    var lo: i64 = 0
+    var hi: i64 = xs.size
+    while lo < hi {
+        val mid = lo + (hi - lo) / 2
+        if xs.get(mid) < target { lo = mid + 1 } else { hi = mid }
+    }
+    ret lo
+}
+
+/// First index whose value is > target.
+pub fun upperBoundInt(xs: Array<i64>, target: i64): i64 {
+    var lo: i64 = 0
+    var hi: i64 = xs.size
+    while lo < hi {
+        val mid = lo + (hi - lo) / 2
+        if xs.get(mid) <= target { lo = mid + 1 } else { hi = mid }
+    }
+    ret lo
+}
+
+// ---------------------------------------------------------------------------
+// Generic list sort with a comparator callback
+// ---------------------------------------------------------------------------
+
+/// Stable insertion sort driven by `cmp(a, b) < 0` meaning "a before b".
+pub fun sortListBy<T>(xs: List<T>, cmp: (T, T) -> i64): void {
+    var i: i64 = 1
+    while i < xs.size() {
+        val v = xs.get(i)
+        var j = i - 1
+        while j >= 0 && cmp(xs.get(j), v) > 0 {
+            xs.set(j + 1, xs.get(j))
+            j = j - 1
+        }
+        xs.set(j + 1, v)
+        i = i + 1
+    }
+}
+
+/// Binary search in a list sorted by `cmp`; returns -1 when absent.
+pub fun binarySearchListBy<T>(xs: List<T>, target: T, cmp: (T, T) -> i64): i64 {
+    var lo: i64 = 0
+    var hi: i64 = xs.size()
+    while lo < hi {
+        val mid = lo + (hi - lo) / 2
+        val c = cmp(xs.get(mid), target)
+        if c == 0 { ret mid }
+        if c < 0 { lo = mid + 1 } else { hi = mid }
+    }
+    ret -1
+}

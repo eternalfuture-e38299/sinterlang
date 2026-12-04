@@ -1,0 +1,7 @@
+module main
+import std
+import std.libc.string
+fun main(): void {
+    val s = libcReverse("x")
+    println(s.noSuchMember())
+}

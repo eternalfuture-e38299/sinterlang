@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Atomic 64-bit loads, stores and read-modify-write operations. GCC/Clang use
+// `__atomic_*` builtins; MSVC uses `Interlocked*`.
+module std.sync.atomic
+
+import std
+
+embed C {
+#include <stdint.h>
+#ifdef _WIN32
+#include <windows.h>
+int64_t sinter_atomic_load(int64_t* p) { return (int64_t)InterlockedCompareExchange64((LONG64*)p, 0, 0); }
+void sinter_atomic_store(int64_t* p, int64_t v) { InterlockedExchange64((LONG64*)p, (LONG64)v); }
+int64_t sinter_atomic_add(int64_t* p, int64_t v) { return (int64_t)InterlockedAdd64((LONG64*)p, (LONG64)v) - v; }
+int64_t sinter_atomic_sub(int64_t* p, int64_t v) { return (int64_t)InterlockedAdd64((LONG64*)p, -(LONG64)v) + v; }
+int64_t sinter_atomic_exchange(int64_t* p, int64_t v) { return (int64_t)InterlockedExchange64((LONG64*)p, (LONG64)v); }
+int64_t sinter_atomic_cas(int64_t* p, int64_t expected, int64_t desired) {
+    int64_t old = (int64_t)InterlockedCompareExchange64((LONG64*)p, (LONG64)desired, (LONG64)expected);
+    return old == expected ? 1 : 0;
+}
+#else
+int64_t sinter_atomic_load(int64_t* p) { return __atomic_load_n(p, __ATOMIC_SEQ_CST); }
+void sinter_atomic_store(int64_t* p, int64_t v) { __atomic_store_n(p, v, __ATOMIC_SEQ_CST); }
+int64_t sinter_atomic_add(int64_t* p, int64_t v) { return __atomic_fetch_add(p, v, __ATOMIC_SEQ_CST); }
+int64_t sinter_atomic_sub(int64_t* p, int64_t v) { return __atomic_fetch_sub(p, v, __ATOMIC_SEQ_CST); }
+int64_t sinter_atomic_exchange(int64_t* p, int64_t v) { return __atomic_exchange_n(p, v, __ATOMIC_SEQ_CST); }
+int64_t sinter_atomic_cas(int64_t* p, int64_t expected, int64_t desired) {
+    return __atomic_compare_exchange_n(p, &expected, desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 1 : 0;
+}
+#endif
+}
+
+bind C fun sinter_atomic_load(p: *i64): i64
+bind C fun sinter_atomic_store(p: *i64, v: i64): void
+bind C fun sinter_atomic_add(p: *i64, v: i64): i64
+bind C fun sinter_atomic_sub(p: *i64, v: i64): i64
+bind C fun sinter_atomic_exchange(p: *i64, v: i64): i64
+bind C fun sinter_atomic_cas(p: *i64, expected: i64, desired: i64): i64
+
+/// Sequentially consistent load.
+pub fun atomicLoad(p: *i64): i64 => sinter_atomic_load(p)
+/// Sequentially consistent store.
+pub fun atomicStore(p: *i64, value: i64): void => sinter_atomic_store(p, value)
+/// Add and return the previous value.
+pub fun atomicAdd(p: *i64, delta: i64): i64 => sinter_atomic_add(p, delta)
+/// Subtract and return the previous value.
+pub fun atomicSub(p: *i64, delta: i64): i64 => sinter_atomic_sub(p, delta)
+/// Exchange and return the previous value.
+pub fun atomicExchange(p: *i64, value: i64): i64 => sinter_atomic_exchange(p, value)
+/// Compare-and-swap; true when the previous value equalled `expected`.
+pub fun atomicCompareSwap(p: *i64, expected: i64, desired: i64): bool =>
+    sinter_atomic_cas(p, expected, desired) != 0
+
+/// Increment and return the new value.
+pub fun atomicIncrement(p: *i64): i64 => sinter_atomic_add(p, 1) + 1
+/// Decrement and return the new value.
+pub fun atomicDecrement(p: *i64): i64 => sinter_atomic_sub(p, 1) - 1

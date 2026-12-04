@@ -1,0 +1,7 @@
+module main
+import std
+import std.test.fuzz
+fun main(): void {
+    val r = FuzzRng(1)
+    println(r.noSuchMember())
+}

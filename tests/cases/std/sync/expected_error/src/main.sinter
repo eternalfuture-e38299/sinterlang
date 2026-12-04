@@ -1,0 +1,7 @@
+module main
+import std
+import std.sync.channel
+fun main(): void {
+    val ch = Channel(1)
+    println(ch.noSuchMember())
+}

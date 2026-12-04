@@ -1,0 +1,21 @@
+module case_std_iter_boundary
+import std
+import std.list
+import std.iter.iterator
+import std.iter.combinators
+
+fun main(): void {
+    val r = range(5, 5)
+    println(r.hasNext())
+    println(r.sum())
+    println(range(0, 10).take(0).toList().toString())
+    println(range(0, 3).skip(10).toList().toString())
+    println(range(10, 0).toList().toString())
+    println(rangeStep(0, 10, 3).toList().toString())
+
+    val xs = List<i64>()
+    println(listIter<i64>(xs).hasNext())
+    println(iterTake<i64>(xs, 3).toString())
+    println(iterSkip<i64>(xs, 3).toString())
+    println(iterSumI64(xs))
+}

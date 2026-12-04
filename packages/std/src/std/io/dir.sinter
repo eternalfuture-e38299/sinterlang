@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Directory iteration over `opendir`/`readdir`/`closedir`. POSIX only; the
+// Windows path is exposed as unsupported rather than returning fabricated
+// entries.
+module std.io.dir
+
+import std
+import std.list
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#ifndef _WIN32
+#include <dirent.h>
+#endif
+
+    typedef struct {
+#ifdef _WIN32
+        int done;
+#else
+        DIR* dir;
+#endif
+    } sinter_dir;
+
+    void* sinter_io_dir_open(sinter_string path) {
+#ifndef _WIN32
+        char* p = (char*)malloc((size_t)path.len + 1);
+        if (!p) return NULL;
+        if (path.len > 0) memcpy(p, path.data, (size_t)path.len);
+        p[path.len] = '\0';
+        DIR* d = opendir(p);
+        free(p);
+        if (!d) return NULL;
+        sinter_dir* h = (sinter_dir*)calloc(1, sizeof(sinter_dir));
+        if (!h) { closedir(d); return NULL; }
+        h->dir = d;
+        return h;
+#else
+        (void)path; errno = ENOSYS; return NULL;
+#endif
+    }
+
+    /* Next name, or "" at end. `.` and `..` are skipped. */
+    sinter_string sinter_io_dir_next(void* h) {
+#ifndef _WIN32
+        if (!h) return sinter_string_from_literal("", 0);
+        sinter_dir* d = (sinter_dir*)h;
+        if (!d->dir) return sinter_string_from_literal("", 0);
+        struct dirent* e;
+        while ((e = readdir(d->dir)) != NULL) {
+            if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+            return sinter_string_from_cstr(e->d_name);
+        }
+        return sinter_string_from_literal("", 0);
+#else
+        (void)h; return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    void sinter_io_dir_rewind(void* h) {
+#ifndef _WIN32
+        if (h && ((sinter_dir*)h)->dir) rewinddir(((sinter_dir*)h)->dir);
+#else
+        (void)h;
+#endif
+    }
+
+    void sinter_io_dir_close(void* h) {
+        if (!h) return;
+#ifndef _WIN32
+        sinter_dir* d = (sinter_dir*)h;
+        if (d->dir) closedir(d->dir);
+#endif
+        free(h);
+    }
+}
+
+bind C fun sinter_io_dir_open(path: str): ptr
+bind C fun sinter_io_dir_next(h: ptr): str
+bind C fun sinter_io_dir_rewind(h: ptr): void
+bind C fun sinter_io_dir_close(h: ptr): void
+
+/// Streaming directory iterator. `next()` returns "" at end of directory.
+pub class Dir {
+    var handle: ptr
+
+    Dir() { self.handle = null }
+    ~Dir() { self.close() }
+
+    pub fun open(path: str): bool {
+        self.close()
+        self.handle = sinter_io_dir_open(path)
+        ret self.handle != null
+    }
+
+    pub fun isOpen(): bool => self.handle != null
+    pub fun next(): str => sinter_io_dir_next(self.handle)
+    pub fun rewind(): void => sinter_io_dir_rewind(self.handle)
+
+    pub fun close(): void {
+        if self.handle != null { sinter_io_dir_close(self.handle) }
+        self.handle = null
+    }
+}
+
+/// All entry names in a directory (`.` and `..` excluded).
+pub fun dirList(path: str): List<str> {
+    val out = List<str>()
+    val d = Dir()
+    if !d.open(path) { ret out }
+    while true {
+        val name = d.next()
+        if name.length() == 0 { break }
+        out.add(name)
+    }
+    d.close()
+    ret out
+}

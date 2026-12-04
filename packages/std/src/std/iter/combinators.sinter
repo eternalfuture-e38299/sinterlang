@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: eager list combinators (iter.combinators)
+//
+// These mirror the iterator names but materialize a `List<T>` at the end, which
+// is what Sinter's value model makes cheap.  They complement the lazy adapters
+// in `std.iter.iterator` (`take` / `skip` / `chain`) and compose with them:
+//
+//     import std.iter.combinators
+//
+//     val xs = intListOf(1, 2, 3, 4)
+//     println(iterFilter<i64>(xs, fun (v: i64): bool => v % 2 == 0).toString())
+module std.iter.combinators
+
+import std
+import std.list
+
+/// Transform every element.
+pub fun iterMap<T, R>(xs: List<T>, f: (T) -> R): List<R> {
+    val out = List<R>()
+    var i: i64 = 0
+    while i < xs.size() {
+        out.add(f(xs.get(i)))
+        i = i + 1
+    }
+    ret out
+}
+
+/// Keep elements satisfying `pred`.
+pub fun iterFilter<T>(xs: List<T>, pred: (T) -> bool): List<T> {
+    val out = List<T>()
+    var i: i64 = 0
+    while i < xs.size() {
+        val v = xs.get(i)
+        if pred(v) { out.add(v) }
+        i = i + 1
+    }
+    ret out
+}
+
+/// Left fold.
+pub fun iterFold<T, R>(xs: List<T>, init: R, f: (R, T) -> R): R {
+    var acc = init
+    var i: i64 = 0
+    while i < xs.size() {
+        acc = f(acc, xs.get(i))
+        i = i + 1
+    }
+    ret acc
+}
+
+pub fun iterForEach<T>(xs: List<T>, f: (T) -> void): void {
+    var i: i64 = 0
+    while i < xs.size() {
+        f(xs.get(i))
+        i = i + 1
+    }
+}
+
+pub fun iterAny<T>(xs: List<T>, pred: (T) -> bool): bool {
+    var i: i64 = 0
+    while i < xs.size() {
+        if pred(xs.get(i)) { ret true }
+        i = i + 1
+    }
+    ret false
+}
+
+pub fun iterAll<T>(xs: List<T>, pred: (T) -> bool): bool {
+    var i: i64 = 0
+    while i < xs.size() {
+        if !pred(xs.get(i)) { ret false }
+        i = i + 1
+    }
+    ret true
+}
+
+pub fun iterNone<T>(xs: List<T>, pred: (T) -> bool): bool => !iterAny<T>(xs, pred)
+
+pub fun iterFindIndex<T>(xs: List<T>, pred: (T) -> bool): i64 {
+    var i: i64 = 0
+    while i < xs.size() {
+        if pred(xs.get(i)) { ret i }
+        i = i + 1
+    }
+    ret -1
+}
+
+pub fun iterFind<T>(xs: List<T>, pred: (T) -> bool): T {
+    val at = iterFindIndex<T>(xs, pred)
+    if at < 0 { ret xs.blank() }
+    ret xs.get(at)
+}
+
+pub fun iterTake<T>(xs: List<T>, n: i64): List<T> {
+    val out = List<T>()
+    var i: i64 = 0
+    while i < xs.size() && i < n {
+        out.add(xs.get(i))
+        i = i + 1
+    }
+    ret out
+}
+
+pub fun iterSkip<T>(xs: List<T>, n: i64): List<T> {
+    val out = List<T>()
+    var i: i64 = n
+    if i < 0 { i = 0 }
+    while i < xs.size() {
+        out.add(xs.get(i))
+        i = i + 1
+    }
+    ret out
+}
+
+/// Repeat each element `n` times.
+pub fun iterRepeatEach<T>(xs: List<T>, n: i64): List<T> {
+    val out = List<T>()
+    var i: i64 = 0
+    while i < xs.size() {
+        var k: i64 = 0
+        while k < n {
+            out.add(xs.get(i))
+            k = k + 1
+        }
+        i = i + 1
+    }
+    ret out
+}
+
+/// Concatenate list-of-lists.
+pub fun iterFlatten<T>(xs: List<List<T>>): List<T> {
+    val out = List<T>()
+    var i: i64 = 0
+    while i < xs.size() {
+        val inner = xs.get(i)
+        var j: i64 = 0
+        while j < inner.size() {
+            out.add(inner.get(j))
+            j = j + 1
+        }
+        i = i + 1
+    }
+    ret out
+}
+
+/// Sum an integer list (the common case; `iterFold` covers the rest).
+pub fun iterSumI64(xs: List<i64>): i64 {
+    var acc: i64 = 0
+    var i: i64 = 0
+    while i < xs.size() {
+        acc = acc + xs.get(i)
+        i = i + 1
+    }
+    ret acc
+}
+
+pub fun intListOf(a: i64, b: i64 = 0, c: i64 = 0, d: i64 = 0): List<i64> {
+    val out = List<i64>()
+    out.add(a)
+    out.add(b)
+    out.add(c)
+    out.add(d)
+    ret out
+}

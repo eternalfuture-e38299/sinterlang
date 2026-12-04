@@ -1,0 +1,28 @@
+module case_std_alloc_boundary
+import std
+import std.memory
+import std.alloc.allocator
+import std.alloc.rc
+import std.alloc.container
+
+fun main(): void {
+    val p = allocBytes(0)
+    println(isNull(p))
+    freeBytes(p)
+    val z = allocZero(0)
+    println(isNull(z))
+    freeBytes(z)
+
+    val u = Unique<i64>(0)
+    println(u.get())
+    println(u.take())
+    println(u.take())
+
+    val buf = RawBuffer()
+    println(buf.size())
+    println(buf.isEmpty())
+    println(buf.get(0))
+    buf.resize(0)
+    println(buf.toHex())
+    println(buf.view(0, 1) == null)
+}

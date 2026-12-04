@@ -1,0 +1,6 @@
+module case_std_collections_expected_error
+import std
+
+fun main(): void {
+    @compile_error("E_NOT_IMPLEMENTED: collections expected_error probe")
+}

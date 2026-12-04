@@ -1,0 +1,11 @@
+module main
+import std
+import std.time.zone
+import std.time.cron
+fun main(): void {
+    println(zoneYear(0, true))
+    println(zoneParse("bad", "%Y", true))
+    println(cronValid("not a cron"))
+    println(cronNext("not a cron", 0))
+    println(cronMatches("0 0 31 2 *", zoneMakeUtc(2026, 2, 1, 0, 0, 0)))
+}

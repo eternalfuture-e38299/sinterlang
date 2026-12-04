@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// zlib (RFC 1950) container with Adler-32, built on `std.binary`'s raw
+// DEFLATE. Only compression method 8 (deflate) is accepted.
+module std.archive.zlib
+
+import std
+import std.text
+import std.bytes
+import std.binary
+
+/// Adler-32 checksum.
+pub fun zlibAdler32(data: str): i64 {
+    var a: i64 = 1
+    var b: i64 = 0
+    var i: i64 = 0
+    while i < data.length() {
+        a = (a + data.at(i)) % 65521
+        b = (b + a) % 65521
+        i = i + 1
+    }
+    ret b * 65536 + a
+}
+
+fun zl32(s: str, pos: i64): i64 =>
+    s.at(pos) * 16777216 + s.at(pos + 1) * 65536 + s.at(pos + 2) * 256 + s.at(pos + 3)
+
+fun putBe32(sb: StringBuilder, v: i64): void {
+    sb.appendByte(((v / 16777216) % 256) as u8)
+    sb.appendByte(((v / 65536) % 256) as u8)
+    sb.appendByte(((v / 256) % 256) as u8)
+    sb.appendByte((v % 256) as u8)
+}
+
+/// Compress text into a zlib stream.
+pub fun zlibCompress(text: str): str {
+    val sb = StringBuilder()
+    sb.appendByte(120u8) // CMF: deflate, 32K window
+    sb.appendByte(156u8) // FLG: 0x9C, FLEVEL=2, check bits valid
+    val deflated = deflate(bytesOf(text))
+    sb.append(textOf(deflated))
+    putBe32(sb, zlibAdler32(text))
+    ret sb.toString()
+}
+
+/// Decompress a zlib stream. Throws `E_ZLIB` on malformed data or checksum
+/// mismatch.
+pub fun zlibDecompress(data: str): str {
+    if data.length() < 6 { throw "error[E_ZLIB]: truncated stream" }
+    val cmf = data.at(0)
+    val flg = data.at(1)
+    if cmf % 16 != 8 { throw "error[E_ZLIB]: unsupported compression method" }
+    val check = (cmf * 256 + flg) % 31
+    if check != 0 { throw "error[E_ZLIB]: bad header check" }
+    val body = textOf(inflate(bytesOf(data.substring(2, data.length() - 4))))
+    if zlibAdler32(body) != zl32(data, data.length() - 4) { throw "error[E_ZLIB]: Adler-32 mismatch" }
+    ret body
+}

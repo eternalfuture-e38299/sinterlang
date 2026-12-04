@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Monotonic and realtime clocks plus sleeping. POSIX uses `clock_gettime` /
+// `nanosleep`; Windows uses `QueryPerformanceCounter` and `Sleep`.
+module std.time.clock
+
+import std
+
+embed C {
+#include <stdint.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#include <errno.h>
+#include <unistd.h>
+#endif
+
+
+    int64_t sinter_clock_ns(int64_t which) {
+#ifdef _WIN32
+        if (which == 1) {
+            LARGE_INTEGER f, c;
+            QueryPerformanceFrequency(&f);
+            QueryPerformanceCounter(&c);
+            return (int64_t)((double)c.QuadPart * 1000000000.0 / (double)f.QuadPart);
+        }
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        uint64_t t = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+        return (int64_t)((t - 116444736000000000ULL) * 100);
+#else
+        clockid_t id = which == 1 ? CLOCK_MONOTONIC : (which == 2 ? CLOCK_PROCESS_CPUTIME_ID : (which == 3 ? CLOCK_THREAD_CPUTIME_ID : CLOCK_REALTIME));
+        struct timespec ts;
+        if (clock_gettime(id, &ts) != 0) return -1;
+        return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+#endif
+    }
+
+    int64_t sinter_clock_resolution_ns(int64_t which) {
+#ifdef _WIN32
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return f.QuadPart > 0 ? (int64_t)(1000000000.0 / (double)f.QuadPart) : 1;
+#else
+        clockid_t id = which == 1 ? CLOCK_MONOTONIC : CLOCK_REALTIME;
+        struct timespec ts;
+        if (clock_getres(id, &ts) != 0) return -1;
+        return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+#endif
+    }
+
+    void sinter_clock_sleep_ns(int64_t ns) {
+        if (ns <= 0) return;
+#ifdef _WIN32
+        /* Sleep has millisecond granularity; round up so the caller never
+           wakes early. */
+        int64_t ms = (ns + 999999) / 1000000;
+        Sleep((DWORD)ms);
+#else
+        struct timespec req;
+        req.tv_sec = ns / 1000000000LL;
+        req.tv_nsec = ns % 1000000000LL;
+        struct timespec rem;
+        while (nanosleep(&req, &rem) != 0 && errno == EINTR) req = rem;
+#endif
+    }
+}
+
+bind C fun sinter_clock_ns(which: i64): i64
+bind C fun sinter_clock_resolution_ns(which: i64): i64
+bind C fun sinter_clock_sleep_ns(ns: i64): void
+
+pub const CLOCK_REALTIME: i64 = 0
+pub const CLOCK_MONOTONIC: i64 = 1
+pub const CLOCK_PROCESS: i64 = 2
+pub const CLOCK_THREAD: i64 = 3
+
+/// Nanoseconds from the requested clock, or -1 on failure.
+pub fun clockNanos(which: i64): i64 => sinter_clock_ns(which)
+/// Realtime Unix nanoseconds.
+pub fun realtimeNanos(): i64 => sinter_clock_ns(CLOCK_REALTIME)
+/// Monotonic nanoseconds (not wall-clock).
+pub fun monotonicNanos(): i64 => sinter_clock_ns(CLOCK_MONOTONIC)
+pub fun processNanos(): i64 => sinter_clock_ns(CLOCK_PROCESS)
+pub fun threadNanos(): i64 => sinter_clock_ns(CLOCK_THREAD)
+/// Clock resolution in nanoseconds.
+pub fun clockResolution(which: i64): i64 => sinter_clock_resolution_ns(which)
+/// Sleep for a number of nanoseconds (interrupted sleeps resume).
+pub fun sleepNanos(ns: i64): void => sinter_clock_sleep_ns(ns)
+/// Sleep for milliseconds.
+pub fun sleepMillis(ms: i64): void => sinter_clock_sleep_ns(ms * 1000000)
+
+/// A monotonic stopwatch.
+pub class MonoClock {
+    var started: i64
+    var stopped: i64
+
+    MonoClock() {
+        self.started = monotonicNanos()
+        self.stopped = 0
+    }
+
+    pub fun restart(): void {
+        self.started = monotonicNanos()
+        self.stopped = 0
+    }
+
+    pub fun stop(): i64 {
+        self.stopped = monotonicNanos()
+        ret self.stopped - self.started
+    }
+
+    pub fun elapsedNanos(): i64 {
+        val end = self.stopped == 0 ? monotonicNanos() : self.stopped
+        ret end - self.started
+    }
+
+    pub fun elapsedMillis(): i64 => self.elapsedNanos() / 1000000
+}

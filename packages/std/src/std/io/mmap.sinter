@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Memory-mapped files. POSIX uses `open`/`fstat`/`mmap`; Windows support is
+// intentionally not emulated: `MappedFile.open` returns false and the module
+// documents the missing path (`E_NOT_IMPLEMENTED`).
+module std.io.mmap
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#ifndef _WIN32
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#endif
+
+    typedef struct {
+        int fd;
+        int64_t size;
+        void* ptr;
+        int writable;
+#ifdef _WIN32
+        int dummy;
+#endif
+    } sinter_mmap;
+
+    void* sinter_io_mmap_open(sinter_string path, int64_t writable) {
+#ifndef _WIN32
+        char* p = (char*)malloc((size_t)path.len + 1);
+        if (!p) return NULL;
+        if (path.len > 0) memcpy(p, path.data, (size_t)path.len);
+        p[path.len] = '\0';
+        int flags = writable ? O_RDWR : O_RDONLY;
+        int fd = open(p, flags);
+        free(p);
+        if (fd < 0) return NULL;
+        struct stat st;
+        if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return NULL; }
+        void* at = mmap(NULL, (size_t)st.st_size, writable ? (PROT_READ | PROT_WRITE) : PROT_READ, MAP_SHARED, fd, 0);
+        if (at == MAP_FAILED) { close(fd); return NULL; }
+        sinter_mmap* m = (sinter_mmap*)calloc(1, sizeof(sinter_mmap));
+        if (!m) { munmap(at, (size_t)st.st_size); close(fd); return NULL; }
+        m->fd = fd;
+        m->size = (int64_t)st.st_size;
+        m->ptr = at;
+        m->writable = (int)writable;
+        return m;
+#else
+        (void)path; (void)writable; errno = ENOSYS; return NULL;
+#endif
+    }
+
+    int64_t sinter_io_mmap_size(void* h) { return h ? ((sinter_mmap*)h)->size : -1; }
+    int64_t sinter_io_mmap_writable(void* h) { return h ? ((sinter_mmap*)h)->writable : 0; }
+
+    sinter_string sinter_io_mmap_read(void* h, int64_t offset, int64_t n) {
+        if (!h || offset < 0 || n <= 0) return sinter_string_from_literal("", 0);
+        sinter_mmap* m = (sinter_mmap*)h;
+        if (offset >= m->size) return sinter_string_from_literal("", 0);
+        if (offset + n > m->size) n = m->size - offset;
+        return sinter_string_from_buf((const char*)m->ptr + offset, n);
+    }
+
+    int64_t sinter_io_mmap_write(void* h, int64_t offset, sinter_string text) {
+        if (!h) return -1;
+        sinter_mmap* m = (sinter_mmap*)h;
+        if (!m->writable) { errno = EACCES; return -1; }
+        if (offset < 0 || offset + text.len > m->size) { errno = EINVAL; return -1; }
+        if (text.len > 0) memcpy((char*)m->ptr + offset, text.data, (size_t)text.len);
+        return text.len;
+    }
+
+    int64_t sinter_io_mmap_flush(void* h) {
+#ifndef _WIN32
+        if (!h) return -1;
+        sinter_mmap* m = (sinter_mmap*)h;
+        return msync(m->ptr, (size_t)m->size, MS_SYNC) == 0 ? 0 : -1;
+#else
+        (void)h; return -1;
+#endif
+    }
+
+    void sinter_io_mmap_close(void* h) {
+        if (!h) return;
+        sinter_mmap* m = (sinter_mmap*)h;
+#ifndef _WIN32
+        if (m->ptr && m->ptr != MAP_FAILED) munmap(m->ptr, (size_t)m->size);
+        if (m->fd >= 0) close(m->fd);
+#endif
+        free(m);
+    }
+}
+
+bind C fun sinter_io_mmap_open(path: str, writable: i64): ptr
+bind C fun sinter_io_mmap_size(h: ptr): i64
+bind C fun sinter_io_mmap_writable(h: ptr): i64
+bind C fun sinter_io_mmap_read(h: ptr, offset: i64, n: i64): str
+bind C fun sinter_io_mmap_write(h: ptr, offset: i64, text: str): i64
+bind C fun sinter_io_mmap_flush(h: ptr): i64
+bind C fun sinter_io_mmap_close(h: ptr): void
+
+/// A file mapped into the process address space.
+pub class MappedFile {
+    var handle: ptr
+
+    MappedFile() { self.handle = null }
+    ~MappedFile() { self.close() }
+
+    /// Map `path`; returns false when the file is empty, missing, or the
+    /// platform has no mmap support.
+    pub fun open(path: str, writable: bool): bool {
+        self.close()
+        self.handle = sinter_io_mmap_open(path, writable ? 1 : 0)
+        ret self.handle != null
+    }
+
+    pub fun isOpen(): bool => self.handle != null
+    pub fun size(): i64 => sinter_io_mmap_size(self.handle)
+    pub fun isWritable(): bool => sinter_io_mmap_writable(self.handle) != 0
+    pub fun read(offset: i64, n: i64): str => sinter_io_mmap_read(self.handle, offset, n)
+    pub fun writeAt(offset: i64, text: str): i64 => sinter_io_mmap_write(self.handle, offset, text)
+    pub fun flush(): bool => sinter_io_mmap_flush(self.handle) == 0
+
+    pub fun close(): void {
+        if self.handle != null { sinter_io_mmap_close(self.handle) }
+        self.handle = null
+    }
+}
+
+/// Map a whole file and return its text, or "" on failure.
+pub fun readMapped(path: str): str {
+    val m = MappedFile()
+    if !m.open(path, false) { ret "" }
+    val out = m.read(0, m.size())
+    m.close()
+    ret out
+}

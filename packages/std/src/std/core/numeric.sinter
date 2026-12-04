@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: scalar numeric helpers (core.numeric)
+//
+// Dependency-free integer and floating-point helpers that are useful across
+// containers and algorithms.  Everything is written against i64 / f64 so it
+// works identically on every supported target and needs no C runtime beyond
+// the compiler's own arithmetic.
+//
+//     import std.core.numeric
+//
+//     println(gcd64(84, 30))        // 6
+//     println(isqrt64(144))         // 12
+//     println(clampI64(15, 0, 9))   // 9
+module std.core.numeric
+
+import std
+import std.arrays
+
+/// Absolute value. `i64` has no positive counterpart for MIN, so MIN is
+/// returned unchanged instead of overflowing.
+pub fun absI64(v: i64): i64 {
+    if v == -9223372036854775807 - 1 { ret v }
+    if v < 0 { ret -v }
+    ret v
+}
+
+/// `|a - b|` without intermediate overflow for ordinary ranges.
+pub fun absDiffI64(a: i64, b: i64): i64 {
+    if a >= b { ret a - b }
+    ret b - a
+}
+
+/// -1, 0 or +1.
+pub fun signI64(v: i64): i64 {
+    if v < 0 { ret -1 }
+    if v > 0 { ret 1 }
+    ret 0
+}
+
+pub fun minI64(a: i64, b: i64): i64 => a < b ? a : b
+pub fun maxI64(a: i64, b: i64): i64 => a > b ? a : b
+pub fun minF64(a: f64, b: f64): f64 => a < b ? a : b
+pub fun maxF64(a: f64, b: f64): f64 => a > b ? a : b
+
+/// Clamp into the inclusive range [lo, hi].  If lo > hi the range is swapped.
+pub fun clampI64(v: i64, lo: i64, hi: i64): i64 {
+    var a = lo
+    var b = hi
+    if a > b {
+        val t = a
+        a = b
+        b = t
+    }
+    if v < a { ret a }
+    if v > b { ret b }
+    ret v
+}
+
+pub fun clampF64(v: f64, lo: f64, hi: f64): f64 {
+    if v < lo { ret lo }
+    if v > hi { ret hi }
+    ret v
+}
+
+/// Greatest common divisor; always non-negative.
+pub fun gcd64(a: i64, b: i64): i64 {
+    var x = absI64(a)
+    var y = absI64(b)
+    while y != 0 {
+        val t = x % y
+        x = y
+        y = t
+    }
+    ret x
+}
+
+/// Least common multiple; returns 0 when either argument is 0.
+pub fun lcm64(a: i64, b: i64): i64 {
+    if a == 0 || b == 0 { ret 0 }
+    ret absI64((a / gcd64(a, b)) * b)
+}
+
+/// Extended Euclidean algorithm packed as `(gcd << 32) | ...` would lose
+/// precision, so the three values travel through an `Array<i64>`
+/// `[g, x, y]` with `a*x + b*y == g`.
+pub fun gcdExtended(a: i64, b: i64): Array<i64> {
+    var oldR = a
+    var r = b
+    var oldS = 1
+    var s = 0
+    var oldT = 0
+    var t = 1
+    while r != 0 {
+        val q = oldR / r
+        val nr = oldR - q * r
+        oldR = r
+        r = nr
+        val ns = oldS - q * s
+        oldS = s
+        s = ns
+        val nt = oldT - q * t
+        oldT = t
+        t = nt
+    }
+    if oldR < 0 { ret intArrayOf(-oldR, -oldS, -oldT) }
+    ret intArrayOf(oldR, oldS, oldT)
+}
+
+/// Floor division (rounds toward negative infinity).
+pub fun divFloor(a: i64, b: i64): i64 {
+    if b == 0 { ret 0 }
+    val q = a / b
+    val r = a % b
+    if r != 0 && ((r < 0) != (b < 0)) { ret q - 1 }
+    ret q
+}
+
+/// Ceiling division (rounds toward positive infinity).
+pub fun divCeil(a: i64, b: i64): i64 {
+    if b == 0 { ret 0 }
+    val q = a / b
+    val r = a % b
+    if r != 0 && ((r < 0) == (b < 0)) { ret q + 1 }
+    ret q
+}
+
+/// Non-negative remainder.
+pub fun modFloor(a: i64, b: i64): i64 {
+    if b == 0 { ret 0 }
+    val r = a % b
+    if r < 0 { ret r + absI64(b) }
+    ret r
+}
+
+pub fun isEven(v: i64): bool => v % 2 == 0
+pub fun isOdd(v: i64): bool => v % 2 != 0
+
+/// Is `v` a power of two (1, 2, 4, ..., including 1 == 2^0)?
+pub fun isPowerOfTwo64(v: i64): bool => v > 0 && (v & (v - 1)) == 0
+
+/// Smallest power of two >= v, capped at 2^62 (returns 0 for v <= 0).
+pub fun nextPowerOfTwo64(v: i64): i64 {
+    if v <= 0 { ret 0 }
+    if v > 4611686018427387904 { ret 0 }
+    var x = v - 1
+    x = x | (x >> 1)
+    x = x | (x >> 2)
+    x = x | (x >> 4)
+    x = x | (x >> 8)
+    x = x | (x >> 16)
+    x = x | (x >> 32)
+    ret x + 1
+}
+
+/// Saturating addition.
+pub fun saturatingAdd(a: i64, b: i64): i64 {
+    val r = a + b
+    if b > 0 && r < a { ret 9223372036854775807 }
+    if b < 0 && r > a { ret -9223372036854775807 - 1 }
+    ret r
+}
+
+/// Saturating subtraction.
+pub fun saturatingSub(a: i64, b: i64): i64 {
+    val r = a - b
+    if b < 0 && r < a { ret 9223372036854775807 }
+    if b > 0 && r > a { ret -9223372036854775807 - 1 }
+    ret r
+}
+
+/// Saturating multiplication.
+pub fun saturatingMul(a: i64, b: i64): i64 {
+    if a == 0 || b == 0 { ret 0 }
+    val r = a * b
+    if a == -9223372036854775807 - 1 && b == -1 { ret 9223372036854775807 }
+    if r / b != a {
+        val aneg = a < 0
+        val bneg = b < 0
+        if aneg != bneg { ret -9223372036854775807 - 1 }
+        ret 9223372036854775807
+    }
+    ret r
+}
+
+/// Integer square root (floor).
+pub fun isqrt64(v: i64): i64 {
+    if v <= 0 { ret 0 }
+    var x = v
+    var y = (x + 1) / 2
+    while y < x {
+        x = y
+        y = (x + v / x) / 2
+    }
+    ret x
+}
+
+/// `base^exp` for non-negative exponents, modulo `mod` (mod > 0).
+pub fun powMod64(base: i64, exp: i64, mod: i64): i64 {
+    if mod <= 0 { ret 0 }
+    var b = modFloor(base, mod)
+    var e = exp
+    var acc = 1 % mod
+    while e > 0 {
+        if e % 2 == 1 { acc = (acc * b) % mod }
+        b = (b * b) % mod
+        e = e >> 1
+    }
+    ret acc
+}
+
+/// Linear interpolation; `t` is clamped to [0, 1].
+pub fun lerpF64(a: f64, b: f64, t: f64): f64 {
+    val u = clampF64(t, 0.0, 1.0)
+    ret a + (b - a) * u
+}
+
+/// Absolute / relative comparison with a tolerance.
+pub fun approxEqual(a: f64, b: f64, eps: f64): bool {
+    val d = a - b
+    val ad = d < 0.0 ? -d : d
+    if ad <= eps { ret true }
+    val aa = a < 0.0 ? -a : a
+    val ab = b < 0.0 ? -b : b
+    val scale = aa > ab ? aa : ab
+    ret ad <= eps * scale
+}
+
+/// Pack an (i64, i64) pair into one i64; useful for composite keys.
+pub fun packI32(hi: i64, lo: i64): i64 {
+    ret ((hi & 0xFFFFFFFF) << 32) | (lo & 0xFFFFFFFF)
+}
+
+pub fun unpackHighI32(packed: i64): i64 {
+    ret (packed >> 32) & 0xFFFFFFFF
+}
+
+pub fun unpackLowI32(packed: i64): i64 => packed & 0xFFFFFFFF

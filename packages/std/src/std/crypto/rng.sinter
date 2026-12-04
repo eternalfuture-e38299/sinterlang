@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Cryptographically secure random bytes from the OS. POSIX uses
+// `getrandom(2)` when available and falls back to `/dev/urandom`. Windows is
+// reported as unsupported instead of falling back to `rand()`.
+module std.crypto.rng
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#ifndef _WIN32
+#include <unistd.h>
+#include <fcntl.h>
+#if defined(__linux__)
+#include <sys/random.h>
+#endif
+#endif
+
+    static int64_t sinter_rng_fill(uint8_t* buf, int64_t n) {
+#ifndef _WIN32
+#if defined(__linux__)
+        int64_t done = 0;
+        while (done < n) {
+            ssize_t got = getrandom(buf + done, (size_t)(n - done), 0);
+            if (got < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            done += got;
+        }
+        if (done == n) return n;
+#endif
+        int fd = open("/dev/urandom", O_RDONLY);
+        if (fd < 0) return -1;
+        int64_t got_total = 0;
+        while (got_total < n) {
+            ssize_t got = read(fd, buf + got_total, (size_t)(n - got_total));
+            if (got < 0) { if (errno == EINTR) continue; break; }
+            if (got == 0) break;
+            got_total += got;
+        }
+        close(fd);
+        return got_total == n ? n : -1;
+#else
+        (void)buf; (void)n; errno = ENOSYS; return -1;
+#endif
+    }
+
+    sinter_string sinter_rng_bytes(int64_t n) {
+        if (n <= 0) return sinter_string_from_literal("", 0);
+        uint8_t* buf = (uint8_t*)malloc((size_t)n);
+        if (!buf) return sinter_string_from_literal("", 0);
+        if (sinter_rng_fill(buf, n) != n) { free(buf); return sinter_string_from_literal("", 0); }
+        sinter_string r = sinter_string_from_buf((const char*)buf, n);
+        free(buf);
+        return r;
+    }
+
+    int64_t sinter_rng_u64(int64_t* ok) {
+        uint8_t buf[8];
+        if (sinter_rng_fill(buf, 8) != 8) { *ok = 0; return 0; }
+        *ok = 1;
+        uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) v |= ((uint64_t)buf[i]) << (8 * i);
+        return (int64_t)v;
+    }
+
+    /* Uniform in [0, bound) using rejection sampling. */
+    int64_t sinter_rng_below(int64_t bound, int64_t* ok) {
+        *ok = 0;
+        if (bound <= 0) return 0;
+        uint64_t b = (uint64_t)bound;
+        uint64_t limit = UINT64_MAX - (UINT64_MAX % b);
+        for (;;) {
+            int64_t good = 0;
+            uint64_t v = (uint64_t)sinter_rng_u64(&good);
+            if (!good) return 0;
+            if (v < limit) { *ok = 1; return (int64_t)(v % b); }
+        }
+    }
+}
+
+bind C fun sinter_rng_bytes(n: i64): str
+bind C fun sinter_rng_u64(ok: *i64): i64
+bind C fun sinter_rng_below(bound: i64, ok: *i64): i64
+
+/// `n` cryptographically secure random bytes. Throws `E_CRYPTO_RNG` when the
+/// OS source is unavailable.
+pub fun randomBytes(n: i64): str {
+    if n < 0 { throw "error[E_CRYPTO_RNG]: negative length" }
+    if n == 0 { ret "" }
+    val out = sinter_rng_bytes(n)
+    if out.length() != n { throw "error[E_CRYPTO_RNG]: OS random source unavailable" }
+    ret out
+}
+
+/// Random 64-bit value as a signed integer (all bit patterns possible).
+pub fun randomU64(): i64 {
+    var ok: i64 = 0
+    val v = sinter_rng_u64(&ok)
+    if ok == 0 { throw "error[E_CRYPTO_RNG]: OS random source unavailable" }
+    ret v
+}
+
+/// Uniform integer in `[0, bound)`. Throws for a non-positive bound.
+pub fun randomBelow(bound: i64): i64 {
+    if bound <= 0 { throw "error[E_CRYPTO_RNG]: bound must be positive" }
+    var ok: i64 = 0
+    val v = sinter_rng_below(bound, &ok)
+    if ok == 0 { throw "error[E_CRYPTO_RNG]: OS random source unavailable" }
+    ret v
+}
+
+/// Lowercase hex string of `n` random bytes.
+pub fun randomHex(n: i64): str {
+    val raw = randomBytes(n)
+    val digits = "0123456789abcdef"
+    var out = ""
+    var i: i64 = 0
+    while i < raw.length() {
+        val b = raw.at(i)
+        out = out + digits.substring((b / 16) % 16, (b / 16) % 16 + 1)
+        out = out + digits.substring(b % 16, b % 16 + 1)
+        i = i + 1
+    }
+    ret out
+}

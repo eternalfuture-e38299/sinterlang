@@ -1,0 +1,29 @@
+module case_std_collections_bitset
+import std
+import std.collections.bitset
+
+fun main(): void {
+    val b = BitSet(8)
+    b.set(3)
+    b.set(7)
+    println(b.size())
+    println(b.count())
+    println(b.test(3))
+    println(b.test(4))
+    println(b.toString())
+    b.toggle(4)
+    println(b.count())
+    b.clearBit(3)
+    println(b.count())
+    val c = BitSet(8)
+    c.set(1)
+    c.set(7)
+    b.unionWith(c)
+    println(b.toString())
+    b.intersectWith(c)
+    println(b.toString())
+    b.complement()
+    println(b.toString())
+    println(b.nextSetBit(1))
+    println(b.isEmpty())
+}

@@ -224,6 +224,17 @@ else
     else
         note FAIL "cmake-import"; cat "$WORK/cmake-import.log" "$WORK/cimport/sinter.toml"; fail=$((fail+1))
     fi
+    # std-lite is a standalone package with no `std` dependency; build and run
+    # a tiny consumer to prove the shipped tree stays self-contained.
+    mkdir -p "$WORK/litecheck/src"
+    printf '[package]\nname = "litecheck"\nversion = "0.1.0"\nentry = "src/main.sinter"\n\n[dependencies]\nstd-lite = { version = "0.1.0", source = "path:%s/packages/std-lite" }\n' "$ROOT" > "$WORK/litecheck/sinter.toml"
+    printf '%s\n' 'module litecheck' 'import std.lite.core' 'fun main(): void {' '    println(maxI64(40, 42))' '}' > "$WORK/litecheck/src/main.sinter"
+    if ( cd "$WORK/litecheck" && "$SI" build --run -j 2 ) >"$WORK/litecheck.log" 2>&1 \
+        && grep -q '^42$' "$WORK/litecheck.log"; then
+        note PASS "std-lite build"; pass=$((pass+1))
+    else
+        note FAIL "std-lite build"; cat "$WORK/litecheck.log"; fail=$((fail+1))
+    fi
     if "$ROOT/src/sinterd/build/cmake/sinterd" --self-test >"$WORK/sinterd-test.log" 2>&1; then
         note PASS "sinterd self-test"; pass=$((pass+1))
     else

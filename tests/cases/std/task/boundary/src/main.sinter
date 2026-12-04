@@ -1,0 +1,10 @@
+module main
+import std
+import std.task.pool
+fun main(): void {
+    val p = TaskPool(0)
+    println(p.size())
+    p.shutdown()
+    p.shutdown()
+    println(p.isRunning())
+}

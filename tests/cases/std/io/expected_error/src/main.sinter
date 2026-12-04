@@ -1,0 +1,7 @@
+module main
+import std
+import std.io.pipe
+fun main(): void {
+    val p = Pipe()
+    println(p.noSuchMember())
+}

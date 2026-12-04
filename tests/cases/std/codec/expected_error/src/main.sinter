@@ -1,0 +1,7 @@
+module main
+import std
+import std.codec.xml
+fun main(): void {
+    val d = XmlDoc()
+    println(d.noSuchMember())
+}

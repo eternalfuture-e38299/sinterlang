@@ -1,0 +1,7 @@
+module main
+import std
+import std.text.regex
+fun main(): void {
+    val re = Regex("a")
+    println(re.noSuchMember())
+}

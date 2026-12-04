@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Protocol Buffers wire-format subset: varint, bool, length-delimited text/
+// bytes, fixed64 and fixed32 fields. Schema files, packed repeated fields and
+// groups are not implemented.
+module std.codec.protobuf
+
+import std
+import std.string
+import std.text
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+    sinter_string sinter_pb_varint(int64_t value) {
+        uint8_t buf[10];
+        uint64_t v = (uint64_t)value;
+        int n = 0;
+        while (v >= 128) { buf[n++] = (uint8_t)((v & 127u) | 128u); v >>= 7; }
+        buf[n++] = (uint8_t)v;
+        return sinter_string_from_buf((const char*)buf, n);
+    }
+
+    int64_t sinter_pb_read_varint(sinter_string data, int64_t pos, int64_t* consumed) {
+        uint64_t v = 0;
+        int shift = 0;
+        int64_t i = pos;
+        *consumed = 0;
+        while (i < data.len && shift < 70) {
+            uint8_t b = (uint8_t)data.data[i++];
+            v |= ((uint64_t)(b & 127u)) << shift;
+            if ((b & 128u) == 0) {
+                *consumed = i - pos;
+                return (int64_t)v;
+            }
+            shift += 7;
+        }
+        return 0;
+    }
+
+    void sinter_pb_put32(uint8_t* out, uint32_t v) {
+        out[0] = (uint8_t)v; out[1] = (uint8_t)(v >> 8);
+        out[2] = (uint8_t)(v >> 16); out[3] = (uint8_t)(v >> 24);
+    }
+    uint32_t sinter_pb_get32(const uint8_t* p) {
+        return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    }
+    uint64_t sinter_pb_get64(const uint8_t* p) {
+        uint64_t v = 0;
+        for (int i = 7; i >= 0; --i) v = (v << 8) | p[i];
+        return v;
+    }
+}
+
+bind C fun sinter_pb_varint(value: i64): str
+bind C fun sinter_pb_read_varint(data: str, pos: i64, consumed: *i64): i64
+
+pub const WIRE_VARINT: i64 = 0
+pub const WIRE_FIXED64: i64 = 1
+pub const WIRE_LENGTH: i64 = 2
+pub const WIRE_FIXED32: i64 = 5
+
+fun pbTag(field: i64, wire: i64): str => sinter_pb_varint((field * 8) + wire)
+
+pub class ProtobufWriter {
+    var out: StringBuilder
+
+    ProtobufWriter() { self.out = StringBuilder() }
+
+    pub fun fieldVarint(field: i64, value: i64): void {
+        self.out.append(pbTag(field, WIRE_VARINT))
+        self.out.append(sinter_pb_varint(value))
+    }
+
+    pub fun fieldBool(field: i64, value: bool): void {
+        self.out.append(pbTag(field, WIRE_VARINT))
+        self.out.append(sinter_pb_varint(value ? 1 : 0))
+    }
+
+    pub fun fieldText(field: i64, value: str): void {
+        self.out.append(pbTag(field, WIRE_LENGTH))
+        self.out.append(sinter_pb_varint(value.length()))
+        self.out.append(value)
+    }
+
+    pub fun fieldBytes(field: i64, value: str): void => self.fieldText(field, value)
+
+    pub fun fieldFixed32(field: i64, value: i64): void {
+        self.out.append(pbTag(field, WIRE_FIXED32))
+        val sb = StringBuilder()
+        var shift: i64 = 0
+        while shift < 32 { sb.appendByte(((value >> shift) % 256) as u8); shift = shift + 8 }
+        self.out.append(sb.toString())
+    }
+
+    pub fun fieldFixed64(field: i64, value: i64): void {
+        self.out.append(pbTag(field, WIRE_FIXED64))
+        var shift: i64 = 0
+        while shift < 64 { self.out.appendByte(((value >> shift) % 256) as u8); shift = shift + 8 }
+    }
+
+    pub fun bytes(): str => self.out.toString()
+    pub fun length(): i64 => self.out.length()
+}
+
+pub class ProtobufReader {
+    var data: str
+    var pos: i64
+    var error: str
+    var lastField: i64
+    var lastWire: i64
+
+    ProtobufReader(data: str) {
+        self.data = cloneText(data)
+        self.pos = 0
+        self.error = ""
+        self.lastField = 0
+        self.lastWire = 0
+    }
+
+    pub fun hasMore(): bool => self.pos < self.data.length()
+    pub fun errorText(): str => self.error
+    fun fail(msg: str): void { if self.error.length() == 0 { self.error = msg } }
+
+    fun readVarint(): i64 {
+        var consumed: i64 = 0
+        val v = sinter_pb_read_varint(self.data, self.pos, &consumed)
+        if consumed == 0 { self.fail("truncated varint"); ret 0 }
+        self.pos = self.pos + consumed
+        ret v
+    }
+
+    /// Advance to the next tag. Returns the field number, or -1 at end/error.
+    pub fun nextField(): i64 {
+        if !self.hasMore() { ret -1 }
+        val tag = self.readVarint()
+        if self.error.length() > 0 { ret -1 }
+        self.lastField = tag / 8
+        self.lastWire = tag % 8
+        if self.lastField <= 0 { self.fail("invalid field number"); ret -1 }
+        ret self.lastField
+    }
+
+    pub fun field(): i64 => self.lastField
+    pub fun wireType(): i64 => self.lastWire
+
+    pub fun readVarintValue(): i64 {
+        if self.lastWire != WIRE_VARINT { self.fail("expected varint field"); ret 0 }
+        ret self.readVarint()
+    }
+
+    pub fun readBoolValue(): bool => self.readVarintValue() != 0
+
+    fun readLength(): i64 {
+        val n = self.readVarint()
+        if n < 0 || self.pos + n > self.data.length() { self.fail("truncated length-delimited field"); ret 0 }
+        ret n
+    }
+
+    pub fun readTextValue(): str {
+        if self.lastWire != WIRE_LENGTH { self.fail("expected length-delimited field"); ret "" }
+        val n = self.readLength()
+        if self.error.length() > 0 { ret "" }
+        val s = self.data.substring(self.pos, self.pos + n)
+        self.pos = self.pos + n
+        ret s
+    }
+
+    pub fun readBytesValue(): str => self.readTextValue()
+
+    pub fun readFixed32Value(): i64 {
+        if self.lastWire != WIRE_FIXED32 { self.fail("expected fixed32 field"); ret 0 }
+        if self.pos + 4 > self.data.length() { self.fail("truncated fixed32"); ret 0 }
+        var v: i64 = 0
+        var shift: i64 = 0
+        while shift < 32 { v = v + self.data.at(self.pos) * (1 << shift); self.pos = self.pos + 1; shift = shift + 8 }
+        ret v
+    }
+
+    pub fun readFixed64Value(): i64 {
+        if self.lastWire != WIRE_FIXED64 { self.fail("expected fixed64 field"); ret 0 }
+        if self.pos + 8 > self.data.length() { self.fail("truncated fixed64"); ret 0 }
+        var v: i64 = 0
+        var shift: i64 = 0
+        while shift < 64 { v = v + self.data.at(self.pos) * (1 << shift); self.pos = self.pos + 1; shift = shift + 8 }
+        ret v
+    }
+
+    /// Skip the current field's payload.
+    pub fun skipField(): void {
+        if self.lastWire == WIRE_VARINT { self.readVarint(); ret }
+        if self.lastWire == WIRE_LENGTH {
+            val n = self.readLength()
+            if self.error.length() == 0 { self.pos = self.pos + n }
+            ret
+        }
+        if self.lastWire == WIRE_FIXED32 { self.pos = self.pos + 4; ret }
+        if self.lastWire == WIRE_FIXED64 { self.pos = self.pos + 8; ret }
+        self.fail("unsupported wire type " + self.lastWire)
+    }
+}

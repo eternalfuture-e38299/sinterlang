@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: graph algorithms (algo.graph)
+//
+// Dense adjacency-matrix graph (`Array<i64>`, row-major, 0 = no edge and a
+// positive value = edge weight).  The routines are intentionally independent of
+// any container trait so they work on plain arrays and are easy to verify.
+//
+//     import std.algo.graph
+//
+//     val g = IntGraph(4)
+//     g.addEdge(0, 1, 1); g.addEdge(1, 2, 1)
+//     println(g.bfs(0).toString())
+module std.algo.graph
+
+import std
+import std.arrays
+import std.list
+
+pub fun graphAddEdge(adj: Array<i64>, n: i64, a: i64, b: i64, weight: i64): void {
+    if a < 0 || b < 0 || a >= n || b >= n { ret }
+    adj.set(a * n + b, weight)
+}
+
+pub fun graphAddUndirected(adj: Array<i64>, n: i64, a: i64, b: i64, weight: i64): void {
+    graphAddEdge(adj, n, a, b, weight)
+    graphAddEdge(adj, n, b, a, weight)
+}
+
+/// Breadth-first traversal order starting at `start` (unreachable nodes omitted).
+pub fun bfsOrder(n: i64, adj: Array<i64>, start: i64): Array<i64> {
+    val out = List<i64>()
+    if start < 0 || start >= n { ret intArray(0, 0) }
+    val seen = intArray(n, 0)
+    val queue = intArray(n, 0)
+    var head: i64 = 0
+    var tail: i64 = 0
+    queue.set(tail, start)
+    tail = tail + 1
+    seen.set(start, 1)
+    while head < tail {
+        val v = queue.get(head)
+        head = head + 1
+        out.add(v)
+        var u: i64 = 0
+        while u < n {
+            if seen.get(u) == 0 && adj.get(v * n + u) > 0 {
+                seen.set(u, 1)
+                queue.set(tail, u)
+                tail = tail + 1
+            }
+            u = u + 1
+        }
+    }
+    ret listToIntArray(out)
+}
+
+fun dfsVisit(n: i64, adj: Array<i64>, v: i64, seen: Array<i64>, out: List<i64>): void {
+    seen.set(v, 1)
+    out.add(v)
+    var u: i64 = 0
+    while u < n {
+        if seen.get(u) == 0 && adj.get(v * n + u) > 0 {
+            dfsVisit(n, adj, u, seen, out)
+        }
+        u = u + 1
+    }
+}
+
+pub fun dfsOrder(n: i64, adj: Array<i64>, start: i64): Array<i64> {
+    val out = List<i64>()
+    if start < 0 || start >= n { ret intArray(0, 0) }
+    val seen = intArray(n, 0)
+    dfsVisit(n, adj, start, seen, out)
+    ret listToIntArray(out)
+}
+
+pub fun hasPath(n: i64, adj: Array<i64>, from: i64, to: i64): bool {
+    val order = bfsOrder(n, adj, from)
+    var i: i64 = 0
+    while i < order.size {
+        if order.get(i) == to { ret true }
+        i = i + 1
+    }
+    ret false
+}
+
+/// Component label per node (0-based labels, -1 isolated is not used: isolated
+/// nodes form their own component).
+pub fun connectedComponents(n: i64, adj: Array<i64>): Array<i64> {
+    val labels = intArray(n, -1)
+    var next: i64 = 0
+    var v: i64 = 0
+    while v < n {
+        if labels.get(v) < 0 {
+            val order = bfsOrder(n, adj, v)
+            var i: i64 = 0
+            while i < order.size {
+                labels.set(order.get(i), next)
+                i = i + 1
+            }
+            next = next + 1
+        }
+        v = v + 1
+    }
+    ret labels
+}
+
+/// Dijkstra from `start`; returns distances, with -1 for unreachable nodes.
+pub fun dijkstra(n: i64, adj: Array<i64>, start: i64): Array<i64> {
+    val dist = intArray(n, -1)
+    if start < 0 || start >= n { ret dist }
+    val done = intArray(n, 0)
+    dist.set(start, 0)
+    var iter: i64 = 0
+    while iter < n {
+        var best: i64 = -1
+        var v: i64 = 0
+        while v < n {
+            if done.get(v) == 0 && dist.get(v) >= 0 {
+                if best < 0 || dist.get(v) < dist.get(best) { best = v }
+            }
+            v = v + 1
+        }
+        if best < 0 { ret dist }
+        done.set(best, 1)
+        var u: i64 = 0
+        while u < n {
+            val w = adj.get(best * n + u)
+            if w > 0 && done.get(u) == 0 {
+                val cand = dist.get(best) + w
+                if dist.get(u) < 0 || cand < dist.get(u) { dist.set(u, cand) }
+            }
+            u = u + 1
+        }
+        iter = iter + 1
+    }
+    ret dist
+}
+
+/// Kahn topological order.  Returns an empty array when the graph has a cycle.
+pub fun topologicalSort(n: i64, adj: Array<i64>): Array<i64> {
+    val indeg = intArray(n, 0)
+    var a: i64 = 0
+    while a < n {
+        var b: i64 = 0
+        while b < n {
+            if adj.get(a * n + b) > 0 { indeg.set(b, indeg.get(b) + 1) }
+            b = b + 1
+        }
+        a = a + 1
+    }
+    val queue = intArray(n, 0)
+    var head: i64 = 0
+    var tail: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        if indeg.get(i) == 0 { queue.set(tail, i); tail = tail + 1 }
+        i = i + 1
+    }
+    val out = List<i64>()
+    while head < tail {
+        val v = queue.get(head)
+        head = head + 1
+        out.add(v)
+        var u: i64 = 0
+        while u < n {
+            if adj.get(v * n + u) > 0 {
+                indeg.set(u, indeg.get(u) - 1)
+                if indeg.get(u) == 0 { queue.set(tail, u); tail = tail + 1 }
+            }
+            u = u + 1
+        }
+    }
+    if out.size() != n { ret intArray(0, 0) }
+    ret listToIntArray(out)
+}
+
+pub fun listToIntArray(xs: List<i64>): Array<i64> {
+    val arr = intArray(xs.size(), 0)
+    var i: i64 = 0
+    while i < xs.size() {
+        arr.set(i, xs.get(i))
+        i = i + 1
+    }
+    ret arr
+}
+
+/// Convenience graph object owning its adjacency matrix.
+pub class IntGraph : Any {
+    var n: i64
+    var adj: Array<i64>
+
+    IntGraph(n: i64) {
+        self.n = n < 0 ? 0 : n
+        self.adj = intArray(self.n * self.n, 0)
+    }
+
+    pub fun addEdge(a: i64, b: i64, weight: i64 = 1): void =>
+        graphAddEdge(self.adj, self.n, a, b, weight)
+
+    pub fun addUndirected(a: i64, b: i64, weight: i64 = 1): void =>
+        graphAddUndirected(self.adj, self.n, a, b, weight)
+
+    pub fun bfs(start: i64): Array<i64> => bfsOrder(self.n, self.adj, start)
+    pub fun dfs(start: i64): Array<i64> => dfsOrder(self.n, self.adj, start)
+    pub fun distances(start: i64): Array<i64> => dijkstra(self.n, self.adj, start)
+    pub fun components(): Array<i64> => connectedComponents(self.n, self.adj)
+    pub fun topo(): Array<i64> => topologicalSort(self.n, self.adj)
+    pub fun pathExists(from: i64, to: i64): bool => hasPath(self.n, self.adj, from, to)
+}

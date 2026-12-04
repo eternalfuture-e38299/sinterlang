@@ -1,0 +1,24 @@
+module case_std_collections_binaryheap
+import std
+import std.collections.binaryheap
+
+fun main(): void {
+    val h = BinaryHeap<i64>()
+    h.push(3)
+    h.push(9)
+    h.push(1)
+    h.push(7)
+    println(h.size())
+    println(h.peek())
+    println(h.pop())
+    println(h.pop())
+    println(h.size())
+    println(h.drainSorted().toString())
+
+    val min = BinaryHeap<i64>(false)
+    min.push(3)
+    min.push(9)
+    min.push(1)
+    println(min.pop())
+    println(min.pop())
+}

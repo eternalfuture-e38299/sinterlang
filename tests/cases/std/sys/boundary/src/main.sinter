@@ -1,0 +1,15 @@
+module main
+import std
+import std.sys.posix
+import std.sys.epoll
+import std.sys.kqueue
+fun main(): void {
+    println(sysconf(-1))
+    println(unameSysname())
+    val ep = Epoll()
+    println(ep.wait(0))
+    ep.free()
+    val kq = Kqueue()
+    println(kq.isAvailable())
+    kq.free()
+}

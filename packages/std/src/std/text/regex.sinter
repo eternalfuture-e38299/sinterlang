@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// POSIX regular expressions (`regcomp`/`regexec`). Extended syntax is used,
+// with up to 32 capture groups. The implementation is a real matcher provided
+// by the platform libc; no pattern parsing is emulated.
+//
+//     import std.text.regex
+//
+//     val re = Regex("(a+)(b)")
+//     if re.isMatch("xaabz") {
+//         println(re.group(0))   // aab
+//         println(re.group(1))   // aa
+//     }
+module std.text.regex
+
+import std
+import std.list
+
+embed C {
+#include <regex.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define SINTER_RX_GROUPS 32
+
+    typedef struct {
+        regex_t re;
+        int valid;
+        int matched;
+        sinter_string groups[SINTER_RX_GROUPS];
+        int group_count;
+        char error[256];
+    } sinter_rx;
+
+    static void sinter_rx_clear_groups(sinter_rx* rx) {
+        if (!rx) return;
+        for (int i = 0; i < SINTER_RX_GROUPS; ++i) {
+            if (rx->groups[i].data) { sinter_string_free(rx->groups[i]); }
+            rx->groups[i] = sinter_string_from_literal("", 0);
+        }
+        rx->matched = 0;
+    }
+
+    void* sinter_rx_create(sinter_string pattern) {
+        sinter_rx* rx = (sinter_rx*)calloc(1, sizeof(sinter_rx));
+        if (!rx) return NULL;
+        char* p = (char*)malloc((size_t)pattern.len + 1);
+        if (!p) { free(rx); return NULL; }
+        if (pattern.len > 0) memcpy(p, pattern.data, (size_t)pattern.len);
+        p[pattern.len] = '\0';
+        int rc = regcomp(&rx->re, p, REG_EXTENDED);
+        free(p);
+        if (rc != 0) {
+            regerror(rc, &rx->re, rx->error, sizeof(rx->error));
+            rx->valid = 0;
+            return rx;
+        }
+        rx->valid = 1;
+        rx->group_count = (int)rx->re.re_nsub + 1;
+        if (rx->group_count > SINTER_RX_GROUPS) rx->group_count = SINTER_RX_GROUPS;
+        for (int i = 0; i < SINTER_RX_GROUPS; ++i) rx->groups[i] = sinter_string_from_literal("", 0);
+        return (void*)rx;
+    }
+
+    void sinter_rx_free_handle(void* handle) {
+        sinter_rx* rx = (sinter_rx*)handle;
+        if (!rx) return;
+        sinter_rx_clear_groups(rx);
+        if (rx->valid) regfree(&rx->re);
+        free(rx);
+    }
+
+    sinter_string sinter_rx_error(void* handle) {
+        sinter_rx* rx = (sinter_rx*)handle;
+        if (!rx || rx->valid) return sinter_string_from_literal("", 0);
+        return sinter_string_from_cstr(rx->error);
+    }
+
+    /* Execute at byte offset `start`. Returns the absolute end offset of the
+       whole match, -1 when there is no match. Capture groups are stored in
+       the handle; text is copied so offsets are always absolute. */
+    int64_t sinter_rx_exec(void* handle, sinter_string text, int64_t start) {
+        sinter_rx* rx = (sinter_rx*)handle;
+        if (!rx || !rx->valid) return -1;
+        sinter_rx_clear_groups(rx);
+        if (start < 0 || start > text.len) return -1;
+        char* tmp = (char*)malloc((size_t)text.len + 1);
+        if (!tmp) return -1;
+        if (text.len > 0) memcpy(tmp, text.data, (size_t)text.len);
+        tmp[text.len] = '\0';
+        regmatch_t m[SINTER_RX_GROUPS];
+        int rc = regexec(&rx->re, tmp + start, SINTER_RX_GROUPS, m, 0);
+        if (rc != 0) { free(tmp); return -1; }
+        rx->matched = 1;
+        for (int i = 0; i < SINTER_RX_GROUPS; ++i) {
+            if (i >= rx->group_count || m[i].rm_so < 0) {
+                rx->groups[i] = sinter_string_from_literal("", 0);
+            } else {
+                int64_t a = start + (int64_t)m[i].rm_so;
+                int64_t b = start + (int64_t)m[i].rm_eo;
+                rx->groups[i] = sinter_string_from_buf(tmp + a, b - a);
+            }
+        }
+        int64_t end = start + (int64_t)m[0].rm_eo;
+        free(tmp);
+        return end;
+    }
+
+    int64_t sinter_rx_group_count(void* handle) {
+        sinter_rx* rx = (sinter_rx*)handle;
+        return rx ? (int64_t)rx->group_count : 0;
+    }
+
+    sinter_string sinter_rx_group(void* handle, int64_t i) {
+        sinter_rx* rx = (sinter_rx*)handle;
+        if (!rx || !rx->matched || i < 0 || i >= SINTER_RX_GROUPS) {
+            return sinter_string_from_literal("", 0);
+        }
+        return sinter_string_clone(rx->groups[i]);
+    }
+
+    /* Literal replacement of every non-overlapping match. */
+    sinter_string sinter_rx_replace(void* handle, sinter_string text, sinter_string repl) {
+        sinter_rx* rx = (sinter_rx*)handle;
+        if (!rx || !rx->valid) return sinter_string_clone(text);
+        int64_t cap = text.len + 32;
+        char* out = (char*)malloc((size_t)cap);
+        if (!out) return sinter_string_clone(text);
+        int64_t n = 0, pos = 0;
+        while (pos <= text.len) {
+            int64_t end = sinter_rx_exec(rx, text, pos);
+            if (end < 0) break;
+            /* Derive the absolute start with a local match array. */
+            char* tmp = (char*)malloc((size_t)text.len + 1);
+            if (!tmp) break;
+            if (text.len > 0) memcpy(tmp, text.data, (size_t)text.len);
+            tmp[text.len] = '\0';
+            regmatch_t mm;
+            if (regexec(&rx->re, tmp + pos, 1, &mm, 0) != 0) { free(tmp); break; }
+            int64_t a = pos + (int64_t)mm.rm_so;
+            int64_t b = pos + (int64_t)mm.rm_eo;
+            free(tmp);
+            int64_t need = n + (a - pos) + repl.len + 2;
+            if (need > cap) {
+                while (cap < need) cap *= 2;
+                char* np = (char*)realloc(out, (size_t)cap);
+                if (!np) { free(out); return sinter_string_clone(text); }
+                out = np;
+            }
+            if (a > pos) { memcpy(out + n, text.data + pos, (size_t)(a - pos)); n += a - pos; }
+            if (repl.len > 0) { memcpy(out + n, repl.data, (size_t)repl.len); n += repl.len; }
+            if (b == a) {
+                if (a >= text.len) { pos = a; break; }
+                out[n++] = text.data[a];
+                pos = a + 1;
+            } else {
+                pos = b;
+            }
+        }
+        if (pos < text.len) {
+            int64_t need = n + (text.len - pos) + 1;
+            if (need > cap) { cap = need; out = (char*)realloc(out, (size_t)cap); }
+            if (out) { memcpy(out + n, text.data + pos, (size_t)(text.len - pos)); n += text.len - pos; }
+        }
+        sinter_string r = out ? sinter_string_from_buf(out, n) : sinter_string_clone(text);
+        free(out);
+        return r;
+    }
+}
+
+bind C fun sinter_rx_create(pattern: str): ptr
+bind C fun sinter_rx_free_handle(rx: ptr): void
+bind C fun sinter_rx_error(rx: ptr): str
+bind C fun sinter_rx_exec(rx: ptr, text: str, start: i64): i64
+bind C fun sinter_rx_group_count(rx: ptr): i64
+bind C fun sinter_rx_group(rx: ptr, i: i64): str
+bind C fun sinter_rx_replace(rx: ptr, text: str, repl: str): str
+
+/// A compiled POSIX extended regular expression.
+pub class Regex {
+    var handle: ptr
+
+    Regex(pattern: str) {
+        self.handle = sinter_rx_create(pattern)
+        if self.handle == null {
+            throw "error[E_REGEX_COMPILE]: out of memory"
+        }
+        val err = sinter_rx_error(self.handle)
+        if err.length() > 0 {
+            sinter_rx_free_handle(self.handle)
+            self.handle = null
+            val msg = "error[E_REGEX_COMPILE]: " + err
+            throw msg
+        }
+    }
+
+    ~Regex() {
+        if self.handle != null { sinter_rx_free_handle(self.handle) }
+    }
+
+    /// Match at or after a byte offset; returns the absolute end offset or -1.
+    pub fun execFrom(text: str, start: i64): i64 => sinter_rx_exec(self.handle, text, start)
+
+    pub fun groupCount(): i64 => sinter_rx_group_count(self.handle)
+
+    /// Capture group text; group 0 is the whole match.
+    pub fun group(i: i64): str => sinter_rx_group(self.handle, i)
+
+    pub fun isMatch(text: str): bool => sinter_rx_exec(self.handle, text, 0) >= 0
+
+    /// First match, or "" when there is no match.
+    pub fun find(text: str): str {
+        if sinter_rx_exec(self.handle, text, 0) < 0 { ret "" }
+        ret sinter_rx_group(self.handle, 0)
+    }
+
+    /// All non-overlapping matches. Zero-length matches advance by one byte.
+    pub fun findAll(text: str): List<str> {
+        val out = List<str>()
+        var pos: i64 = 0
+        while pos <= text.length() {
+            val end = sinter_rx_exec(self.handle, text, pos)
+            if end < 0 { break }
+            out.add(sinter_rx_group(self.handle, 0))
+            if end == pos {
+                if pos >= text.length() { break }
+                pos = pos + 1
+            } else {
+                pos = end
+            }
+        }
+        ret out
+    }
+
+    /// Replace every match with literal `repl` text.
+    pub fun replace(text: str, repl: str): str => sinter_rx_replace(self.handle, text, repl)
+}
+
+/// One-shot match test.
+pub fun regexMatches(pattern: str, text: str): bool {
+    val re = Regex(pattern)
+    ret re.isMatch(text)
+}

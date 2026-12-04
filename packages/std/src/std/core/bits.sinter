@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: 64-bit bit manipulation (core.bits)
+//
+// Pure scalar helpers plus a handful of `embed C` intrinsics.  The C functions
+// are `static inline` and prefixed `sinter_core_bits_` so they never collide
+// with `std.bitset`.
+//
+//     import std.core.bits
+//
+//     println(popcount64(0xF0F0u64))          // 8
+//     println(countTrailingZeros64(8u64))     // 3
+//     println(rotateLeft64(1u64, 4))          // 16
+module std.core.bits
+
+embed C {
+    #include <stdint.h>
+
+    int64_t sinter_core_bits_popcount(uint64_t v) {
+#if defined(__GNUC__) || defined(__clang__)
+        return (int64_t)__builtin_popcountll(v);
+#else
+        int64_t n = 0;
+        while (v) { v &= v - 1; ++n; }
+        return n;
+#endif
+    }
+
+    int64_t sinter_core_bits_clz(uint64_t v) {
+        if (!v) return 64;
+#if defined(__GNUC__) || defined(__clang__)
+        return (int64_t)__builtin_clzll(v);
+#else
+        int64_t n = 0;
+        while (!(v & 0x8000000000000000ULL)) { v <<= 1; ++n; }
+        return n;
+#endif
+    }
+
+    int64_t sinter_core_bits_ctz(uint64_t v) {
+        if (!v) return 64;
+#if defined(__GNUC__) || defined(__clang__)
+        return (int64_t)__builtin_ctzll(v);
+#else
+        int64_t n = 0;
+        while (!(v & 1)) { v >>= 1; ++n; }
+        return n;
+#endif
+    }
+
+    uint64_t sinter_core_bits_rotl(uint64_t v, int64_t r) {
+        int64_t k = r & 63;
+        if (k == 0) return v;
+        return (v << k) | (v >> (64 - k));
+    }
+
+    uint64_t sinter_core_bits_rotr(uint64_t v, int64_t r) {
+        int64_t k = r & 63;
+        if (k == 0) return v;
+        return (v >> k) | (v << (64 - k));
+    }
+
+    uint64_t sinter_core_bits_bswap64(uint64_t v) {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_bswap64(v);
+#else
+        return ((v & 0xFFULL) << 56) | ((v & 0xFF00ULL) << 40) |
+               ((v & 0xFF0000ULL) << 24) | ((v & 0xFF000000ULL) << 8) |
+               ((v >> 8) & 0xFF000000ULL) | ((v >> 24) & 0xFF0000ULL) |
+               ((v >> 40) & 0xFF00ULL) | ((v >> 56) & 0xFFULL);
+#endif
+    }
+
+    uint64_t sinter_core_bits_reverse(uint64_t v) {
+        v = ((v >> 1) & 0x5555555555555555ULL) | ((v & 0x5555555555555555ULL) << 1);
+        v = ((v >> 2) & 0x3333333333333333ULL) | ((v & 0x3333333333333333ULL) << 2);
+        v = ((v >> 4) & 0x0F0F0F0F0F0F0F0FULL) | ((v & 0x0F0F0F0F0F0F0F0FULL) << 4);
+        v = ((v >> 8) & 0x00FF00FF00FF00FFULL) | ((v & 0x00FF00FF00FF00FFULL) << 8);
+        v = ((v >> 16) & 0x0000FFFF0000FFFFULL) | ((v & 0x0000FFFF0000FFFFULL) << 16);
+        return (v >> 32) | (v << 32);
+    }
+}
+
+bind C fun sinter_core_bits_popcount(v: u64): i64
+bind C fun sinter_core_bits_clz(v: u64): i64
+bind C fun sinter_core_bits_ctz(v: u64): i64
+bind C fun sinter_core_bits_rotl(v: u64, r: i64): u64
+bind C fun sinter_core_bits_rotr(v: u64, r: i64): u64
+bind C fun sinter_core_bits_bswap64(v: u64): u64
+bind C fun sinter_core_bits_reverse(v: u64): u64
+
+pub fun popcount64(v: u64): i64 => sinter_core_bits_popcount(v)
+
+/// Number of leading zero bits; 64 for zero.
+pub fun countLeadingZeros64(v: u64): i64 => sinter_core_bits_clz(v)
+
+/// Number of trailing zero bits; 64 for zero.
+pub fun countTrailingZeros64(v: u64): i64 => sinter_core_bits_ctz(v)
+
+/// Rotate left by `r` bits (`r` wraps modulo 64).
+pub fun rotateLeft64(v: u64, r: i64): u64 => sinter_core_bits_rotl(v, r)
+
+/// Rotate right by `r` bits (`r` wraps modulo 64).
+pub fun rotateRight64(v: u64, r: i64): u64 => sinter_core_bits_rotr(v, r)
+
+/// Reverse the byte order of a 64-bit word.
+pub fun byteSwap64(v: u64): u64 => sinter_core_bits_bswap64(v)
+
+/// Reverse the bit order of a 64-bit word.
+pub fun reverseBits64(v: u64): u64 => sinter_core_bits_reverse(v)
+
+pub fun isPowerOfTwo64(v: u64): bool => v != 0u64 && (v & (v - 1u64)) == 0u64
+
+/// Smallest power of two >= v; 0 when v == 0 or the result would overflow.
+pub fun nextPowerOfTwo64(v: u64): u64 {
+    if v == 0u64 { ret 0u64 }
+    if v > 9223372036854775807u64 { ret 0u64 }
+    var x = v - 1u64
+    x = x | (x >> 1u64)
+    x = x | (x >> 2u64)
+    x = x | (x >> 4u64)
+    x = x | (x >> 8u64)
+    x = x | (x >> 16u64)
+    x = x | (x >> 32u64)
+    ret x + 1u64
+}
+
+pub fun setBit64(v: u64, i: i64): u64 {
+    if i < 0 || i >= 64 { ret v }
+    ret v | ((1u64 << i) as u64)
+}
+
+pub fun clearBit64(v: u64, i: i64): u64 {
+    if i < 0 || i >= 64 { ret v }
+    ret v & ~((1u64 << i) as u64)
+}
+
+pub fun toggleBit64(v: u64, i: i64): u64 {
+    if i < 0 || i >= 64 { ret v }
+    ret v ^ ((1u64 << i) as u64)
+}
+
+pub fun testBit64(v: u64, i: i64): bool {
+    if i < 0 || i >= 64 { ret false }
+    ret (v & ((1u64 << i) as u64)) != 0u64
+}
+
+/// Low `n` bits set (n clamped to [0, 64]).
+pub fun maskLow64(n: i64): u64 {
+    if n <= 0 { ret 0u64 }
+    if n >= 64 { ret 0xFFFFFFFFFFFFFFFFu64 }
+    ret ((1u64 << n) - 1u64) as u64
+}
+
+/// High `n` bits set (n clamped to [0, 64]).
+pub fun maskHigh64(n: i64): u64 {
+    if n <= 0 { ret 0u64 }
+    if n >= 64 { ret 0xFFFFFFFFFFFFFFFFu64 }
+    ret ~maskLow64(64 - n)
+}
+
+/// Parity of the population count (true for an odd number of set bits).
+pub fun parity64(v: u64): bool => (popcount64(v) & 1) != 0
+
+/// Index of the highest set bit (0-based), or -1 for zero.
+pub fun highestBit64(v: u64): i64 {
+    if v == 0u64 { ret -1 }
+    ret 63 - countLeadingZeros64(v)
+}
+
+/// Index of the lowest set bit (0-based), or -1 for zero.
+pub fun lowestBit64(v: u64): i64 {
+    if v == 0u64 { ret -1 }
+    ret countTrailingZeros64(v)
+}
+
+/// Isolate the lowest set bit (`v & -v`).
+pub fun isolateLowestBit64(v: u64): u64 => v & (0u64 - v)

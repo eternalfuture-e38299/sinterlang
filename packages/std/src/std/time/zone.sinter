@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Calendar/timezone helpers over the C library: broken-down time, `strftime`
+// formatting, `strptime` parsing and UTC/local offsets.
+module std.time.zone
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+extern char* strptime(const char*, const char*, struct tm*);
+
+    int64_t sinter_zone_field(int64_t epoch, int64_t which, int64_t utc) {
+        time_t t = (time_t)epoch;
+        struct tm out;
+#ifdef _WIN32
+        if (utc) gmtime_s(&out, &t); else localtime_s(&out, &t);
+#else
+        if (utc) gmtime_r(&t, &out); else localtime_r(&t, &out);
+#endif
+        if (which == 0) return (int64_t)out.tm_year + 1900;
+        if (which == 1) return (int64_t)out.tm_mon + 1;
+        if (which == 2) return (int64_t)out.tm_mday;
+        if (which == 3) return (int64_t)out.tm_hour;
+        if (which == 4) return (int64_t)out.tm_min;
+        if (which == 5) return (int64_t)out.tm_sec;
+        if (which == 6) return (int64_t)out.tm_wday;
+        if (which == 7) return (int64_t)out.tm_yday;
+        return 0;
+    }
+
+    /* Build an epoch from UTC fields (bypasses local timezone). */
+    int64_t sinter_zone_make_utc(int64_t year, int64_t month, int64_t day,
+                                 int64_t hour, int64_t minute, int64_t second) {
+        struct tm t;
+        memset(&t, 0, sizeof(t));
+        t.tm_year = (int)year - 1900;
+        t.tm_mon = (int)month - 1;
+        t.tm_mday = (int)day;
+        t.tm_hour = (int)hour;
+        t.tm_min = (int)minute;
+        t.tm_sec = (int)second;
+#ifdef _WIN32
+        return (int64_t)_mkgmtime(&t);
+#else
+        extern time_t timegm(struct tm*);
+        return (int64_t)timegm(&t);
+#endif
+    }
+
+    /* Build an epoch from local fields using mktime. */
+    int64_t sinter_zone_make_local(int64_t year, int64_t month, int64_t day,
+                                   int64_t hour, int64_t minute, int64_t second) {
+        struct tm t;
+        memset(&t, 0, sizeof(t));
+        t.tm_year = (int)year - 1900;
+        t.tm_mon = (int)month - 1;
+        t.tm_mday = (int)day;
+        t.tm_hour = (int)hour;
+        t.tm_min = (int)minute;
+        t.tm_sec = (int)second;
+        t.tm_isdst = -1;
+        return (int64_t)mktime(&t);
+    }
+
+    sinter_string sinter_zone_format(int64_t epoch, sinter_string fmt, int64_t utc) {
+        time_t t = (time_t)epoch;
+        struct tm out;
+#ifdef _WIN32
+        if (utc) gmtime_s(&out, &t); else localtime_s(&out, &t);
+#else
+        if (utc) gmtime_r(&t, &out); else localtime_r(&t, &out);
+#endif
+        char* f = (char*)malloc((size_t)fmt.len + 1);
+        if (!f) return sinter_string_from_literal("", 0);
+        if (fmt.len > 0) memcpy(f, fmt.data, (size_t)fmt.len);
+        f[fmt.len] = '\0';
+        char buf[512];
+        size_t n = strftime(buf, sizeof(buf), f, &out);
+        free(f);
+        return sinter_string_from_buf(buf, (int64_t)n);
+    }
+
+    int64_t sinter_zone_parse(sinter_string text, sinter_string fmt, int64_t utc) {
+        char* t = (char*)malloc((size_t)text.len + 1);
+        char* f = (char*)malloc((size_t)fmt.len + 1);
+        if (!t || !f) { free(t); free(f); return -1; }
+        if (text.len > 0) memcpy(t, text.data, (size_t)text.len);
+        if (fmt.len > 0) memcpy(f, fmt.data, (size_t)fmt.len);
+        t[text.len] = '\0'; f[fmt.len] = '\0';
+        struct tm out;
+        memset(&out, 0, sizeof(out));
+        char* end = strptime(t, f, &out);
+        free(t); free(f);
+        if (!end) return -1;
+        out.tm_isdst = -1;
+#ifdef _WIN32
+        if (utc) return (int64_t)_mkgmtime(&out);
+        return (int64_t)mktime(&out);
+#else
+        if (utc) { extern time_t timegm(struct tm*); return (int64_t)timegm(&out); }
+        return (int64_t)mktime(&out);
+#endif
+    }
+
+    int64_t sinter_zone_offset(int64_t epoch) {
+        time_t t = (time_t)epoch;
+        struct tm local;
+        struct tm utc;
+#ifdef _WIN32
+        localtime_s(&local, &t);
+        gmtime_s(&utc, &t);
+#else
+        localtime_r(&t, &local);
+        gmtime_r(&t, &utc);
+#endif
+        int64_t local_epoch = sinter_zone_make_utc((int64_t)local.tm_year + 1900, (int64_t)local.tm_mon + 1,
+                                                   (int64_t)local.tm_mday, (int64_t)local.tm_hour,
+                                                   (int64_t)local.tm_min, (int64_t)local.tm_sec);
+        return local_epoch - epoch;
+    }
+
+    sinter_string sinter_zone_name(int64_t epoch) {
+        time_t t = (time_t)epoch;
+        struct tm out;
+#ifdef _WIN32
+        localtime_s(&out, &t);
+        return sinter_string_from_literal("local", 5);
+#else
+        localtime_r(&t, &out);
+#ifdef __USE_MISC
+        if (out.tm_zone) return sinter_string_from_cstr(out.tm_zone);
+#endif
+        return sinter_string_from_cstr(tzname[out.tm_isdst > 0 ? 1 : 0]);
+#endif
+    }
+}
+
+bind C fun sinter_zone_field(epoch: i64, which: i64, utc: i64): i64
+bind C fun sinter_zone_make_utc(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64): i64
+bind C fun sinter_zone_make_local(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64): i64
+bind C fun sinter_zone_format(epoch: i64, fmt: str, utc: i64): str
+bind C fun sinter_zone_parse(text: str, fmt: str, utc: i64): i64
+bind C fun sinter_zone_offset(epoch: i64): i64
+bind C fun sinter_zone_name(epoch: i64): str
+
+/// Broken-down field: 0 year, 1 month, 2 day, 3 hour, 4 minute, 5 second,
+/// 6 weekday (0=Sunday), 7 day-of-year.
+pub fun zoneField(epoch: i64, which: i64, utc: bool): i64 => sinter_zone_field(epoch, which, utc ? 1 : 0)
+
+pub fun zoneYear(epoch: i64, utc: bool): i64 => zoneField(epoch, 0, utc)
+pub fun zoneMonth(epoch: i64, utc: bool): i64 => zoneField(epoch, 1, utc)
+pub fun zoneDay(epoch: i64, utc: bool): i64 => zoneField(epoch, 2, utc)
+pub fun zoneHour(epoch: i64, utc: bool): i64 => zoneField(epoch, 3, utc)
+pub fun zoneMinute(epoch: i64, utc: bool): i64 => zoneField(epoch, 4, utc)
+pub fun zoneSecond(epoch: i64, utc: bool): i64 => zoneField(epoch, 5, utc)
+pub fun zoneWeekday(epoch: i64, utc: bool): i64 => zoneField(epoch, 6, utc)
+pub fun zoneYearDay(epoch: i64, utc: bool): i64 => zoneField(epoch, 7, utc)
+
+/// Epoch from UTC fields.
+pub fun zoneMakeUtc(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64): i64 =>
+    sinter_zone_make_utc(year, month, day, hour, minute, second)
+/// Epoch from local fields (`mktime`, DST resolved by the C library).
+pub fun zoneMakeLocal(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64): i64 =>
+    sinter_zone_make_local(year, month, day, hour, minute, second)
+
+/// `strftime` formatting.
+pub fun zoneFormat(epoch: i64, format: str, utc: bool): str => sinter_zone_format(epoch, format, utc ? 1 : 0)
+/// `strptime` parsing; returns -1 on failure.
+pub fun zoneParse(text: str, format: str, utc: bool): i64 => sinter_zone_parse(text, format, utc ? 1 : 0)
+/// Local offset in seconds east of UTC for this instant.
+pub fun zoneOffset(epoch: i64): i64 => sinter_zone_offset(epoch)
+/// Local timezone abbreviation.
+pub fun zoneName(epoch: i64): str => sinter_zone_name(epoch)
+
+/// ISO-8601 UTC timestamp.
+pub fun zoneIso(epoch: i64): str => zoneFormat(epoch, "%Y-%m-%dT%H:%M:%SZ", true)

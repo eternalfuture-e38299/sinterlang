@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: `Deque<T>` (collections.deque)
+//
+// A ring buffer with amortized O(1) push/pop at both ends and O(1) random
+// access.  Growth re-centres the live range at index 0 so the hot path stays a
+// pair of integer masks/remainders.
+//
+//     import std.collections.deque
+//
+//     val d = Deque<i64>()
+//     d.pushBack(2); d.pushFront(1)
+//     println(d.popFront())   // 1
+//     println(d.popBack())    // 2
+module std.collections.deque
+
+import std
+import std.generic
+
+pub class Deque<T> : Any {
+    var data: *T
+    var cap: i64
+    var head: i64
+    var cnt: i64
+
+    Deque(initialCapacity: i64 = 0) {
+        self.data = null
+        self.cap = 0
+        self.head = 0
+        self.cnt = 0
+        if initialCapacity > 0 { self.reserve(initialCapacity) }
+    }
+
+    ~Deque() {
+        self.clear()
+        if self.data != null { free(self.data) }
+        self.data = null
+        self.cap = 0
+    }
+
+    pub override fun typeLabel(): str => "Deque"
+
+    pub override fun toString(): str {
+        val sb: *u8 = sinter_gen_sb_new()
+        sinter_gen_sb_mark(sb, 0)
+        var i: i64 = 0
+        while i < self.cnt {
+            if i > 0 { sinter_gen_sb_mark(sb, 4) }
+            val t: str = sinter_gen_text(self.data[(self.head + i) % self.cap])
+            sinter_gen_sb_append_text(sb, t)
+            i = i + 1
+        }
+        sinter_gen_sb_mark(sb, 1)
+        ret sinter_gen_sb_finish(sb)
+    }
+
+    pub fun size(): i64 => self.cnt
+    pub fun len(): i64 => self.cnt
+    pub fun capacity(): i64 => self.cap
+    pub fun isEmpty(): bool => self.cnt == 0
+
+    pub fun reserve(need: i64): void {
+        if need <= self.cap { ret }
+        var next = self.cap
+        if next < 8 { next = 8 }
+        while next < need { next = next * 2 }
+        val empty: *T = null
+        val grown: *T = sinter_gen_grow(empty, next)
+        if grown == null { ret }
+        var i: i64 = 0
+        while i < self.cnt {
+            grown[i] = self.data[(self.head + i) % self.cap]
+            i = i + 1
+        }
+        if self.data != null { free(self.data) }
+        self.data = grown
+        self.cap = next
+        self.head = 0
+    }
+
+    pub fun pushBack(v: T): void {
+        self.reserve(self.cnt + 1)
+        if self.cnt >= self.cap { ret }
+        val at = (self.head + self.cnt) % self.cap
+        self.data[at] = sinter_gen_clone(v)
+        self.cnt = self.cnt + 1
+    }
+
+    pub fun pushFront(v: T): void {
+        self.reserve(self.cnt + 1)
+        if self.cnt >= self.cap { ret }
+        self.head = (self.head - 1 + self.cap) % self.cap
+        self.data[self.head] = sinter_gen_clone(v)
+        self.cnt = self.cnt + 1
+    }
+
+    pub fun popBack(): T {
+        if self.cnt == 0 { ret sinter_gen_blank() }
+        val at = (self.head + self.cnt - 1) % self.cap
+        val v: T = sinter_gen_clone(self.data[at])
+        sinter_gen_drop(self.data[at])
+        self.data[at] = sinter_gen_blank()
+        self.cnt = self.cnt - 1
+        if self.cnt == 0 { self.head = 0 }
+        ret v
+    }
+
+    pub fun popFront(): T {
+        if self.cnt == 0 { ret sinter_gen_blank() }
+        val v: T = sinter_gen_clone(self.data[self.head])
+        sinter_gen_drop(self.data[self.head])
+        self.data[self.head] = sinter_gen_blank()
+        self.head = (self.head + 1) % self.cap
+        self.cnt = self.cnt - 1
+        if self.cnt == 0 { self.head = 0 }
+        ret v
+    }
+
+    pub fun get(i: i64): T {
+        if i < 0 || i >= self.cnt { ret sinter_gen_blank() }
+        ret sinter_gen_clone(self.data[(self.head + i) % self.cap])
+    }
+
+    pub fun set(i: i64, v: T): void {
+        if i < 0 || i >= self.cnt { ret }
+        val at = (self.head + i) % self.cap
+        sinter_gen_drop(self.data[at])
+        self.data[at] = sinter_gen_clone(v)
+    }
+
+    pub fun front(): T {
+        if self.cnt == 0 { ret sinter_gen_blank() }
+        ret sinter_gen_clone(self.data[self.head])
+    }
+
+    pub fun back(): T {
+        if self.cnt == 0 { ret sinter_gen_blank() }
+        ret sinter_gen_clone(self.data[(self.head + self.cnt - 1) % self.cap])
+    }
+
+    pub fun clear(): void {
+        var i: i64 = 0
+        while i < self.cnt {
+            val at = (self.head + i) % self.cap
+            sinter_gen_drop(self.data[at])
+            self.data[at] = sinter_gen_blank()
+            i = i + 1
+        }
+        self.cnt = 0
+        self.head = 0
+    }
+
+    /// Copy elements into a new `Vec`-compatible snapshot order is provided by
+    /// `toArray`-style callers via `get`; this helper is the public iterator
+    /// primitive used by `std.iter`.
+    pub fun at(i: i64): T => self.get(i)
+}

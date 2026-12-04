@@ -48,7 +48,16 @@ const GEN_MODULE_H: i64 = 3
 pub fun runtimeHeaderText(): str => runtimeHeader()
 pub fun runtimeSourceText(): str => runtimeSource()
 pub fun asyncRuntimeHeaderText(): str => asyncRuntimeHeader()
-pub fun asyncRuntimeSourceText(): str => asyncRuntimeSource()
+
+/// Default async backend.  `cps` is the cooperative fiber scheduler (no
+/// thread per task); `thread` keeps the old pthread-per-task debug backend.
+var async_backend_thread: bool = false
+
+pub fun setAsyncBackend(name: str): void {
+    async_backend_thread = name == "thread"
+}
+
+pub fun asyncRuntimeSourceText(): str => asyncRuntimeSourceFor(async_backend_thread ? "thread" : "cps")
 
 fun hasFlag(flags: i64, want: i64): bool {
     if want == 0 { ret false }
@@ -7229,7 +7238,7 @@ pub class CodeGen {
             self.sb.append(runtimeSource())
             self.sb.append("\n")
             if self.async_support {
-                self.sb.append(asyncRuntimeSource())
+                self.sb.append(asyncRuntimeSourceFor(async_backend_thread ? "thread" : "cps"))
                 self.sb.append("\n")
             }
         }

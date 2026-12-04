@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Encoding helpers: Base64 (standard and URL-safe) and hexadecimal over byte
+// strings. Backed by `std.binary`'s real Base64/hex codecs.
+module std.archive.encoding
+
+import std
+import std.binary
+import std.bytes
+
+/// Lowercase hex encoding.
+pub fun hexEncodeData(data: str): str => hexEncode(bytesOf(data))
+
+/// Decode hex text. Throws `E_HEX` for invalid input (odd length or non-hex).
+pub fun hexDecodeData(text: str): str {
+    if text.length() % 2 != 0 { throw "error[E_HEX]: odd number of hex digits" }
+    val b = hexDecode(text)
+    ret textOf(b)
+}
+
+/// Standard Base64 with padding.
+pub fun base64EncodeData(data: str): str => base64Encode(bytesOf(data))
+
+/// Decode standard Base64. Throws `E_BASE64` on invalid input.
+pub fun base64DecodeData(text: str): str {
+    val b = base64Decode(text)
+    if b.size == 0 && text.length() > 0 {
+        // The decoder returns an empty array for malformed input; accept a
+        // genuinely empty input only.
+        throw "error[E_BASE64]: invalid Base64"
+    }
+    ret textOf(b)
+}
+
+/// URL-safe Base64 without padding (`-` and `_` alphabet).
+pub fun base64UrlEncode(data: str): str {
+    val normal = base64EncodeData(data)
+    var out = normal.replace("+", "-")
+    out = out.replace("/", "_")
+    while out.endsWith("=") { out = out.substring(0, out.length() - 1) }
+    ret out
+}
+
+/// Decode URL-safe Base64 (padding optional).
+pub fun base64UrlDecode(text: str): str {
+    var s = text.replace("-", "+")
+    s = s.replace("_", "/")
+    while s.length() % 4 != 0 { s = s + "=" }
+    ret base64DecodeData(s)
+}
+
+/// Classic `xxd`-style dump; 16 bytes per line with an ASCII gutter.
+pub fun hexDump(data: str): str {
+    val digits = "0123456789abcdef"
+    var out = ""
+    var off: i64 = 0
+    while off < data.length() {
+        out = out + digits.substring((off / 4096) % 16, (off / 4096) % 16 + 1)
+        out = out + digits.substring((off / 256) % 16, (off / 256) % 16 + 1)
+        out = out + digits.substring((off / 16) % 16, (off / 16) % 16 + 1)
+        out = out + digits.substring(off % 16, off % 16 + 1) + ": "
+        var i: i64 = 0
+        while i < 16 {
+            if off + i < data.length() {
+                val b = data.at(off + i)
+                out = out + digits.substring((b / 16) % 16, (b / 16) % 16 + 1)
+                out = out + digits.substring(b % 16, b % 16 + 1) + " "
+            } else {
+                out = out + "   "
+            }
+            i = i + 1
+        }
+        out = out + " |"
+        i = 0
+        while i < 16 && off + i < data.length() {
+            val b = data.at(off + i)
+            if b >= 32 && b < 127 { out = out + data.substring(off + i, off + i + 1) } else { out = out + "." }
+            i = i + 1
+        }
+        out = out + "|\n"
+        off = off + 16
+    }
+    ret out
+}

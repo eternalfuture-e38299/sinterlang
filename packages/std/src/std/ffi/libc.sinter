@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Raw and safe libc bindings for FFI code. Raw calls take/return `ptr` and
+// fixed-width integers; safe helpers convert Sinter strings to temporary
+// C buffers and free them on return.
+module std.ffi.libc
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+    void* sinter_libc_malloc(int64_t n) { return malloc((size_t)n); }
+    void* sinter_libc_calloc(int64_t n, int64_t size) { return calloc((size_t)n, (size_t)size); }
+    void* sinter_libc_realloc(void* p, int64_t n) { return realloc(p, (size_t)n); }
+    void sinter_libc_free(void* p) { free(p); }
+    void* sinter_libc_memcpy(void* dst, void* src, int64_t n) { return memcpy(dst, src, (size_t)n); }
+    void* sinter_libc_memmove(void* dst, void* src, int64_t n) { return memmove(dst, src, (size_t)n); }
+    void* sinter_libc_memset(void* dst, int64_t value, int64_t n) { return memset(dst, (int)value, (size_t)n); }
+    int64_t sinter_libc_memcmp(void* a, void* b, int64_t n) { return (int64_t)memcmp(a, b, (size_t)n); }
+    int64_t sinter_libc_strlen(void* p) { return p ? (int64_t)strlen((const char*)p) : -1; }
+    int64_t sinter_libc_strcmp(void* a, void* b) { return (int64_t)strcmp((const char*)a, (const char*)b); }
+    void* sinter_libc_strchr(void* p, int64_t ch) { return strchr((const char*)p, (int)ch); }
+    void* sinter_libc_strstr(void* hay, void* needle) { return strstr((const char*)hay, (const char*)needle); }
+
+    static char* sinter_libc_cstr(sinter_string s) {
+        char* p = (char*)malloc((size_t)s.len + 1);
+        if (!p) return NULL;
+        if (s.len > 0) memcpy(p, s.data, (size_t)s.len);
+        p[s.len] = '\0';
+        return p;
+    }
+
+    int64_t sinter_libc_strlen_text(sinter_string s) { (void)s; return s.len; }
+    int64_t sinter_libc_strcmp_text(sinter_string a, sinter_string b) { return (int64_t)strcmp(sinter_string_to_cstr(a), sinter_string_to_cstr(b)); }
+    int64_t sinter_libc_strncmp_text(sinter_string a, sinter_string b, int64_t n) { return (int64_t)strncmp(sinter_string_to_cstr(a), sinter_string_to_cstr(b), (size_t)n); }
+    int64_t sinter_libc_strcasecmp_text(sinter_string a, sinter_string b) {
+        char* x = sinter_libc_cstr(a);
+        char* y = sinter_libc_cstr(b);
+        int64_t r = 0;
+        if (x && y) {
+            int64_t i = 0;
+            while (x[i] && y[i]) { int cx = tolower((unsigned char)x[i]); int cy = tolower((unsigned char)y[i]); if (cx != cy) { r = cx - cy; break; } i++; }
+            if (r == 0) r = tolower((unsigned char)x[i]) - tolower((unsigned char)y[i]);
+        }
+        free(x); free(y);
+        return r;
+    }
+    int64_t sinter_libc_index_of_text(sinter_string hay, sinter_string needle) {
+        char* h = sinter_libc_cstr(hay);
+        char* n = sinter_libc_cstr(needle);
+        if (!h || !n) { free(h); free(n); return -1; }
+        char* p = strstr(h, n);
+        int64_t r = p ? (int64_t)(p - h) : -1;
+        free(h); free(n);
+        return r;
+    }
+    sinter_string sinter_libc_dup_text(sinter_string s) { return sinter_string_clone(s); }
+}
+
+bind C fun sinter_libc_malloc(n: i64): ptr
+bind C fun sinter_libc_calloc(n: i64, size: i64): ptr
+bind C fun sinter_libc_realloc(p: ptr, n: i64): ptr
+bind C fun sinter_libc_free(p: ptr): void
+bind C fun sinter_libc_memcpy(dst: ptr, src: ptr, n: i64): ptr
+bind C fun sinter_libc_memmove(dst: ptr, src: ptr, n: i64): ptr
+bind C fun sinter_libc_memset(dst: ptr, value: i64, n: i64): ptr
+bind C fun sinter_libc_memcmp(a: ptr, b: ptr, n: i64): i64
+bind C fun sinter_libc_strlen(p: ptr): i64
+bind C fun sinter_libc_strcmp(a: ptr, b: ptr): i64
+bind C fun sinter_libc_strchr(p: ptr, ch: i64): ptr
+bind C fun sinter_libc_strstr(hay: ptr, needle: ptr): ptr
+bind C fun sinter_libc_strcmp_text(a: str, b: str): i64
+bind C fun sinter_libc_strncmp_text(a: str, b: str, n: i64): i64
+bind C fun sinter_libc_strcasecmp_text(a: str, b: str): i64
+bind C fun sinter_libc_index_of_text(hay: str, needle: str): i64
+
+/// Raw `malloc`; caller owns the pointer.
+pub fun libcMalloc(n: i64): ptr => sinter_libc_malloc(n)
+/// Raw `calloc`.
+pub fun libcCalloc(n: i64, size: i64): ptr => sinter_libc_calloc(n, size)
+/// Raw `realloc`.
+pub fun libcRealloc(p: ptr, n: i64): ptr => sinter_libc_realloc(p, n)
+/// Raw `free`.
+pub fun libcFree(p: ptr): void => sinter_libc_free(p)
+pub fun libcMemcpy(dst: ptr, src: ptr, n: i64): ptr => sinter_libc_memcpy(dst, src, n)
+pub fun libcMemmove(dst: ptr, src: ptr, n: i64): ptr => sinter_libc_memmove(dst, src, n)
+pub fun libcMemset(dst: ptr, value: i64, n: i64): ptr => sinter_libc_memset(dst, value, n)
+pub fun libcMemcmp(a: ptr, b: ptr, n: i64): i64 => sinter_libc_memcmp(a, b, n)
+pub fun libcStrlen(p: ptr): i64 => sinter_libc_strlen(p)
+pub fun libcStrcmp(a: ptr, b: ptr): i64 => sinter_libc_strcmp(a, b)
+pub fun libcStrchr(p: ptr, ch: i64): ptr => sinter_libc_strchr(p, ch)
+pub fun libcStrstr(hay: ptr, needle: ptr): ptr => sinter_libc_strstr(hay, needle)
+
+/// `strcmp` on Sinter text.
+pub fun libcTextCompare(a: str, b: str): i64 => sinter_libc_strcmp_text(a, b)
+/// `strncmp` on Sinter text.
+pub fun libcTextCompareN(a: str, b: str, n: i64): i64 => sinter_libc_strncmp_text(a, b, n)
+/// ASCII case-insensitive compare.
+pub fun libcTextCompareIgnoreCase(a: str, b: str): i64 => sinter_libc_strcasecmp_text(a, b)
+/// `strstr` index, or -1.
+pub fun libcTextIndexOf(hay: str, needle: str): i64 => sinter_libc_index_of_text(hay, needle)

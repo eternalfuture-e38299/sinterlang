@@ -1,0 +1,27 @@
+module case_std_core_atomic
+import std
+import std.core.atomic
+
+fun main(): void {
+    val a = AtomicI64(5)
+    println(a.load())
+    println(a.fetchAdd(2))
+    println(a.load())
+    println(a.add(3))
+    println(a.compareExchange(10, 20))
+    println(a.load())
+    println(a.compareExchange(10, 30))
+    println(a.load())
+    val b = AtomicBool(false)
+    println(b.load())
+    b.store(true)
+    println(b.load())
+    println(b.exchange(false))
+    println(b.load())
+    val f = AtomicFlag()
+    println(f.testAndSet())
+    println(f.testAndSet())
+    println(f.isSet())
+    f.clear()
+    println(f.isSet())
+}

@@ -1,0 +1,21 @@
+module main
+import std
+import std.sync.channel
+import std.sync.rwlock
+import std.sync.atomic
+fun main(): void {
+    val ch = Channel(2)
+    println(ch.send(1))
+    println(ch.tryRecv())
+    ch.close()
+    val rw = RwLock()
+    rw.readLock()
+    rw.unlock()
+    rw.writeLock()
+    rw.unlock()
+    var n: i64 = 1
+    println(atomicAdd(&n, 2))
+    println(n)
+    println(atomicCompareSwap(&n, 3, 9))
+    println(n)
+}

@@ -1,0 +1,25 @@
+module case_std_algo_sort
+import std
+import std.arrays
+import std.algo.sort
+
+fun main(): void {
+    val xs = intArrayOf(5, 1, 4, 2, 3)
+    mergeSortInt(xs)
+    println(xs.joinToString(","))
+    println(isSortedInt(xs))
+    println(binarySearchInt(xs, 4))
+    println(binarySearchInt(xs, 9))
+    println(lowerBoundInt(xs, 3))
+    println(upperBoundInt(xs, 3))
+
+    val ys = intArrayOf(9, 7, 8)
+    heapSortInt(ys)
+    println(ys.joinToString(","))
+    quickSortInt(ys)
+    println(ys.joinToString(","))
+    insertionSortInt(ys)
+    println(ys.joinToString(","))
+    selectionSortInt(ys)
+    println(ys.joinToString(","))
+}

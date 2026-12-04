@@ -1,0 +1,62 @@
+module case_std_collections_boundary
+import std
+import std.collections.vec
+import std.collections.deque
+import std.collections.btreemap
+import std.collections.binaryheap
+import std.collections.bitset
+import std.collections.smallvec
+import std.collections.linkedlist
+import std.collections.skiplist
+import std.collections.persistentvector
+
+fun main(): void {
+    val v = Vec<i64>()
+    println(v.pop())
+    println(v.get(-1))
+    println(v.isEmpty())
+
+    val d = Deque<i64>()
+    println(d.popFront())
+    println(d.popBack())
+    println(d.get(0))
+
+    val m = BTreeMap<i64, i64>()
+    println(m.get(1))
+    println(m.firstKey())
+    println(m.remove(1))
+    println(m.isEmpty())
+
+    val h = BinaryHeap<i64>()
+    println(h.pop())
+    println(h.peek())
+    println(h.isEmpty())
+
+    val b = BitSet(0)
+    println(b.count())
+    println(b.test(0))
+    println(b.nextSetBit(0))
+    b.set(-1)
+    b.clearBit(99)
+    println(b.size())
+
+    val sv = SmallVec<i64>()
+    println(sv.pop())
+    println(sv.get(3))
+    println(sv.isInline())
+
+    val ll = LinkedList<i64>()
+    println(ll.popFront())
+    println(ll.get(0))
+    println(ll.removeAt(0))
+
+    val sl = SkipList<i64, i64>()
+    println(sl.get(1))
+    println(sl.firstKey())
+    println(sl.remove(1))
+    println(sl.size())
+
+    val pv = PersistentVector<i64>()
+    println(pv.pop().size())
+    println(pv.get(0))
+}

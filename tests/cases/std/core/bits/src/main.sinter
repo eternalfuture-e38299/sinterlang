@@ -1,0 +1,20 @@
+module case_std_core_bits
+import std
+import std.core.bits
+
+fun main(): void {
+    println(popcount64(0xF0F0u64))
+    println(countLeadingZeros64(1u64))
+    println(countTrailingZeros64(8u64))
+    println(rotateLeft64(1u64, 4))
+    println(rotateRight64(16u64, 4))
+    println(reverseBits64(1u64))
+    println(byteSwap64(0x0102030405060708u64))
+    println(maskLow64(8))
+    println(maskHigh64(8))
+    println(testBit64(0b1010u64, 1))
+    println(highestBit64(0b1010u64))
+    println(lowestBit64(0b1010u64))
+    println(isolateLowestBit64(0b1010u64))
+    println(parity64(0b1011u64))
+}

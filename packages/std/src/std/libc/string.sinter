@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Safe C-library string helpers. These operate on Sinter `str` values and
+// never expose a raw pointer for the result, so callers do not need to free a
+// temporary buffer. Use `std.ffi.libc` for raw pointer-level calls.
+module std.libc.string
+
+import std
+import std.string
+import std.text
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+    static char* sinter_libc_s_cstr(sinter_string s) {
+        char* p = (char*)malloc((size_t)s.len + 1);
+        if (!p) return NULL;
+        if (s.len > 0) memcpy(p, s.data, (size_t)s.len);
+        p[s.len] = '\0';
+        return p;
+    }
+
+    int64_t sinter_libc_s_digit(int64_t ch) { return (ch >= 48 && ch <= 57) ? 1 : 0; }
+    int64_t sinter_libc_s_alpha(int64_t ch) { return ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122)) ? 1 : 0; }
+    int64_t sinter_libc_s_space(int64_t ch) { return (ch == 32 || (ch >= 9 && ch <= 13)) ? 1 : 0; }
+    int64_t sinter_libc_s_toupper(int64_t ch) { return (ch >= 97 && ch <= 122) ? ch - 32 : ch; }
+    int64_t sinter_libc_s_tolower(int64_t ch) { return (ch >= 65 && ch <= 90) ? ch + 32 : ch; }
+
+    sinter_string sinter_libc_s_reverse(sinter_string s) {
+        char* p = sinter_libc_s_cstr(s);
+        if (!p) return sinter_string_from_literal("", 0);
+        int64_t n = s.len;
+        for (int64_t i = 0; i < n / 2; ++i) {
+            char t = p[i]; p[i] = p[n - 1 - i]; p[n - 1 - i] = t;
+        }
+        sinter_string r = sinter_string_from_buf(p, n);
+        free(p);
+        return r;
+    }
+
+    sinter_string sinter_libc_s_trim(sinter_string s) {
+        int64_t a = 0, b = s.len;
+        while (a < b && (s.data[a] == ' ' || s.data[a] == '\t' || s.data[a] == '\n' || s.data[a] == '\r')) a++;
+        while (b > a && (s.data[b-1] == ' ' || s.data[b-1] == '\t' || s.data[b-1] == '\n' || s.data[b-1] == '\r')) b--;
+        return sinter_string_from_buf(s.data + a, b - a);
+    }
+
+    int64_t sinter_libc_s_count(sinter_string s, int64_t ch) {
+        int64_t n = 0;
+        for (int64_t i = 0; i < s.len; ++i) if ((unsigned char)s.data[i] == (unsigned char)ch) n++;
+        return n;
+    }
+}
+
+bind C fun sinter_libc_s_digit(ch: i64): i64
+bind C fun sinter_libc_s_alpha(ch: i64): i64
+bind C fun sinter_libc_s_space(ch: i64): i64
+bind C fun sinter_libc_s_toupper(ch: i64): i64
+bind C fun sinter_libc_s_tolower(ch: i64): i64
+bind C fun sinter_libc_s_reverse(s: str): str
+bind C fun sinter_libc_s_trim(s: str): str
+bind C fun sinter_libc_s_count(s: str, ch: i64): i64
+
+pub fun libcIsDigit(ch: i64): bool => sinter_libc_s_digit(ch) != 0
+pub fun libcIsAlpha(ch: i64): bool => sinter_libc_s_alpha(ch) != 0
+pub fun libcIsSpace(ch: i64): bool => sinter_libc_s_space(ch) != 0
+pub fun libcToUpper(ch: i64): i64 => sinter_libc_s_toupper(ch)
+pub fun libcToLower(ch: i64): i64 => sinter_libc_s_tolower(ch)
+pub fun libcReverse(s: str): str => sinter_libc_s_reverse(s)
+pub fun libcTrim(s: str): str => sinter_libc_s_trim(s)
+pub fun libcCountChar(s: str, ch: i64): i64 => sinter_libc_s_count(s, ch)
+
+/// ASCII-only uppercase conversion preserving bytes outside A-Z.
+pub fun libcUpperAscii(s: str): str {
+    val sb = StringBuilder()
+    var i: i64 = 0
+    while i < s.length() {
+        sb.appendByte((libcToUpper(s.at(i))) as u8)
+        i = i + 1
+    }
+    ret sb.toString()
+}
+
+/// ASCII-only lowercase conversion.
+pub fun libcLowerAscii(s: str): str {
+    val sb = StringBuilder()
+    var i: i64 = 0
+    while i < s.length() {
+        sb.appendByte((libcToLower(s.at(i))) as u8)
+        i = i + 1
+    }
+    ret sb.toString()
+}

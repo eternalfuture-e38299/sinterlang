@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// ABI type sizes and opaque-pointer helpers for hand-written FFI code.
+module std.ffi.types
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+
+    int64_t sinter_ffi_sizeof_ptr(void) { return (int64_t)sizeof(void*); }
+    int64_t sinter_ffi_sizeof_i64(void) { return (int64_t)sizeof(int64_t); }
+    int64_t sinter_ffi_sizeof_i32(void) { return (int64_t)sizeof(int32_t); }
+    int64_t sinter_ffi_sizeof_f64(void) { return (int64_t)sizeof(double); }
+    void* sinter_ffi_ptr_from_int(int64_t v) { return (void*)(intptr_t)v; }
+    int64_t sinter_ffi_int_from_ptr(void* p) { return (int64_t)(intptr_t)p; }
+    void* sinter_ffi_ptr_add(void* p, int64_t bytes) { return (void*)((char*)p + bytes); }
+    int64_t sinter_ffi_ptr_diff(void* a, void* b) { return (int64_t)((char*)a - (char*)b); }
+    int64_t sinter_ffi_is_null(void* p) { return p == NULL ? 1 : 0; }
+}
+
+bind C fun sinter_ffi_sizeof_ptr(): i64
+bind C fun sinter_ffi_sizeof_i64(): i64
+bind C fun sinter_ffi_sizeof_i32(): i64
+bind C fun sinter_ffi_sizeof_f64(): i64
+bind C fun sinter_ffi_ptr_from_int(v: i64): ptr
+bind C fun sinter_ffi_int_from_ptr(p: ptr): i64
+bind C fun sinter_ffi_ptr_add(p: ptr, bytes: i64): ptr
+bind C fun sinter_ffi_ptr_diff(a: ptr, b: ptr): i64
+bind C fun sinter_ffi_is_null(p: ptr): i64
+
+/// Size of a native pointer.
+pub fun ptrSize(): i64 => sinter_ffi_sizeof_ptr()
+/// Size of `int64_t`.
+pub fun i64Size(): i64 => sinter_ffi_sizeof_i64()
+/// Size of `int32_t`.
+pub fun i32Size(): i64 => sinter_ffi_sizeof_i32()
+/// Size of `double`.
+pub fun f64Size(): i64 => sinter_ffi_sizeof_f64()
+
+pub fun ptrFromInt(v: i64): ptr => sinter_ffi_ptr_from_int(v)
+pub fun intFromPtr(p: ptr): i64 => sinter_ffi_int_from_ptr(p)
+pub fun ptrAdd(p: ptr, bytes: i64): ptr => sinter_ffi_ptr_add(p, bytes)
+pub fun ptrDiff(a: ptr, b: ptr): i64 => sinter_ffi_ptr_diff(a, b)
+pub fun isNull(p: ptr): bool => sinter_ffi_is_null(p) != 0

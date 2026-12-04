@@ -1,0 +1,16 @@
+module main
+import std
+import std.archive.encoding
+import std.archive.gzip
+import std.archive.zlib
+import std.archive.tar
+fun main(): void {
+    println(hexEncodeData(""))
+    println(base64EncodeData(""))
+    println(gzipDecompress(gzipCompress("")))
+    println(zlibDecompress(zlibCompress("")))
+    val r = TarReader()
+    println(r.open(""))
+    println(r.next())
+    println(hexDump(""))
+}

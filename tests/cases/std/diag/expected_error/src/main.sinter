@@ -1,0 +1,7 @@
+module main
+import std
+import std.diag.backtrace
+fun main(): void {
+    val s = backtraceText(1, 0)
+    println(s.noSuchMember())
+}

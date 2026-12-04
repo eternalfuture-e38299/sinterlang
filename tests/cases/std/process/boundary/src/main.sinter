@@ -1,0 +1,13 @@
+module main
+import std
+import std.process.exec
+import std.process.env
+import std.process.shm
+import std.process.rlimit
+fun main(): void {
+    println(processWait(999999999))
+    println(envGet("SINTER_DEFINITELY_UNSET_VAR"))
+    val shm = SharedMemory()
+    println(shm.open("/sinter_missing_shm"))
+    println(rlimitSoft(999))
+}

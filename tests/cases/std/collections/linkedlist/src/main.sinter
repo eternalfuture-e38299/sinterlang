@@ -1,0 +1,23 @@
+module case_std_collections_linkedlist
+import std
+import std.collections.linkedlist
+
+fun main(): void {
+    val l = LinkedList<i64>()
+    l.pushBack(1)
+    l.pushFront(0)
+    l.pushBack(2)
+    println(l.toString())
+    println(l.size())
+    println(l.front())
+    println(l.back())
+    println(l.get(1))
+    l.set(1, 9)
+    println(l.toString())
+    println(l.indexOf(9))
+    println(l.removeAt(1))
+    println(l.toString())
+    println(l.popFront())
+    println(l.popBack())
+    println(l.isEmpty())
+}

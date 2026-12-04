@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Assertions that throw `error[E_ASSERT]` on failure. Suitable for tests and
+// for `assert`-style checks in applications.
+module std.test.assertions
+
+import std
+
+pub fun fail(message: str): void {
+    val msg = "error[E_ASSERT]: " + message
+    throw msg
+}
+
+pub fun assertTrue(condition: bool, message: str): void {
+    if !condition { fail(message) }
+}
+
+pub fun assertFalse(condition: bool, message: str): void {
+    if condition { fail(message) }
+}
+
+pub fun assertEqualInt(actual: i64, expected: i64, message: str): void {
+    if actual != expected { fail(message + " (expected " + expected + ", got " + actual + ")") }
+}
+
+pub fun assertEqualText(actual: str, expected: str, message: str): void {
+    if actual != expected { fail(message + " (expected '" + expected + "', got '" + actual + "')") }
+}
+
+pub fun assertNear(actual: f64, expected: f64, epsilon: f64, message: str): void {
+    val d = actual - expected
+    val abs = d < 0.0 ? -d : d
+    if abs > epsilon { fail(message + " (expected " + expected + ", got " + actual + ")") }
+}
+
+pub fun assertNull(p: ptr, message: str): void {
+    if p != null { fail(message) }
+}
+
+pub fun assertNotNull(p: ptr, message: str): void {
+    if p == null { fail(message) }
+}
+
+/// Run a function and require it to throw. Returns true when it did.
+pub fun assertThrows(fn: () -> void): bool {
+    try {
+        fn()
+    } catch (e: str) {
+        ret true
+    }
+    ret false
+}

@@ -29,10 +29,13 @@
 | v3 作用域函数/别名 | 同上（`apply_also`、`typealias`、`fn_ref`、`cfg_attr`、`use_alias`） |
 | v3 属性访问器 | 同上（`accessor`） |
 | 动态库稳定 ABI | 同上（`shared_abi`、`shared_abi_generic_bad`）；C 客户端在 `abi_check.sh` 中编译链接 |
-| async / await | 同上（`async`、`async_await_bad`、`async_export_bad`） |
+| std.simd | `std/simd`、`std/simd_boundary`、`std/simd_unavailable`（`E_SIMD_UNAVAILABLE`） |
+| std.sys.uring | `std/uring`、`std/uring_boundary`、`std/uring_unavailable`（`E_URING_UNAVAILABLE`） |
+| std 分层库 | `tests/cases/std/` 下 core/alloc/collections/iter/algo/text/io/fs/net/time/log/crypto/codec/archive/task/sync/process/sys/ffi/libc/test/diag，每组含正向、边界与预期错误 |
+| async / await | 同上（`async`、`async_scale`、`async_await_bad`、`async_export_bad`）；默认 CPS 后端 |
 | manifest features | 同上（`features_manifest`） |
 | 运行时动态加载 | 同上（`dl`） |
-| std-lite 约束 | 同上（`lite_bad`）；`// @lite` 与 `packages/std-lite/` 触发 `E_LITE_VIOLATION` |
+| std-lite 约束 | 同上（`std_lite`、`std_lite_bad`、`lite_bad`、`lite_mix`）；独立实现、`E_LITE_VIOLATION` / `E_LITE_MIX`、ROM 报告 |
 | 自举固定点 | `CC=clang sh tests/check_sinter.sh "$BIN"` |
 | LSP | `sh tests/check_sinter_lsp.sh` |
 
@@ -46,7 +49,7 @@
   `@check(always)` 尚未实现，按 `W_IGNORED` 处理）。
 - 代码生成注解：`@inline`、`@noinline`、`@must_use`、`@export`、`@link_name`、
   `@packed`、`@align`、`@threadlocal`、`@atomic`、`@section`、`@used`、`@weak`、
-  `@constructor`、`@destructor`、`@unroll`、`@simd`。
+  `@constructor`、`@destructor`、`@unroll`、`@simd`、`@simd_require`、`@require_uring`。
 - 元注解：`@deprecated` / `@allow_deprecated`、`@reverse`、`@derive(Eq|Clone|Debug|Hash|Ord)`、
   `@ct_only`、`@static_assert`、`@compile_error`。
 - f-string 宽度/精度/进制：生成 `snprintf` 辅助调用。
@@ -55,18 +58,35 @@
   方法表序号、枚举 tag 常量与 case 名字符串表。
 - `async fun` / `await` / `async { ... }` / `async for` / `async when`：语法、
   语义与代码生成全链路生效；`await` 只能出现在 async 函数或 async 块内。
+  默认 lowering 是协作式 CPS 调度器（运行队列 + `ucontext` 栈，await 让出并
+  驱动队列，select 主动让出），1000 个并发任务不会创建 1000 个 OS 线程；
+  `--async-backend=thread` 保留为逐任务线程的调试/对照后端。`async_scale`
+  用 1000 个 Future 断言线程数有界。
 - manifest `features = [...]`：驱动 `hasFeature("...")` 与 `@cfg(feature="...")`，
   未启用的编译期分支（含其中的 `import`）不进入代码生成。缺省 `features` 等价于
   `["full"]`，保持旧工程行为。
 - `std.dl`：`dlopen` / `dlsym` / `dlclose`、`RTLD_*` 标志、带版本符号
   (`dlSymVersion`) 与可热重载的 `Plugin`；失败抛 `E_DL_OPEN` / `E_DL_SYMBOL` /
   `E_DL_VERSION` / `E_DL_RELOAD`。
-- `std-lite`：`packages/std-lite/src/std/lite/core.sinter` 以 `import std.core`
-  复用同一份实现（不复制），模块顶部的 `// @lite` 或 `packages/std-lite/`
-  路径启用 `E_LITE_VIOLATION`：堆分配、线程/async、FS、浮点类型或字面量、
-  以及嵌入 C 的 `malloc`/`fopen`/`pthread` 都会失败。std-lite 独立版本 `0.1.0`。
-  当前闸门只扫描 lite 模块自身的声明；`std.core` 里已有的浮点辅助仍随
-  `import std.core` 进入，完整无浮点的 core 裁剪尚未完成。
+- `std.simd`：`i32` / `f32` 的 4/8 车道 `vector_size` 实现，运行时按
+  SSE2 / AVX2 / NEON / scalar 分发；`cpuSupportsSse2` / `cpuSupportsAvx2` /
+  `cpuSupportsNeon` 等能力查询。`@simd_require("avx2")` 在构建期校验目标架构
+  与 CPU，不满足报 `error[E_SIMD_UNAVAILABLE]`；未使用该注解的工程生成 C 不变。
+- `std.sys.uring`：Linux `<linux/io_uring.h>` + `io_uring_setup/enter` 的
+  SQ/CQ 封装，提供 `Ring` 初始化、`submit` / `waitCqe`、`read` / `write` /
+  `openAt` / `closeFd`、`registerFiles` / `unregisterFiles`。setup 失败
+  （ENOSYS、EINVAL 等）抛
+  `error[E_URING_UNAVAILABLE]`，不伪装成功；`@require_uring` 在非 Linux 目标
+  构建期报同一诊断。`awaitCompletion` 是阻塞 CQE 与线程后端 Future 的衔接点。
+- `std-lite`：`packages/std-lite/` 是完全独立的嵌入式实现，自带
+  `core` / `arena` / `buf` / `sm` / `arch` 模块，不导入或复用 `std` 源码。
+  固定存储、`i32` 状态码、无堆/线程/FS/浮点/异常/RTTI。模块第一行的
+  `// @lite` 或 `packages/std-lite/` 路径启用 `E_LITE_VIOLATION`：堆分配、
+  线程/async、FS、浮点类型或字面量，以及嵌入 C 的
+  `malloc`/`fopen`/`pthread` 都会失败。若同一模块同时导入 `std.lite.*`
+  与 `std` / `std.*`，编译器报 `E_LITE_MIX` 并拒绝构建。独立版本 `0.1.0`。
+  ROM 预算（默认每模块 `< 4096`、总计 `< 32768` 字节）由
+  `packages/std-lite/rom_report.sh` 生成实际对象尺寸报告。
 
 ### v3 已生效
 
@@ -211,6 +231,8 @@ when::compilation (arch()) {
 | `@align(N)` | 字段/全局 | `_Alignas(N)` |
 | `@threadlocal` | 字段/全局 | `_Thread_local` |
 | `@atomic` | 字段 | `_Atomic` |
+| `@simd_require("isa", ...)` | 声明 | 目标架构/CPU 不满足时报 `E_SIMD_UNAVAILABLE` |
+| `@require_uring` | 声明 | 非 Linux 目标报 `E_URING_UNAVAILABLE`；可带目标 OS 参数 |
 | `@deprecated` | 声明 | 调用点 `warning[W_DEPRECATED]` |
 | `@allow_deprecated` | 块 | 块内不报弃用警告 |
 | `@pre(c)` | 函数/方法 | 入口插入 `E_PRE` 检查 |
@@ -383,18 +405,20 @@ async fun main(): void {
   `E_AWAIT_NOT_FUTURE`。
 - `async for` / `async when` 复用普通循环与 `when` 的代码生成，`await` 可以
   出现在循环体、`when` 分支、`if::not` 和 `defer` 中。
-- 本轮 lowering 采用**线程后备的可恢复执行**：每个非 `main` 的 async 函数
-  生成一个 `<fn>__body` 普通 C 函数和一个分配上下文、启动 pthread、返回
-  `sinter_future*` 的包装器；`await` lower 为 `sinter_future_await`（带结果
-  拷贝）。`main` 本身若是 async，仍生成普通 `int main`，可直接 `await`。
-  `async { ... }` 在当前位置内联执行并返回已完成的 future。该模型不使用
-  VM/GC，生成物仍是普通 C；完整 CPS 状态机 lowering 尚未替换此实现。
+- 默认 lowering 是**协作式 CPS 后端**：async 函数仍生成 `<fn>__body` 与返回
+  `sinter_future*` 的包装器，但 future 不再各自占用 OS 线程；`sinter_future_start`
+  把任务放入运行队列，`await` 在 fiber 内切换回调度器、在 `main` 内驱动队列，
+  完成时唤醒等待者。`async { ... }` 在当前位置内联执行并返回已完成的 future。
+  等待任意 future 的 `select` 通过 `sinter_future_select_v` 驱动调度器，不会
+  忙等。因此 1000 个并发任务不会产生 1000 个线程。
+- `sinter --async-backend=thread` 保留旧的 pthread 后端，仅用于调试/对照；
+  默认值必须是 `cps`。
 - 运行时头/源（`sinter_async_runtime.*`）只在使用 async 的工程中生成。
 - 跨动态库：async 函数或 async 方法不能进入 `artifact = "shared"` 的
   `pub` 导出集合；导出阶段报 `E_EXPORT_GENERIC` 并提示导出同步包装器。
 - 执行器：`std.async` 提供 `Executor`（线程池）、`newSingleThreadExecutor`、
-  `spawnBlocking`；`await_timeout` / `cancel` / `ready` 由生成的 async 运行时
-  提供。
+  `spawnBlocking`；`await_timeout` / `cancel` / `ready` / `select` 由生成的
+  async 运行时提供。
 
 ## 3.7 manifest features
 
@@ -468,7 +492,10 @@ p.reload()
 | `E_AWAIT_NOT_FUTURE` | `await` 的操作数不是 `Future<T>` |
 | `E_AWAIT_BAD_TYPE` | `await` 操作数类型无法解析 |
 | `E_DL_OPEN` / `E_DL_SYMBOL` / `E_DL_VERSION` / `E_DL_RELOAD` | 动态库打开、取符号、版本符号、热重载失败（含加载器原文） |
+| `E_SIMD_UNAVAILABLE` | `@simd_require` 请求的 ISA 在目标架构/CPU 上不可用 |
+| `E_URING_UNAVAILABLE` | `@require_uring` 目标非 Linux，或运行时 `io_uring_setup` 失败 |
 | `E_LITE_VIOLATION` | `// @lite` / std-lite 模块使用堆、线程、FS 或浮点 |
+| `E_LITE_MIX` | 同一模块同时导入 `std.lite.*` 与 `std` / `std.*` |
 
 ## 6. 测试
 
@@ -491,17 +518,32 @@ async / await 由 `tests/cases/async/` 覆盖：基本 await、并发 join、`wh
 `async_export_bad/` 断言 async 共享库导出被 `E_EXPORT_GENERIC` 拒绝。
 manifest features 由 `features_manifest/` 覆盖 `hasFeature`、`@cfg` 与死分支
 import 裁剪；`std.dl` 由 `dl/` 覆盖插件加载、版本符号、热重载与 `E_DL_*`。
-std-lite 的编译期约束由 `lite_bad/` 覆盖（`E_LITE_VIOLATION`）。
+std-lite 的编译期约束由 `lite_bad/` 与 `std_lite_bad/` 覆盖
+（`E_LITE_VIOLATION`），正向往返与边界由 `std_lite/` 覆盖，
+`std.lite.*` 与 `std.*` 混用由 `lite_mix/` 覆盖（`E_LITE_MIX`）。
+ROM 预算报告：`packages/std-lite/rom_report.sh`（输出每模块与总计字节数）。
+G1 分层库的每模块正向/边界/预期错误用例位于 `tests/cases/std/<group>/`；
+`tests/cases/std/simd_boundary/` 与 `std/uring_boundary/` 分别覆盖零长度、
+单车道尾部以及最小 ring / 零长度 I/O / 非法 fd。
 
 `tests/check.sh` 额外支持可选的 `expect_warn.txt`：每行都必须出现在构建日志中，
 用于断言告警存在但构建仍然成功；可选 `abi_check.sh` 在构建后执行额外的
 产物级断言。旧 manifest 的兼容告警由 `feature_compat_warn/` 覆盖。
+`tests/cases/std/simd/` 在 x86_64 上实际执行 i32 加法和 f32 点积；
+`std/simd_unavailable/` 用 `@simd_require("sve2")` 断言
+`E_SIMD_UNAVAILABLE`。`std/uring/` 在支持的内核上执行 open/write/read/close，
+并用非法 setup 标志断言运行时 `E_URING_UNAVAILABLE`；不支持的内核只打印
+`io_uring: unsupported`。`std/uring_unavailable/` 用
+`@require_uring("windows")` 断言构建期 `E_URING_UNAVAILABLE`。
 
 测试驱动默认按 `getconf _NPROCESSORS_ONLN` 并行执行互不依赖的用例
 （`SINTER_TEST_JOBS` 可覆盖），每个用例使用独立的 `$WORK/<case>` 目录并以
 “源文件哈希 + 编译器哈希 + VERSION + CC”为键缓存通过结果
-（`SINTER_TEST_CACHE` 可覆盖，空值可禁用增量）。`tests/check_sinter.sh` 的
-stage2 -> stage3 固定点仍严格串行。
+（`SINTER_TEST_CACHE` 可覆盖，空值可禁用增量）。目标文件编译走
+`tool/cc_cache.sh`（按编译器、规范化参数、源文件和头文件内容缓存 `.o`，
+`SINTER_CC_CACHE` 可覆盖），CMake 生成器在 `ninja` 可用时自动选择 Ninja，
+每个用例的 `build/` 在复制后强制清理以避免陈旧产物。`tests/check_sinter.sh`
+的 stage2 -> stage3 固定点仍严格串行。
 
 未使用新语法的源码，其生成 C 与扩展前保持一致；`tests/check_sinter.sh` 的
 stage2/stage3 固定点仍然逐字节比较。

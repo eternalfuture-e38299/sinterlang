@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Public-key cryptography surface. No RSA/EC/X.509 implementation is linked
+// into `std.crypto`, so every operation here throws
+// `error[E_NOT_IMPLEMENTED]` instead of returning fabricated bytes.
+//
+// Callers that need these primitives should use a dedicated PKI package or
+// OpenSSL directly; `pkiBackend()` reports `"unavailable"` so capability can
+// be checked before use.
+module std.crypto.pki
+
+/// Backend name. Always `"unavailable"` in this module.
+pub fun pkiBackend(): str => "unavailable"
+
+pub fun rsaGenerate(bits: i64): str {
+    throw "error[E_NOT_IMPLEMENTED]: RSA key generation is not part of std.crypto"
+}
+
+pub fun rsaSign(privateKey: str, data: str): str {
+    throw "error[E_NOT_IMPLEMENTED]: RSA signatures are not part of std.crypto"
+}
+
+pub fun rsaVerify(publicKey: str, data: str, signature: str): bool {
+    throw "error[E_NOT_IMPLEMENTED]: RSA signatures are not part of std.crypto"
+}
+
+pub fun ecGenerate(curve: str): str {
+    throw "error[E_NOT_IMPLEMENTED]: EC key generation is not part of std.crypto"
+}
+
+pub fun ecSign(privateKey: str, data: str): str {
+    throw "error[E_NOT_IMPLEMENTED]: EC signatures are not part of std.crypto"
+}
+
+pub fun ecVerify(publicKey: str, data: str, signature: str): bool {
+    throw "error[E_NOT_IMPLEMENTED]: EC signatures are not part of std.crypto"
+}
+
+pub fun certificateParse(pem: str): str {
+    throw "error[E_NOT_IMPLEMENTED]: X.509 parsing is not part of std.crypto"
+}
+
+pub fun certificateVerify(certificate: str, host: str): bool {
+    throw "error[E_NOT_IMPLEMENTED]: X.509 verification is not part of std.crypto"
+}

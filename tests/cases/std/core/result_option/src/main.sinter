@@ -1,0 +1,23 @@
+module case_std_core_result_option
+import std
+import std.result
+import std.option
+import std.core.result
+import std.core.option
+
+fun main(): void {
+    val r = okInt(21)
+    val mapped = resultMap<str, i64>(r, fun (v: i64): str => "v=${v * 2}")
+    println(resultIsOk<i64>(r))
+    println(mapped.getOr("bad"))
+    println(resultOr<i64>(errInt("oops"), -1))
+    println(resultErrorOr<i64>(errInt("oops"), "none"))
+
+    val o = someInt(7)
+    val om = optionMap<str, i64>(o, fun (v: i64): str => "v=${v}")
+    println(optionIsSome<i64>(o))
+    println(om.getOr("none"))
+    println(optionOrValue<i64>(noneInt(), -1))
+    println(optionFilter<i64>(o, fun (v: i64): bool => v % 2 == 1).getOr(-1))
+    println(optionFilter<i64>(o, fun (v: i64): bool => v % 2 == 0).getOr(-1))
+}

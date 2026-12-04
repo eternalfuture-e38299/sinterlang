@@ -50,6 +50,18 @@ mkdir -p "$WORK" "$RESULTS"
 [ -e "$WORK/packages" ] || ln -s "$ROOT/packages" "$WORK/packages"
 PATH="$(dirname "$SINTER"):$PATH"
 export PATH
+# Generated std modules are identical across cases; a small object cache in
+# front of the C compiler removes most of the cold-build cost.
+if [ -x "$ROOT/tool/cc_cache.sh" ] && [ -z "${SINTER_NO_CC_CACHE:-}" ]; then
+    SINTER_CC_LAUNCHER="$ROOT/tool/cc_cache.sh"
+    SINTER_CC_CACHE=${SINTER_CC_CACHE:-/tmp/sinter_cc_cache}
+    export SINTER_CC_LAUNCHER SINTER_CC_CACHE
+fi
+# Ninja configures each tiny test project much faster than Unix Makefiles.
+if [ -z "${SINTER_CMAKE_GENERATOR:-}" ] && command -v ninja >/dev/null 2>&1; then
+    SINTER_CMAKE_GENERATOR=Ninja
+    export SINTER_CMAKE_GENERATOR
+fi
 export SINTER_TEST_WORK="$WORK" SINTER SINTER_VERSION ROOT CC
 
 pass=0
@@ -129,10 +141,18 @@ check_one() {
         "$ROOT"/*) rel=${src#"$ROOT/"} ;;
         *) rel=$cname ;;
     esac
-    dir="$WORK/$rel"
-    rm -rf "$dir"
+    # Each case gets its own copy root.  Nested cases (tests/cases/std/x and
+    # tests/cases/std/x/boundary) must not race on a shared parent directory.
+    # `packages` is linked at the case root so the relative dependency paths
+    # (`../../../packages/std`, etc.) resolve exactly as they do in the repo.
+    dir="$WORK/.cases/$cname/$rel"
+    rm -rf "$WORK/.cases/$cname"
     mkdir -p "$(dirname "$dir")"
+    ln -s "$ROOT/packages" "$WORK/.cases/$cname/packages"
     cp -r "$src" "$dir"
+    # Never reuse developer build trees copied along with a case: stale
+    # CMakeCache/binaries would hide a real compile failure.
+    find "$dir" -type d -name build -prune -exec rm -rf {} + 2>/dev/null || true
     rm -rf "$dir/build"
     log="$WORK/$cname.log"
 
@@ -272,9 +292,14 @@ fi
 for name in hello collections broken; do
     printf '%s\t%s\n' "$name" "$ROOT/examples/$name" >> "$WORK/cases.list"
 done
-for d in "$ROOT"/tests/cases/*; do
+for d in "$ROOT"/tests/cases/* $(find "$ROOT/tests/cases/std" -mindepth 1 -maxdepth 3 -type d 2>/dev/null | sort); do
     [ -d "$d" ] || continue
-    printf '%s\t%s\n' "$(basename "$d")" "$d" >> "$WORK/cases.list"
+    # A case root owns sinter.toml.  This excludes nested helper packages such
+    # as dynlib/lib/ while still discovering tests/cases/std/<module>/ suites.
+    [ -f "$d/sinter.toml" ] || continue
+    rel=${d#"$ROOT/tests/cases/"}
+    cname=$(printf '%s' "$rel" | tr '/' '_')
+    printf '%s\t%s\n' "$cname" "$d" >> "$WORK/cases.list"
 done
 # xargs word-splits on the tab; case names and repository paths contain no
 # whitespace.  Each worker owns its own copy/log/result files.

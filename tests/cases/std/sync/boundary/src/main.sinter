@@ -1,0 +1,14 @@
+module main
+import std
+import std.sync.channel
+import std.sync.atomic
+fun main(): void {
+    val ch = Channel(0)
+    println(ch.size())
+    println(ch.recvOr(42))
+    ch.close()
+    var n: i64 = 5
+    println(atomicCompareSwap(&n, 1, 2))
+    println(n)
+    println(atomicExchange(&n, 7))
+}

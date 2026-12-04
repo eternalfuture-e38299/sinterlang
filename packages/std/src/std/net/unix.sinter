@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// AF_UNIX stream sockets: bind/listen/connect/accept and blocking send/recv.
+// On Windows the calls return -1 and set `errno` (AF_UNIX support varies by
+// Windows release, so it is not claimed).
+module std.net.unix
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#ifndef _WIN32
+#include <unistd.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#endif
+
+    static char* sinter_unix_path(sinter_string path) {
+        char* p = (char*)malloc((size_t)path.len + 1);
+        if (!p) return NULL;
+        if (path.len > 0) memcpy(p, path.data, (size_t)path.len);
+        p[path.len] = '\0';
+        return p;
+    }
+
+    int64_t sinter_unix_listen(sinter_string path, int64_t backlog) {
+#ifndef _WIN32
+        char* p = sinter_unix_path(path);
+        if (!p) return -1;
+        if (strlen(p) >= sizeof(((struct sockaddr_un*)0)->sun_path)) { free(p); errno = ENAMETOOLONG; return -1; }
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) { free(p); return -1; }
+        struct sockaddr_un addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sun_family = AF_UNIX;
+        strcpy(addr.sun_path, p);
+        unlink(p);
+        if (bind(fd, (struct sockaddr*)&addr, sizeof(addr)) != 0 ||
+            listen(fd, (int)backlog) != 0) {
+            close(fd); free(p); return -1;
+        }
+        free(p);
+        return (int64_t)fd;
+#else
+        (void)path; (void)backlog; errno = ENOSYS; return -1;
+#endif
+    }
+
+    int64_t sinter_unix_connect(sinter_string path) {
+#ifndef _WIN32
+        char* p = sinter_unix_path(path);
+        if (!p) return -1;
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) { free(p); return -1; }
+        struct sockaddr_un addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sun_family = AF_UNIX;
+        if (strlen(p) >= sizeof(addr.sun_path)) { free(p); close(fd); errno = ENAMETOOLONG; return -1; }
+        strcpy(addr.sun_path, p);
+        if (connect(fd, (struct sockaddr*)&addr, sizeof(addr)) != 0) { free(p); close(fd); return -1; }
+        free(p);
+        return (int64_t)fd;
+#else
+        (void)path; errno = ENOSYS; return -1;
+#endif
+    }
+
+    int64_t sinter_unix_accept(int64_t server) {
+#ifndef _WIN32
+        int fd = accept((int)server, NULL, NULL);
+        return (int64_t)fd;
+#else
+        (void)server; errno = ENOSYS; return -1;
+#endif
+    }
+
+    int64_t sinter_unix_send(int64_t fd, sinter_string text) {
+#ifndef _WIN32
+        if (fd < 0 || text.len <= 0) return text.len <= 0 ? 0 : -1;
+        int64_t done = 0;
+        while (done < text.len) {
+            ssize_t n = send((int)fd, text.data + done, (size_t)(text.len - done), 0);
+            if (n < 0) { if (errno == EINTR) continue; return -1; }
+            if (n == 0) break;
+            done += n;
+        }
+        return done;
+#else
+        (void)fd; (void)text; errno = ENOSYS; return -1;
+#endif
+    }
+
+    sinter_string sinter_unix_recv(int64_t fd, int64_t max) {
+#ifndef _WIN32
+        if (fd < 0 || max <= 0) return sinter_string_from_literal("", 0);
+        char* buf = (char*)malloc((size_t)max);
+        if (!buf) return sinter_string_from_literal("", 0);
+        ssize_t n;
+        do { n = recv((int)fd, buf, (size_t)max, 0); } while (n < 0 && errno == EINTR);
+        if (n < 0) { free(buf); return sinter_string_from_literal("", 0); }
+        sinter_string r = sinter_string_from_buf(buf, (int64_t)n);
+        free(buf);
+        return r;
+#else
+        (void)fd; (void)max; return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    sinter_string sinter_unix_recv_all(int64_t fd) {
+#ifndef _WIN32
+        if (fd < 0) return sinter_string_from_literal("", 0);
+        int64_t cap = 4096, n = 0;
+        char* buf = (char*)malloc((size_t)cap);
+        if (!buf) return sinter_string_from_literal("", 0);
+        for (;;) {
+            if (n == cap) { cap *= 2; char* np = (char*)realloc(buf, (size_t)cap); if (!np) break; buf = np; }
+            ssize_t got = recv((int)fd, buf + n, (size_t)(cap - n), 0);
+            if (got < 0) { if (errno == EINTR) continue; break; }
+            if (got == 0) break;
+            n += got;
+        }
+        sinter_string r = sinter_string_from_buf(buf, n);
+        free(buf);
+        return r;
+#else
+        (void)fd; return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    void sinter_unix_close(int64_t fd) {
+#ifndef _WIN32
+        if (fd >= 0) close((int)fd);
+#else
+        (void)fd;
+#endif
+    }
+
+    int64_t sinter_unix_unlink(sinter_string path) {
+#ifndef _WIN32
+        char* p = sinter_unix_path(path);
+        if (!p) return -1;
+        int rc = unlink(p);
+        free(p);
+        return rc == 0 ? 0 : -1;
+#else
+        (void)path; errno = ENOSYS; return -1;
+#endif
+    }
+}
+
+bind C fun sinter_unix_listen(path: str, backlog: i64): i64
+bind C fun sinter_unix_connect(path: str): i64
+bind C fun sinter_unix_accept(server: i64): i64
+bind C fun sinter_unix_send(fd: i64, text: str): i64
+bind C fun sinter_unix_recv(fd: i64, max: i64): str
+bind C fun sinter_unix_recv_all(fd: i64): str
+bind C fun sinter_unix_close(fd: i64): void
+bind C fun sinter_unix_unlink(path: str): i64
+
+/// Listen on a Unix-domain socket path. Returns a descriptor or -1.
+pub fun unixListen(path: str, backlog: i64): i64 => sinter_unix_listen(path, backlog)
+/// Connect to a Unix-domain socket path. Returns a descriptor or -1.
+pub fun unixConnect(path: str): i64 => sinter_unix_connect(path)
+/// Accept one connection.
+pub fun unixAccept(server: i64): i64 => sinter_unix_accept(server)
+/// Write all text; returns bytes written or -1.
+pub fun unixSend(fd: i64, text: str): i64 => sinter_unix_send(fd, text)
+/// Read at most `max` bytes; "" on EOF/error.
+pub fun unixRecv(fd: i64, max: i64): str => sinter_unix_recv(fd, max)
+/// Read until EOF.
+pub fun unixRecvAll(fd: i64): str => sinter_unix_recv_all(fd)
+pub fun unixClose(fd: i64): void => sinter_unix_close(fd)
+/// Remove a socket path. Returns false for missing paths too.
+pub fun unixUnlink(path: str): bool => sinter_unix_unlink(path) == 0

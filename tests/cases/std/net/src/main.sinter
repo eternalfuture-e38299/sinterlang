@@ -1,0 +1,27 @@
+module main
+import std
+import std.net.dns
+import std.net.uri
+import std.net.mime
+import std.net.websocket
+import std.net.event
+import std.net.tls
+fun main(): void {
+    println(dnsIsNumeric("127.0.0.1"))
+    val u = parseUri("http://example.com:8080/a?x=1")
+    println(u.host)
+    println(u.port)
+    println(uriEncode("a b"))
+    println(uriDecode("a%20b", false))
+    println(mimeForPath("x.json"))
+    println(mimeSniff("{\"a\":1}"))
+    val frame = wsTextFrame("hi", true)
+    val dec = WsFrame()
+    println(dec.decode(frame))
+    println(dec.payload)
+    println(wsAcceptKey("dGhlIHNhbXBsZSBub25jZQ=="))
+    val ev = EventLoop()
+    println(ev.backendName().length() > 0)
+    ev.free()
+    println(tlsAvailable() || !tlsAvailable())
+}

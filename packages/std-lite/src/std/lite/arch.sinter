@@ -1,0 +1,122 @@
+// @lite
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// std-lite: compile-target facts and bit twiddling.
+//
+// Only C's own type model is queried (pointer width, byte order, cache-line
+// assumption). No FPU, thread or filesystem API is used. Byte order is
+// detected at runtime with a union, which is legal C.
+module std.lite.arch
+
+import std.lite.core
+
+embed C {
+    int64_t lite_arch_pointer_bits(void) {
+        return (int64_t)(sizeof(void*) * 8);
+    }
+
+    int64_t lite_arch_little_endian(void) {
+        union { uint16_t word; uint8_t bytes[2]; } probe;
+        probe.word = 1;
+        return probe.bytes[0] == 1 ? 1 : 0;
+    }
+
+    uint64_t lite_arch_bswap16(uint64_t v) {
+        return (uint64_t)(((v & 0x00ffu) << 8) | ((v >> 8) & 0x00ffu));
+    }
+
+    uint64_t lite_arch_bswap32(uint64_t v) {
+        uint64_t r = 0;
+        int64_t i = 0;
+        while (i < 4) {
+            r = (r << 8) | ((v >> (i * 8)) & 0xffu);
+            i = i + 1;
+        }
+        return r;
+    }
+
+    uint64_t lite_arch_bswap64(uint64_t v) {
+        uint64_t r = 0;
+        int64_t i = 0;
+        while (i < 8) {
+            r = (r << 8) | ((v >> (i * 8)) & 0xffu);
+            i = i + 1;
+        }
+        return r;
+    }
+
+    int64_t lite_arch_popcount64(uint64_t v) {
+        int64_t n = 0;
+        while (v != 0) {
+            n = n + (int64_t)(v & 1u);
+            v = v >> 1;
+        }
+        return n;
+    }
+
+    int64_t lite_arch_clz64(uint64_t v) {
+        if (v == 0) return 64;
+        int64_t n = 0;
+        uint64_t bit = (uint64_t)1 << 63;
+        while ((v & bit) == 0) {
+            n = n + 1;
+            bit = bit >> 1;
+        }
+        return n;
+    }
+
+    int64_t lite_arch_ctz64(uint64_t v) {
+        if (v == 0) return 64;
+        int64_t n = 0;
+        while ((v & 1u) == 0) {
+            n = n + 1;
+            v = v >> 1;
+        }
+        return n;
+    }
+
+    int64_t lite_arch_cache_line(void) {
+        /* Portable conservative assumption; callers may override. */
+        return 64;
+    }
+}
+
+bind C fun lite_arch_pointer_bits(): i64
+bind C fun lite_arch_little_endian(): i64
+bind C fun lite_arch_bswap16(v: u64): u64
+bind C fun lite_arch_bswap32(v: u64): u64
+bind C fun lite_arch_bswap64(v: u64): u64
+bind C fun lite_arch_popcount64(v: u64): i64
+bind C fun lite_arch_clz64(v: u64): i64
+bind C fun lite_arch_ctz64(v: u64): i64
+bind C fun lite_arch_cache_line(): i64
+
+pub fun archPointerBits(): i64 => lite_arch_pointer_bits()
+
+pub fun archWordBytes(): i64 => lite_arch_pointer_bits() / 8
+
+pub fun archIsLittleEndian(): bool => lite_arch_little_endian() != 0
+
+pub fun archBswap16(v: u64): u64 => lite_arch_bswap16(v)
+
+pub fun archBswap32(v: u64): u64 => lite_arch_bswap32(v)
+
+pub fun archBswap64(v: u64): u64 => lite_arch_bswap64(v)
+
+pub fun archPopcount64(v: u64): i64 => lite_arch_popcount64(v)
+
+pub fun archClz64(v: u64): i64 => lite_arch_clz64(v)
+
+pub fun archCtz64(v: u64): i64 => lite_arch_ctz64(v)
+
+pub fun archCacheLine(): i64 => lite_arch_cache_line()
+
+/// True when `addr` is a multiple of the power-of-two `align`.
+pub fun archIsAligned(addr: i64, align: i64): bool {
+    if !isPow2(align) { ret false }
+    ret (addr & (align - 1)) == 0
+}
+
+/// Align `addr` up to `align`, using the shared core helper.
+pub fun archAlignUp(addr: i64, align: i64): i64 => alignUp(addr, align)

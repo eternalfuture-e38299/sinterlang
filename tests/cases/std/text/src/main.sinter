@@ -1,0 +1,28 @@
+module main
+import std
+import std.text.utf8
+import std.text.utf16
+import std.text.utf32
+import std.text.regex
+import std.text.glob
+import std.text.format
+import std.text.template
+import std.text.locale
+import std.text.icu
+fun main(): void {
+    println(utf8Valid("héllo"))
+    println(utf8Length("héllo"))
+    println(utf16Decode(utf16Encode("hi😀")) == "hi😀")
+    println(utf32Decode(utf32Encode("hé")) == "hé")
+    val re = Regex("(a+)(b)")
+    println(re.find("xaabz"))
+    println(re.group(1))
+    println(globMatchPath("*.txt", "a.txt"))
+    println(formatPadInt(-42, 6))
+    println(formatIntBase(255, 16))
+    val vals = List<str>()
+    vals.add("world")
+    println(renderTemplate("hello {0} {{ok}} {1}", vals))
+    println(localeDecimalPoint().length() > 0)
+    println(icuAvailable())
+}

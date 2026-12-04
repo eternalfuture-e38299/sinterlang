@@ -1,0 +1,15 @@
+module main
+import std
+import std.log.logger
+import std.log.trace
+fun main(): void {
+    val lg = loggerNew("test")
+    lg.setLevel(LOG_ERROR)
+    println(lg.enabled(LOG_INFO))
+    println(lg.enabled(LOG_ERROR))
+    val tr = Tracer()
+    val id = tr.start("root", 0)
+    tr.finish(id)
+    println(tr.count())
+    println(tr.exportText().length() > 0)
+}

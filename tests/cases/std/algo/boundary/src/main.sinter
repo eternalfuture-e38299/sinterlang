@@ -1,0 +1,43 @@
+module case_std_algo_boundary
+import std
+import std.arrays
+import std.algo.sort
+import std.algo.search
+import std.algo.graph
+import std.algo.numeric
+import std.algo.random
+import std.algo.simd
+
+fun main(): void {
+    val empty = intArray(0, 0)
+    mergeSortInt(empty)
+    heapSortInt(empty)
+    quickSortInt(empty)
+    println(empty.size)
+    println(isSortedInt(empty))
+    println(binarySearchInt(empty, 1))
+    println(lowerBoundInt(empty, 1))
+
+    println(findSubstring("", "a"))
+    println(findSubstring("a", ""))
+    println(kmpSearch("", "a"))
+    println(editDistance("", ""))
+    println(isPalindrome(""))
+
+    val g = IntGraph(3)
+    println(g.bfs(0).size)
+    println(g.distances(0).toString())
+    println(g.topo().size)
+
+    println(isPrime64(0))
+    println(primeFactors(1).size)
+    println(binomial(3, 5))
+
+    val rng = AlgoRandom(1)
+    println(rng.nextBelow(0))
+    println(rng.sampleIndices(0, 2).size)
+
+    val a = intArray(0, 0)
+    println(dotI64(a, a))
+    println(sumI64(a))
+}

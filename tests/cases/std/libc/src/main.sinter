@@ -1,0 +1,11 @@
+module main
+import std
+import std.libc.string
+fun main(): void {
+    println(libcUpperAscii("aBc"))
+    println(libcLowerAscii("AbC"))
+    println(libcReverse("abc"))
+    println(libcTrim("  hi  "))
+    println(libcCountChar("banana", 97))
+    println(libcIsDigit(53))
+}

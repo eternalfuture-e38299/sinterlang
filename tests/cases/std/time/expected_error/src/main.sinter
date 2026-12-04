@@ -1,0 +1,7 @@
+module main
+import std
+import std.time.clock
+fun main(): void {
+    val c = MonoClock()
+    println(c.noSuchMember())
+}

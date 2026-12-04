@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// UTF-32 conversion (LE/BE). Encoded text is a byte string with four bytes
+// per codepoint. Surrogate halves and values above U+10FFFF are rejected.
+module std.text.utf32
+
+import std
+import std.text.utf8
+
+embed C {
+#include <stdint.h>
+
+    static int64_t sinter_utf32_cp_decode(const uint8_t* p, int64_t n, int64_t* cp) {
+        if (n <= 0 || !p) return 0;
+        uint8_t b0 = p[0];
+        if (b0 < 0x80) { *cp = (int64_t)b0; return 1; }
+        if (b0 < 0xC2) return 0;
+        if (b0 < 0xE0) {
+            if (n < 2 || (p[1] & 0xC0) != 0x80) return 0;
+            *cp = ((int64_t)(b0 & 0x1F) << 6) | (int64_t)(p[1] & 0x3F);
+            return 2;
+        }
+        if (b0 < 0xF0) {
+            if (n < 3 || (p[1] & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80) return 0;
+            int64_t v = ((int64_t)(b0 & 0x0F) << 12) | ((int64_t)(p[1] & 0x3F) << 6) | (int64_t)(p[2] & 0x3F);
+            if (v < 0x800 || (v >= 0xD800 && v <= 0xDFFF)) return 0;
+            *cp = v; return 3;
+        }
+        if (b0 < 0xF5) {
+            if (n < 4 || (p[1] & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80 || (p[3] & 0xC0) != 0x80) return 0;
+            int64_t v = ((int64_t)(b0 & 0x07) << 18) | ((int64_t)(p[1] & 0x3F) << 12) | ((int64_t)(p[2] & 0x3F) << 6) | (int64_t)(p[3] & 0x3F);
+            if (v < 0x10000 || v > 0x10FFFF) return 0;
+            *cp = v; return 4;
+        }
+        return 0;
+    }
+
+    static int64_t sinter_utf32_cp_encode(int64_t cp, uint8_t* out) {
+        if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
+        if (cp < 0x80) { out[0] = (uint8_t)cp; return 1; }
+        if (cp < 0x800) { out[0] = (uint8_t)(0xC0 | (cp >> 6)); out[1] = (uint8_t)(0x80 | (cp & 0x3F)); return 2; }
+        if (cp < 0x10000) { out[0] = (uint8_t)(0xE0 | (cp >> 12)); out[1] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F)); out[2] = (uint8_t)(0x80 | (cp & 0x3F)); return 3; }
+        out[0] = (uint8_t)(0xF0 | (cp >> 18)); out[1] = (uint8_t)(0x80 | ((cp >> 12) & 0x3F)); out[2] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F)); out[3] = (uint8_t)(0x80 | (cp & 0x3F)); return 4;
+    }
+
+
+    static uint32_t sinter_u32_read(const uint8_t* p, int big) {
+        if (big) return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+        return ((uint32_t)p[3] << 24) | ((uint32_t)p[2] << 16) | ((uint32_t)p[1] << 8) | p[0];
+    }
+
+    static void sinter_u32_write(uint8_t* p, uint32_t v, int big) {
+        if (big) { p[0]=(uint8_t)(v>>24); p[1]=(uint8_t)(v>>16); p[2]=(uint8_t)(v>>8); p[3]=(uint8_t)v; }
+        else     { p[0]=(uint8_t)v; p[1]=(uint8_t)(v>>8); p[2]=(uint8_t)(v>>16); p[3]=(uint8_t)(v>>24); }
+    }
+
+    sinter_string sinter_utf32_encode(sinter_string s, int64_t big) {
+        int64_t i = 0;
+        int64_t cap = s.len * 4 + 4;
+        uint8_t* out = (uint8_t*)malloc((size_t)cap);
+        if (!out) return sinter_string_from_literal("", 0);
+        int64_t n = 0;
+        while (i < s.len) {
+            int64_t cp = 0;
+            int64_t k = sinter_utf32_cp_decode((const uint8_t*)s.data + i, s.len - i, &cp);
+            if (k == 0) { free(out); return sinter_string_from_literal("", 0); }
+            if (n + 4 > cap) {
+                cap = cap * 2 + 4;
+                uint8_t* np = (uint8_t*)realloc(out, (size_t)cap);
+                if (!np) { free(out); return sinter_string_from_literal("", 0); }
+                out = np;
+            }
+            sinter_u32_write(out + n, (uint32_t)cp, (int)big);
+            n += 4;
+            i += k;
+        }
+        sinter_string r = sinter_string_from_buf((const char*)out, n);
+        free(out);
+        return r;
+    }
+
+    sinter_string sinter_utf32_decode(sinter_string b, int64_t big) {
+        if (b.len % 4 != 0) return sinter_string_from_literal("", 0);
+        uint8_t* out = (uint8_t*)malloc((size_t)(b.len + 4));
+        if (!out) return sinter_string_from_literal("", 0);
+        int64_t n = 0, i = 0;
+        const uint8_t* p = (const uint8_t*)b.data;
+        while (i < b.len) {
+            uint32_t v = sinter_u32_read(p + i, (int)big);
+            if (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) {
+                free(out);
+                return sinter_string_from_literal("", 0);
+            }
+            n += sinter_utf32_cp_encode((int64_t)v, out + n);
+            i += 4;
+        }
+        sinter_string r = sinter_string_from_buf((const char*)out, n);
+        free(out);
+        return r;
+    }
+
+    int64_t sinter_utf32_valid(sinter_string b, int64_t big) {
+        if (b.len % 4 != 0) return 0;
+        const uint8_t* p = (const uint8_t*)b.data;
+        int64_t i = 0;
+        while (i < b.len) {
+            uint32_t v = sinter_u32_read(p + i, (int)big);
+            if (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) return 0;
+            i += 4;
+        }
+        return 1;
+    }
+}
+
+bind C fun sinter_utf32_encode(s: str, big: i64): str
+bind C fun sinter_utf32_decode(b: str, big: i64): str
+bind C fun sinter_utf32_valid(b: str, big: i64): i64
+
+/// Encode UTF-8 text as UTF-32 little-endian bytes.
+pub fun utf32Encode(s: str): str => sinter_utf32_encode(s, 0)
+/// Encode UTF-8 text as UTF-32 big-endian bytes.
+pub fun utf32EncodeBE(s: str): str => sinter_utf32_encode(s, 1)
+
+/// Decode UTF-32 little-endian bytes. Throws `E_UTF32_INVALID`.
+pub fun utf32Decode(b: str): str {
+    if !utf32IsValid(b) { throw "error[E_UTF32_INVALID]: malformed UTF-32LE" }
+    ret sinter_utf32_decode(b, 0)
+}
+
+/// Decode UTF-32 big-endian bytes. Throws `E_UTF32_INVALID`.
+pub fun utf32DecodeBE(b: str): str {
+    if !utf32IsValidBE(b) { throw "error[E_UTF32_INVALID]: malformed UTF-32BE" }
+    ret sinter_utf32_decode(b, 1)
+}
+
+pub fun utf32IsValid(b: str): bool => sinter_utf32_valid(b, 0) != 0
+pub fun utf32IsValidBE(b: str): bool => sinter_utf32_valid(b, 1) != 0

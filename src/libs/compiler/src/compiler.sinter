@@ -20,6 +20,10 @@ import pkg
 
 fun version(): str => sver.text()
 
+/// Async lowering backend: `cps` (default, cooperative scheduler/fibers) or
+/// `thread` (debug: one pthread per async call).
+pub fun setAsyncBackend(name: str): void => codegen.setAsyncBackend(name)
+
 fun defaultOut(path: str): str {
     if path.endsWith(".sinter") { ret path.substring(0, path.length() - 7) + ".c" }
     ret path + ".c"
@@ -41,6 +45,9 @@ pub fun addFwdTypes(cg: CodeGen, out: List<str>): void {
 fun astUsesAsync(ast: Ast, n: i64): bool {
     if ast.kind(n) == NodeKind.Fun && hasFlag(ast.flag(n), F_ASYNC) { ret true }
     if ast.kind(n) == NodeKind.AsyncBlock { ret true }
+    // `std.async` binds the generated future-control symbols even when the
+    // program itself never writes `async`; emit the runtime so the link works.
+    if ast.kind(n) == NodeKind.Import && ast.text(n) == "std.async" { ret true }
     var i: i64 = 0
     while i < ast.size(n) {
         if astUsesAsync(ast, ast.child(n, i)) { ret true }
@@ -281,12 +288,31 @@ fun loadOneImport(ast: Ast, root: i64, n: i64, path: str, diags: Diagnostics, in
     }
 }
 
+/// A module name belongs to the independent std-lite layer.
+fun isLiteModuleName(name: str): bool {
+    if name == "std.lite" { ret true }
+    ret name.startsWith("std.lite.")
+}
+
+/// A module name belongs to the ordinary standard library. `std.lite*` is
+/// deliberately excluded: it is a different implementation with a different
+/// runtime/object model.
+fun isStdModuleName(name: str): bool {
+    if name == "std" { ret true }
+    if !name.startsWith("std.") { ret false }
+    ret !isLiteModuleName(name)
+}
+
 /// Walk a declaration/statement subtree looking for imports.  `if::compilation`
 /// branches are evaluated here so an import in the dead branch is never
-/// resolved or added to the module graph.
-fun loadImportsIn(ast: Ast, root: i64, n: i64, path: str, diags: Diagnostics, incs: List<str>, seen: List<str>, priv: List<str>, features: List<str>): void {
+/// resolved or added to the module graph.  Import nodes are also tagged as
+/// std-lite or std so `E_LITE_MIX` can reject a module that pulls in both.
+fun loadImportsIn(ast: Ast, root: i64, n: i64, path: str, diags: Diagnostics, incs: List<str>, seen: List<str>, priv: List<str>, features: List<str>, mixLite: List<i64>, mixStd: List<i64>): void {
     val k = ast.kind(n)
     if k == NodeKind.Import {
+        val m = ast.text(n)
+        if isLiteModuleName(m) { mixLite.add(n) }
+        else if isStdModuleName(m) { mixStd.add(n) }
         loadOneImport(ast, root, n, path, diags, incs, seen, priv, features)
         ret
     }
@@ -294,13 +320,13 @@ fun loadImportsIn(ast: Ast, root: i64, n: i64, path: str, diags: Diagnostics, in
         val c = Ctfe(ast, diags)
         c.setFeatures(features)
         val ok = ast.size(n) > 0 ? c.evalBool(ast.child(n, 0)) : false
-        if ok && ast.size(n) > 1 { loadImportsIn(ast, root, ast.child(n, 1), path, diags, incs, seen, priv, features) }
-        if !ok && ast.size(n) > 2 { loadImportsIn(ast, root, ast.child(n, 2), path, diags, incs, seen, priv, features) }
+        if ok && ast.size(n) > 1 { loadImportsIn(ast, root, ast.child(n, 1), path, diags, incs, seen, priv, features, mixLite, mixStd) }
+        if !ok && ast.size(n) > 2 { loadImportsIn(ast, root, ast.child(n, 2), path, diags, incs, seen, priv, features, mixLite, mixStd) }
         ret
     }
     var i: i64 = 0
     while i < ast.size(n) {
-        loadImportsIn(ast, root, ast.child(n, i), path, diags, incs, seen, priv, features)
+        loadImportsIn(ast, root, ast.child(n, i), path, diags, incs, seen, priv, features, mixLite, mixStd)
         i = i + 1
     }
 }
@@ -368,11 +394,21 @@ fun loadModule(ast: Ast, root: i64, path: str, diags: Diagnostics, incs: List<st
     // prototypes instead of bodies for everything it declares without a body,
     // so the symbols come from the linked dynamic library.
     if path.endsWith(".sinterlib") { markDeclOnly(ast, root, before, end) }
+    val mixLite = List<i64>()
+    val mixStd = List<i64>()
     var i: i64 = before
     while i < end {
         val n = ast.child(root, i)
-        loadImportsIn(ast, root, n, path, diags, incs, seen, priv, features)
+        loadImportsIn(ast, root, n, path, diags, incs, seen, priv, features, mixLite, mixStd)
         i = i + 1
+    }
+    // A module must pick one world.  std-lite is an independent implementation
+    // with fixed storage and status codes; mixing it with std in one source
+    // would silently link two runtimes/object models, so reject it up front.
+    if mixLite.size() > 0 && mixStd.size() > 0 {
+        var trigger = mixStd.get(0)
+        if ast.line(mixLite.get(0)) > ast.line(trigger) { trigger = mixLite.get(0) }
+        diags.add(ast.line(trigger), ast.col(trigger), "error[E_LITE_MIX]: " + path + " imports both std-lite and std; a module may use either std.lite.* or std.*, not both")
     }
 }
 

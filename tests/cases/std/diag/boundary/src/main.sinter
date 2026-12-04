@@ -1,0 +1,9 @@
+module main
+import std
+import std.diag.backtrace
+import std.diag.profiler
+fun main(): void {
+    println(profilerSamples())
+    println(profilerText().length())
+    println(backtraceAvailable() == true || backtraceAvailable() == false)
+}

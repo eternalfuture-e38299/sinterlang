@@ -1,0 +1,44 @@
+module case_std_algo_misc
+import std
+import std.arrays
+import std.algo.graph
+import std.algo.numeric
+import std.algo.random
+import std.algo.simd
+
+fun main(): void {
+    val g = IntGraph(4)
+    g.addUndirected(0, 1, 1)
+    g.addUndirected(1, 2, 1)
+    println(g.bfs(0).toString())
+    println(g.dfs(0).toString())
+    println(g.distances(0).toString())
+    println(g.components().toString())
+    println(g.pathExists(0, 2))
+    println(g.pathExists(0, 3))
+
+    println(isPrime64(97))
+    println(isPrime64(1))
+    println(primesUpTo(10).toString())
+    println(primeFactors(60).toString())
+    println(factorial(5))
+    println(fibonacci(10))
+    println(binomial(5, 2))
+    println(catalan(3))
+    println(isPerfectSquare(144))
+
+    val rng = AlgoRandom(42)
+    println(rng.nextBelow(10) >= 0)
+    println(rng.nextRange(1, 1))
+    println(rng.sampleIndices(10, 3).size)
+    println(rng.sampleIndices(10, 0).size)
+
+    val a = intArrayOf(1, 2, 3)
+    val b = intArrayOf(4, 5, 6)
+    println(dotI64(a, b))
+    println(sumI64(a))
+    axpyI64(2, a, b)
+    println(b.joinToString(","))
+    println(countGreaterI64(a, 1))
+    println(simdAvailable() == simdAvailable())
+}

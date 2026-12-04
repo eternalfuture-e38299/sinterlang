@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Anonymous pipes, FIFOs and `popen` process pipes.
+module std.io.pipe
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <stdio.h>
+#ifdef _WIN32
+#include <io.h>
+#include <fcntl.h>
+#define sinter_pipe_read _read
+#define sinter_pipe_write _write
+#define sinter_pipe_close _close
+#else
+#include <unistd.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#define sinter_pipe_read read
+#define sinter_pipe_write write
+#define sinter_pipe_close close
+#endif
+
+    typedef struct { int rd; int wr; } sinter_pipe_pair;
+
+    void* sinter_io_pipe_create(void) {
+        sinter_pipe_pair* p = (sinter_pipe_pair*)malloc(sizeof(sinter_pipe_pair));
+        if (!p) return NULL;
+#ifdef _WIN32
+        int fds[2];
+        if (_pipe(fds, 4096, _O_BINARY) != 0) { free(p); return NULL; }
+        p->rd = fds[0]; p->wr = fds[1];
+#else
+        int fds[2];
+        if (pipe(fds) != 0) { free(p); return NULL; }
+        p->rd = fds[0]; p->wr = fds[1];
+#endif
+        return p;
+    }
+
+    int64_t sinter_io_pipe_read_fd(void* h) {
+        return h ? (int64_t)((sinter_pipe_pair*)h)->rd : -1;
+    }
+    int64_t sinter_io_pipe_write_fd(void* h) {
+        return h ? (int64_t)((sinter_pipe_pair*)h)->wr : -1;
+    }
+    void sinter_io_pipe_close_read(void* h) {
+        if (!h) return;
+        sinter_pipe_pair* p = (sinter_pipe_pair*)h;
+        if (p->rd >= 0) { sinter_pipe_close(p->rd); p->rd = -1; }
+    }
+
+    void sinter_io_pipe_close_write(void* h) {
+        if (!h) return;
+        sinter_pipe_pair* p = (sinter_pipe_pair*)h;
+        if (p->wr >= 0) { sinter_pipe_close(p->wr); p->wr = -1; }
+    }
+
+    void sinter_io_pipe_free(void* h) {
+        if (!h) return;
+        sinter_pipe_pair* p = (sinter_pipe_pair*)h;
+        if (p->rd >= 0) sinter_pipe_close(p->rd);
+        if (p->wr >= 0) sinter_pipe_close(p->wr);
+        free(p);
+    }
+
+    int64_t sinter_io_pipe_write_text(int64_t fd, sinter_string text) {
+        if (fd < 0 || text.len <= 0) return text.len <= 0 ? 0 : -1;
+        int64_t done = 0;
+        while (done < text.len) {
+#ifdef _WIN32
+            int n = sinter_pipe_write(fd, text.data + done, (unsigned)(text.len - done));
+#else
+            ssize_t n = sinter_pipe_write(fd, text.data + done, (size_t)(text.len - done));
+#endif
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                return -1;
+            }
+            if (n == 0) break;
+            done += n;
+        }
+        return done;
+    }
+
+    sinter_string sinter_io_pipe_read_text(int64_t fd, int64_t max) {
+        if (fd < 0 || max <= 0) return sinter_string_from_literal("", 0);
+        char* buf = (char*)malloc((size_t)max);
+        if (!buf) return sinter_string_from_literal("", 0);
+#ifdef _WIN32
+        int n = sinter_pipe_read((int)fd, buf, (unsigned)max);
+#else
+        ssize_t n = sinter_pipe_read((int)fd, buf, (size_t)max);
+#endif
+        if (n < 0) { free(buf); return sinter_string_from_literal("", 0); }
+        sinter_string r = sinter_string_from_buf(buf, (int64_t)n);
+        free(buf);
+        return r;
+    }
+
+    sinter_string sinter_io_pipe_read_all(int64_t fd) {
+        if (fd < 0) return sinter_string_from_literal("", 0);
+        int64_t cap = 4096, n = 0;
+        char* buf = (char*)malloc((size_t)cap);
+        if (!buf) return sinter_string_from_literal("", 0);
+        for (;;) {
+            if (n == cap) {
+                cap *= 2;
+                char* np = (char*)realloc(buf, (size_t)cap);
+                if (!np) break;
+                buf = np;
+            }
+#ifdef _WIN32
+            int got = sinter_pipe_read((int)fd, buf + n, (unsigned)(cap - n));
+#else
+            ssize_t got = sinter_pipe_read((int)fd, buf + n, (size_t)(cap - n));
+#endif
+            if (got < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            if (got == 0) break;
+            n += got;
+        }
+        sinter_string r = sinter_string_from_buf(buf, n);
+        free(buf);
+        return r;
+    }
+
+    int64_t sinter_io_pipe_close_fd(int64_t fd) {
+        if (fd < 0) return -1;
+        return sinter_pipe_close((int)fd) == 0 ? 0 : -1;
+    }
+
+    void* sinter_io_popen(sinter_string command, sinter_string mode) {
+        char* c = (char*)malloc((size_t)command.len + 1);
+        char* m = (char*)malloc((size_t)mode.len + 1);
+        if (!c || !m) { free(c); free(m); return NULL; }
+        if (command.len > 0) memcpy(c, command.data, (size_t)command.len);
+        if (mode.len > 0) memcpy(m, mode.data, (size_t)mode.len);
+        c[command.len] = '\0'; m[mode.len] = '\0';
+        void* h = NULL;
+#ifdef _WIN32
+        h = (void*)_popen(c, m);
+#else
+        h = (void*)popen(c, m);
+#endif
+        free(c); free(m);
+        return h;
+    }
+
+    int64_t sinter_io_pclose(void* h) {
+        if (!h) return -1;
+#ifdef _WIN32
+        return (int64_t)_pclose((FILE*)h);
+#else
+        return (int64_t)pclose((FILE*)h);
+#endif
+    }
+
+    int64_t sinter_io_mkfifo(sinter_string path, int64_t mode) {
+#ifdef _WIN32
+        (void)path; (void)mode; errno = ENOSYS; return -1;
+#else
+        char* p = (char*)malloc((size_t)path.len + 1);
+        if (!p) return -1;
+        if (path.len > 0) memcpy(p, path.data, (size_t)path.len);
+        p[path.len] = '\0';
+        int rc = mkfifo(p, (mode_t)mode);
+        free(p);
+        return rc == 0 ? 0 : -1;
+#endif
+    }
+}
+
+bind C fun sinter_io_pipe_create(): ptr
+bind C fun sinter_io_pipe_read_fd(h: ptr): i64
+bind C fun sinter_io_pipe_write_fd(h: ptr): i64
+bind C fun sinter_io_pipe_close_read(h: ptr): void
+bind C fun sinter_io_pipe_close_write(h: ptr): void
+bind C fun sinter_io_pipe_free(h: ptr): void
+bind C fun sinter_io_pipe_write_text(fd: i64, text: str): i64
+bind C fun sinter_io_pipe_read_text(fd: i64, max: i64): str
+bind C fun sinter_io_pipe_read_all(fd: i64): str
+bind C fun sinter_io_pipe_close_fd(fd: i64): i64
+bind C fun sinter_io_popen(command: str, mode: str): ptr
+bind C fun sinter_io_pclose(h: ptr): i64
+bind C fun sinter_io_mkfifo(path: str, mode: i64): i64
+
+/// An anonymous pipe with readable and writable descriptors.
+pub class Pipe {
+    var handle: ptr
+
+    Pipe() { self.handle = sinter_io_pipe_create() }
+
+    ~Pipe() { self.close() }
+
+    pub fun isValid(): bool => self.handle != null
+    pub fun readFd(): i64 => sinter_io_pipe_read_fd(self.handle)
+    pub fun writeFd(): i64 => sinter_io_pipe_write_fd(self.handle)
+
+    /// Close the write side, so readers observe EOF.
+    pub fun closeWrite(): void => sinter_io_pipe_close_write(self.handle)
+    pub fun closeRead(): void => sinter_io_pipe_close_read(self.handle)
+
+    pub fun write(text: str): i64 => sinter_io_pipe_write_text(self.writeFd(), text)
+    pub fun read(max: i64): str => sinter_io_pipe_read_text(self.readFd(), max)
+    pub fun readAll(): str => sinter_io_pipe_read_all(self.readFd())
+
+    pub fun close(): void {
+        if self.handle != null { sinter_io_pipe_free(self.handle) }
+        self.handle = null
+    }
+}
+
+/// Create a FIFO. Returns true on success; on Windows this is unsupported and
+/// returns false (`E_NOT_IMPLEMENTED` semantics, checked with `lastErrno`).
+pub fun makeFifo(path: str, mode: i64): bool => sinter_io_mkfifo(path, mode) == 0
+
+/// Open a command pipe. `mode` is `"r"` or `"w"`; returns null on failure.
+pub fun popen(command: str, mode: str): ptr => sinter_io_popen(command, mode)
+
+/// Close a `popen` handle and return the child status.
+pub fun pclose(h: ptr): i64 => sinter_io_pclose(h)
+
+/// Write all bytes to a raw descriptor.
+pub fun writeFd(fd: i64, text: str): i64 => sinter_io_pipe_write_text(fd, text)
+/// Read at most `max` bytes from a raw descriptor.
+pub fun readFd(fd: i64, max: i64): str => sinter_io_pipe_read_text(fd, max)
+/// Read until EOF from a raw descriptor.
+pub fun readFdAll(fd: i64): str => sinter_io_pipe_read_all(fd)
+/// Close a raw descriptor.
+pub fun closeFd(fd: i64): bool => sinter_io_pipe_close_fd(fd) == 0

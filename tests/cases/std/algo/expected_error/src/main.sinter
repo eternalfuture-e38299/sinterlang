@@ -1,0 +1,6 @@
+module case_std_algo_expected_error
+import std
+
+fun main(): void {
+    @compile_error("E_NOT_IMPLEMENTED: algo expected_error probe")
+}

@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: iterator protocol and lazy sources (iter.iterator)
+//
+// The iterator protocol is expressed as two concrete, monomorphized cursor
+// types rather than a shared interface: the current backend emits malformed
+// vtable casts for generic interfaces whose method returns a primitive `T`
+// (for example `next(): i64`), so a generic `Iterator<T>` interface cannot be
+// used safely today.  The two types below cover the same use cases and their
+// `take` / `skip` methods return **new** cursors, giving lazy chains:
+//
+//     import std.iter.iterator
+//
+//     val r = range(0, 100).take(5).skip(2)
+//     while r.hasNext() { println(r.next()) }    // 2, 3, 4
+//
+//     val xs = intListOf(1, 2, 3)
+//     val it = listIter<i64>(xs)
+//     while it.hasNext() { println(it.next()) }
+module std.iter.iterator
+
+import std
+import std.list
+
+/// Lazy half-open integer range.
+pub class IntRange : Any {
+    var cur: i64
+    var stop: i64
+    var step: i64
+    var left: i64
+
+    IntRange(start: i64, stop: i64, step: i64 = 1, limit: i64 = -1) {
+        self.cur = start
+        self.stop = stop
+        self.step = step == 0 ? 1 : step
+        self.left = limit
+    }
+
+    pub fun hasNext(): bool {
+        if self.left == 0 { ret false }
+        if self.step > 0 { ret self.cur < self.stop }
+        ret self.cur > self.stop
+    }
+
+    pub fun next(): i64 {
+        val v = self.cur
+        self.cur = self.cur + self.step
+        if self.left > 0 { self.left = self.left - 1 }
+        ret v
+    }
+
+    /// New cursor limited to at most `n` elements.
+    pub fun take(n: i64): IntRange {
+        var limit = n
+        if limit < 0 { limit = 0 }
+        if self.left >= 0 && self.left < limit { limit = self.left }
+        ret IntRange(self.cur, self.stop, self.step, limit)
+    }
+
+    /// New cursor with the first `n` elements discarded.
+    pub fun skip(n: i64): IntRange {
+        var left = self.left
+        if left < 0 {
+            left = -1
+        } else {
+            val drop = n < 0 ? 0 : n
+            left = left > drop ? left - drop : 0
+        }
+        val drop = n < 0 ? 0 : n
+        ret IntRange(self.cur + self.step * drop, self.stop, self.step, left)
+    }
+
+    pub fun toList(): List<i64> {
+        val out = List<i64>()
+        while self.hasNext() { out.add(self.next()) }
+        ret out
+    }
+
+    pub fun sum(): i64 {
+        var total: i64 = 0
+        while self.hasNext() { total = total + self.next() }
+        ret total
+    }
+
+    pub override fun toString(): str => "IntRange(" + "${self.cur}..${self.stop})"
+}
+
+/// Lazy cursor over a borrowed `List<T>` with an optional step.
+pub class ListIter<T> : Any {
+    // Borrowed view: only the raw buffer pointer and bounds are stored, so the
+    // iterator never owns (or double-frees) the source list.
+    var data: *T
+    var count: i64
+    var idx: i64
+    var stop: i64
+    var step: i64
+
+    ListIter(data: *T, count: i64, start: i64 = 0, stop: i64 = -1, step: i64 = 1) {
+        self.data = data
+        self.count = count
+        self.idx = start < 0 ? 0 : start
+        self.stop = stop < 0 ? count : stop
+        if self.stop > count { self.stop = count }
+        self.step = step == 0 ? 1 : step
+    }
+
+    pub fun hasNext(): bool {
+        if self.step > 0 { ret self.idx < self.stop }
+        ret self.idx > self.stop
+    }
+
+    pub fun next(): T {
+        if !self.hasNext() { ret sinter_gen_blank() }
+        val v: T = sinter_gen_clone(self.data[self.idx])
+        self.idx = self.idx + self.step
+        ret v
+    }
+
+    pub fun take(n: i64): ListIter<T> {
+        var limit = n
+        if limit < 0 { limit = 0 }
+        val end = self.idx + self.step * limit
+        var newStop = self.stop
+        if self.step > 0 {
+            if end < newStop { newStop = end }
+        } else {
+            if end > newStop { newStop = end }
+        }
+        ret ListIter<T>(self.data, self.count, self.idx, newStop, self.step)
+    }
+
+    pub fun skip(n: i64): ListIter<T> {
+        val drop = n < 0 ? 0 : n
+        ret ListIter<T>(self.data, self.count, self.idx + self.step * drop, self.stop, self.step)
+    }
+
+    pub fun toList(): List<T> {
+        val out = List<T>()
+        while self.hasNext() { out.add(self.next()) }
+        ret out
+    }
+}
+
+pub fun range(start: i64, stop: i64): IntRange => IntRange(start, stop, 1, -1)
+pub fun rangeStep(start: i64, stop: i64, step: i64): IntRange => IntRange(start, stop, step, -1)
+
+pub fun listIter<T>(items: List<T>): ListIter<T> => ListIter<T>(items.data, items.size(), 0, -1, 1)
+
+pub fun collectInts(src: IntRange): List<i64> => src.toList()
+pub fun countRange(src: IntRange): i64 {
+    var n: i64 = 0
+    while src.hasNext() {
+        src.next()
+        n = n + 1
+    }
+    ret n
+}

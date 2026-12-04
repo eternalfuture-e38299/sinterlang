@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Bounded multi-producer/multi-consumer channel of i64 values.
+module std.sync.channel
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+typedef CRITICAL_SECTION sinter_ch_mu;
+typedef CONDITION_VARIABLE sinter_ch_cv;
+#define CH_LOCK(c) EnterCriticalSection(&(c)->mu)
+#define CH_UNLOCK(c) LeaveCriticalSection(&(c)->mu)
+#define CH_WAIT(c) SleepConditionVariableCS(&(c)->cv_not_empty, &(c)->mu, INFINITE)
+#define CH_SIGNAL(c) WakeConditionVariable(&(c)->cv_not_empty)
+#define CH_BROADCAST(c) WakeAllConditionVariable(&(c)->cv_not_empty)
+#define CH_BROADCAST_FULL(c) WakeAllConditionVariable(&(c)->cv_not_full)
+#define CH_WAIT_FULL(c) SleepConditionVariableCS(&(c)->cv_not_full, &(c)->mu, INFINITE)
+static void sinter_ch_init(sinter_ch_mu* m, sinter_ch_cv* a, sinter_ch_cv* b) {
+    InitializeCriticalSection(m); InitializeConditionVariable(a); InitializeConditionVariable(b);
+}
+static void sinter_ch_destroy(sinter_ch_mu* m) { DeleteCriticalSection(m); }
+#else
+#include <pthread.h>
+typedef pthread_mutex_t sinter_ch_mu;
+typedef pthread_cond_t sinter_ch_cv;
+#define CH_LOCK(c) pthread_mutex_lock(&(c)->mu)
+#define CH_UNLOCK(c) pthread_mutex_unlock(&(c)->mu)
+#define CH_WAIT(c) pthread_cond_wait(&(c)->cv_not_empty, &(c)->mu)
+#define CH_SIGNAL(c) pthread_cond_signal(&(c)->cv_not_empty)
+#define CH_BROADCAST(c) pthread_cond_broadcast(&(c)->cv_not_empty)
+#define CH_BROADCAST_FULL(c) pthread_cond_broadcast(&(c)->cv_not_full)
+#define CH_WAIT_FULL(c) pthread_cond_wait(&(c)->cv_not_full, &(c)->mu)
+static void sinter_ch_init(sinter_ch_mu* m, sinter_ch_cv* a, sinter_ch_cv* b) {
+    pthread_mutex_init(m, NULL); pthread_cond_init(a, NULL); pthread_cond_init(b, NULL);
+}
+static void sinter_ch_destroy(sinter_ch_mu* m) { pthread_mutex_destroy(m); }
+#endif
+
+    typedef struct {
+        sinter_ch_mu mu;
+        sinter_ch_cv cv_not_empty;
+        sinter_ch_cv cv_not_full;
+        int64_t* buf;
+        int64_t cap;
+        int64_t head;
+        int64_t tail;
+        int64_t count;
+        int closed;
+    } sinter_channel;
+
+    void* sinter_channel_new(int64_t capacity) {
+        if (capacity <= 0) capacity = 1;
+        sinter_channel* c = (sinter_channel*)calloc(1, sizeof(sinter_channel));
+        if (!c) return NULL;
+        c->buf = (int64_t*)calloc((size_t)capacity, sizeof(int64_t));
+        if (!c->buf) { free(c); return NULL; }
+        c->cap = capacity;
+        sinter_ch_init(&c->mu, &c->cv_not_empty, &c->cv_not_full);
+        return c;
+    }
+
+    int64_t sinter_channel_send(void* h, int64_t value, int64_t blocking) {
+        if (!h) return 0;
+        sinter_channel* c = (sinter_channel*)h;
+        CH_LOCK(c);
+        while (!c->closed && c->count == c->cap) {
+            if (!blocking) { CH_UNLOCK(c); return 0; }
+            CH_WAIT_FULL(c);
+        }
+        if (c->closed) { CH_UNLOCK(c); return 0; }
+        c->buf[c->tail] = value;
+        c->tail = (c->tail + 1) % c->cap;
+        c->count++;
+        CH_SIGNAL(c);
+        CH_UNLOCK(c);
+        return 1;
+    }
+
+    /* Returns 1 and stores the value, 0 when empty/non-blocking, -1 when
+       closed and drained. */
+    int64_t sinter_channel_recv(void* h, int64_t* out, int64_t blocking) {
+        if (!h) return -1;
+        sinter_channel* c = (sinter_channel*)h;
+        CH_LOCK(c);
+        while (!c->closed && c->count == 0) {
+            if (!blocking) { CH_UNLOCK(c); return 0; }
+            CH_WAIT(c);
+        }
+        if (c->count == 0 && c->closed) { CH_UNLOCK(c); return -1; }
+        *out = c->buf[c->head];
+        c->head = (c->head + 1) % c->cap;
+        c->count--;
+        CH_BROADCAST_FULL(c);
+        CH_UNLOCK(c);
+        return 1;
+    }
+
+    void sinter_channel_close(void* h) {
+        if (!h) return;
+        sinter_channel* c = (sinter_channel*)h;
+        CH_LOCK(c);
+        c->closed = 1;
+        CH_BROADCAST(c);
+        CH_BROADCAST_FULL(c);
+        CH_UNLOCK(c);
+    }
+
+    int64_t sinter_channel_size(void* h) {
+        if (!h) return 0;
+        sinter_channel* c = (sinter_channel*)h;
+        CH_LOCK(c);
+        int64_t n = c->count;
+        CH_UNLOCK(c);
+        return n;
+    }
+
+    int64_t sinter_channel_closed(void* h) {
+        if (!h) return 1;
+        sinter_channel* c = (sinter_channel*)h;
+        CH_LOCK(c);
+        int64_t v = c->closed;
+        CH_UNLOCK(c);
+        return v;
+    }
+
+    void sinter_channel_free(void* h) {
+        if (!h) return;
+        sinter_channel* c = (sinter_channel*)h;
+        sinter_ch_destroy(&c->mu);
+        free(c->buf);
+        free(c);
+    }
+}
+
+bind C fun sinter_channel_new(capacity: i64): ptr
+bind C fun sinter_channel_send(h: ptr, value: i64, blocking: i64): i64
+bind C fun sinter_channel_recv(h: ptr, out: *i64, blocking: i64): i64
+bind C fun sinter_channel_close(h: ptr): void
+bind C fun sinter_channel_size(h: ptr): i64
+bind C fun sinter_channel_closed(h: ptr): i64
+bind C fun sinter_channel_free(h: ptr): void
+
+/// Bounded channel. `send` blocks while full; `recv` blocks while empty.
+pub class Channel {
+    var handle: ptr
+
+    Channel(capacity: i64) { self.handle = sinter_channel_new(capacity) }
+    ~Channel() { self.free() }
+
+    pub fun isOpen(): bool => self.handle != null
+    pub fun send(value: i64): bool => sinter_channel_send(self.handle, value, 1) != 0
+    pub fun trySend(value: i64): bool => sinter_channel_send(self.handle, value, 0) != 0
+
+    /// Blocking receive; returns false after the channel is closed and empty.
+    pub fun recv(): i64 {
+        var v: i64 = 0
+        val rc = sinter_channel_recv(self.handle, &v, 1)
+        if rc <= 0 { throw "error[E_CHANNEL_CLOSED]: receive on closed channel" }
+        ret v
+    }
+
+    /// Non-blocking receive; false when empty.
+    pub fun tryRecv(): i64 {
+        var v: i64 = 0
+        val rc = sinter_channel_recv(self.handle, &v, 0)
+        if rc <= 0 { throw "error[E_CHANNEL_EMPTY]: no value available" }
+        ret v
+    }
+
+    /// Receive or a default when empty (never blocks).
+    pub fun recvOr(fallback: i64): i64 {
+        var v: i64 = 0
+        val rc = sinter_channel_recv(self.handle, &v, 0)
+        if rc == 1 { ret v }
+        ret fallback
+    }
+
+    pub fun close(): void => sinter_channel_close(self.handle)
+    pub fun size(): i64 => sinter_channel_size(self.handle)
+    pub fun isClosed(): bool => sinter_channel_closed(self.handle) != 0
+    pub fun free(): void {
+        if self.handle != null { sinter_channel_free(self.handle) }
+        self.handle = null
+    }
+}

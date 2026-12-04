@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// JSON convenience over `std.json` (a real recursive-descent parser and
+// serializer). This module adds validation and pretty/compact transforms
+// without duplicating the parser.
+module std.codec.json
+
+import std
+import std.json
+
+/// True when `text` is valid JSON.
+pub fun jsonIsValid(text: str): bool {
+    val d = Json()
+    d.parse(text)
+    ret d.isValid()
+}
+
+/// Pretty-print valid JSON; returns "" for invalid input.
+pub fun jsonPretty(text: str): str {
+    val d = Json()
+    if !d.parse(text) { ret "" }
+    ret d.pretty()
+}
+
+/// Compact valid JSON; returns "" for invalid input.
+pub fun jsonCompact(text: str): str {
+    val d = Json()
+    if !d.parse(text) { ret "" }
+    ret d.compact()
+}

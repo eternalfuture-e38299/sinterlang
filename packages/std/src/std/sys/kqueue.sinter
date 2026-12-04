@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Direct kqueue wrapper for macOS/BSD. On other systems creation returns null
+// and `wait` returns -1; `std.net.event` is the portable alternative.
+module std.sys.kqueue
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+#include <sys/event.h>
+#include <sys/time.h>
+#include <unistd.h>
+#define SINTER_HAVE_KQ 1
+#else
+#define SINTER_HAVE_KQ 0
+#endif
+
+    typedef struct {
+        int kq;
+        int64_t* fds;
+        int64_t* events;
+        int64_t count;
+        int64_t cap;
+    } sinter_kqueue;
+
+    int64_t sinter_kqueue_available(void) { return SINTER_HAVE_KQ ? 1 : 0; }
+
+    void* sinter_kqueue_new(void) {
+#if SINTER_HAVE_KQ
+        sinter_kqueue* q = (sinter_kqueue*)calloc(1, sizeof(sinter_kqueue));
+        if (!q) return NULL;
+        q->kq = kqueue();
+        if (q->kq < 0) { free(q); return NULL; }
+        return q;
+#else
+        errno = ENOSYS;
+        return NULL;
+#endif
+    }
+
+    int64_t sinter_kqueue_add(void* h, int64_t fd, int64_t events) {
+#if SINTER_HAVE_KQ
+        if (!h) return -1;
+        sinter_kqueue* q = (sinter_kqueue*)h;
+        struct kevent ke;
+        if (events & 1) {
+            EV_SET(&ke, (uintptr_t)fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+            if (kevent(q->kq, &ke, 1, NULL, 0, NULL) != 0) return -1;
+        }
+        if (events & 2) {
+            EV_SET(&ke, (uintptr_t)fd, EVFILT_WRITE, EV_ADD, 0, 0, NULL);
+            if (kevent(q->kq, &ke, 1, NULL, 0, NULL) != 0) return -1;
+        }
+        return 0;
+#else
+        (void)h; (void)fd; (void)events; errno = ENOSYS; return -1;
+#endif
+    }
+
+    int64_t sinter_kqueue_wait(void* h, int64_t timeout_ms) {
+#if SINTER_HAVE_KQ
+        if (!h) return -1;
+        sinter_kqueue* q = (sinter_kqueue*)h;
+        struct kevent evs[64];
+        struct timespec ts, *tsp = NULL;
+        if (timeout_ms >= 0) { ts.tv_sec = timeout_ms / 1000; ts.tv_nsec = (timeout_ms % 1000) * 1000000; tsp = &ts; }
+        int n = kevent(q->kq, NULL, 0, evs, 64, tsp);
+        if (n < 0) return -1;
+        if (n > q->cap) {
+            q->fds = (int64_t*)realloc(q->fds, (size_t)n * sizeof(int64_t));
+            q->events = (int64_t*)realloc(q->events, (size_t)n * sizeof(int64_t));
+            q->cap = n;
+        }
+        q->count = n;
+        for (int i = 0; i < n; ++i) {
+            int64_t ev = 0;
+            if (evs[i].filter == EVFILT_READ) ev |= 1;
+            if (evs[i].filter == EVFILT_WRITE) ev |= 2;
+            if (evs[i].flags & EV_ERROR) ev |= 4;
+            q->fds[i] = (int64_t)evs[i].ident;
+            q->events[i] = ev;
+        }
+        return n;
+#else
+        (void)h; (void)timeout_ms; errno = ENOSYS; return -1;
+#endif
+    }
+
+    int64_t sinter_kqueue_count(void* h) { return h ? ((sinter_kqueue*)h)->count : 0; }
+    int64_t sinter_kqueue_fd_at(void* h, int64_t i) {
+        if (!h) return -1;
+        sinter_kqueue* q = (sinter_kqueue*)h;
+        return (i >= 0 && i < q->count) ? q->fds[i] : -1;
+    }
+    int64_t sinter_kqueue_events_at(void* h, int64_t i) {
+        if (!h) return 0;
+        sinter_kqueue* q = (sinter_kqueue*)h;
+        return (i >= 0 && i < q->count) ? q->events[i] : 0;
+    }
+
+    void sinter_kqueue_free(void* h) {
+        if (!h) return;
+        sinter_kqueue* q = (sinter_kqueue*)h;
+#if SINTER_HAVE_KQ
+        if (q->kq >= 0) close(q->kq);
+#endif
+        free(q->fds); free(q->events); free(q);
+    }
+}
+
+bind C fun sinter_kqueue_available(): i64
+bind C fun sinter_kqueue_new(): ptr
+bind C fun sinter_kqueue_add(h: ptr, fd: i64, events: i64): i64
+bind C fun sinter_kqueue_wait(h: ptr, timeoutMs: i64): i64
+bind C fun sinter_kqueue_count(h: ptr): i64
+bind C fun sinter_kqueue_fd_at(h: ptr, i: i64): i64
+bind C fun sinter_kqueue_events_at(h: ptr, i: i64): i64
+bind C fun sinter_kqueue_free(h: ptr): void
+
+/// True when this build has kqueue.
+pub fun kqueueAvailable(): bool => sinter_kqueue_available() != 0
+
+/// kqueue set. On Linux `isAvailable` is false and `wait` returns -1.
+pub class Kqueue {
+    var handle: ptr
+
+    Kqueue() { self.handle = sinter_kqueue_new() }
+    ~Kqueue() { self.free() }
+
+    pub fun isAvailable(): bool => self.handle != null
+    pub fun add(fd: i64, events: i64): bool => sinter_kqueue_add(self.handle, fd, events) == 0
+    pub fun wait(timeoutMs: i64): i64 => sinter_kqueue_wait(self.handle, timeoutMs)
+    pub fun count(): i64 => sinter_kqueue_count(self.handle)
+    pub fun fdAt(i: i64): i64 => sinter_kqueue_fd_at(self.handle, i)
+    pub fun eventsAt(i: i64): i64 => sinter_kqueue_events_at(self.handle, i)
+    pub fun free(): void {
+        if self.handle != null { sinter_kqueue_free(self.handle) }
+        self.handle = null
+    }
+}

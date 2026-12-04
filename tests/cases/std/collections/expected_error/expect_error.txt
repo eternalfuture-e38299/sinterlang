@@ -1,0 +1,2 @@
+E_COMPILE_ERROR
+E_NOT_IMPLEMENTED: collections expected_error probe

@@ -1,0 +1,25 @@
+module case_std_collections_btreemap
+import std
+import std.collections.btreemap
+
+fun main(): void {
+    val m = BTreeMap<i64, str>()
+    var i: i64 = 0
+    while i < 20 {
+        m.put(i, "v${i}")
+        i = i + 1
+    }
+    println(m.size())
+    m.put(7, "seven")
+    println(m.size())
+    println(m.get(7))
+    println(m.firstKey())
+    println(m.lastKey())
+    println(m.lowerBound(7))
+    println(m.keys().toString())
+    println(m.remove(7))
+    println(m.size())
+    println(m.containsKey(7))
+    println(m.keyAt(0))
+    println(m.valueAt(0))
+}

@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Terminal queries and raw mode. POSIX uses `isatty`, `ioctl(TIOCGWINSZ)` and
+// `termios`. On Windows the terminal-specific calls return the documented
+// unsupported value; `isTty` still works through `_isatty`.
+module std.io.tty
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#include <termios.h>
+#include <sys/ioctl.h>
+#endif
+
+    int64_t sinter_io_tty_is_tty(int64_t fd) {
+#ifdef _WIN32
+        return _isatty((int)fd) ? 1 : 0;
+#else
+        return isatty((int)fd) ? 1 : 0;
+#endif
+    }
+
+    int64_t sinter_io_tty_cols(int64_t fd) {
+#ifdef _WIN32
+        (void)fd; return -1;
+#else
+        struct winsize ws;
+        if (ioctl((int)fd, TIOCGWINSZ, &ws) != 0) return -1;
+        return (int64_t)ws.ws_col;
+#endif
+    }
+
+    int64_t sinter_io_tty_rows(int64_t fd) {
+#ifdef _WIN32
+        (void)fd; return -1;
+#else
+        struct winsize ws;
+        if (ioctl((int)fd, TIOCGWINSZ, &ws) != 0) return -1;
+        return (int64_t)ws.ws_row;
+#endif
+    }
+
+    void* sinter_io_tty_raw_enter(int64_t fd) {
+#ifdef _WIN32
+        (void)fd; return NULL;
+#else
+        struct termios* old = (struct termios*)malloc(sizeof(struct termios));
+        if (!old) return NULL;
+        if (tcgetattr((int)fd, old) != 0) { free(old); return NULL; }
+        struct termios raw = *old;
+        raw.c_iflag &= (tcflag_t)~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+        raw.c_oflag &= (tcflag_t)~OPOST;
+        raw.c_lflag &= (tcflag_t)~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+        raw.c_cflag &= (tcflag_t)~(CSIZE | PARENB);
+        raw.c_cflag |= CS8;
+        raw.c_cc[VMIN] = 1;
+        raw.c_cc[VTIME] = 0;
+        if (tcsetattr((int)fd, TCSAFLUSH, &raw) != 0) { free(old); return NULL; }
+        return old;
+#endif
+    }
+
+    void sinter_io_tty_raw_restore(int64_t fd, void* saved) {
+#ifndef _WIN32
+        if (saved) {
+            tcsetattr((int)fd, TCSAFLUSH, (struct termios*)saved);
+            free(saved);
+        }
+#else
+        (void)fd; (void)saved;
+#endif
+    }
+
+    int64_t sinter_io_tty_echo(int64_t fd, int64_t enabled) {
+#ifdef _WIN32
+        (void)fd; (void)enabled; return -1;
+#else
+        struct termios t;
+        if (tcgetattr((int)fd, &t) != 0) return -1;
+        if (enabled) t.c_lflag |= ECHO; else t.c_lflag &= (tcflag_t)~ECHO;
+        return tcsetattr((int)fd, TCSAFLUSH, &t) == 0 ? 0 : -1;
+#endif
+    }
+}
+
+bind C fun sinter_io_tty_is_tty(fd: i64): i64
+bind C fun sinter_io_tty_cols(fd: i64): i64
+bind C fun sinter_io_tty_rows(fd: i64): i64
+bind C fun sinter_io_tty_raw_enter(fd: i64): ptr
+bind C fun sinter_io_tty_raw_restore(fd: i64, saved: ptr): void
+bind C fun sinter_io_tty_echo(fd: i64, enabled: i64): i64
+
+/// Whether `fd` refers to a terminal.
+pub fun ttyIsTty(fd: i64): bool => sinter_io_tty_is_tty(fd) != 0
+/// Terminal width, or -1 when unavailable.
+pub fun ttyCols(fd: i64): i64 => sinter_io_tty_cols(fd)
+/// Terminal height, or -1 when unavailable.
+pub fun ttyRows(fd: i64): i64 => sinter_io_tty_rows(fd)
+/// Enable or disable local echo. Returns false when unsupported.
+pub fun ttyEcho(fd: i64, enabled: bool): bool => sinter_io_tty_echo(fd, enabled ? 1 : 0) == 0
+
+/// Saved terminal state for raw mode.
+pub class RawMode {
+    var fd: i64
+    var saved: ptr
+    var active: bool
+
+    RawMode(descriptor: i64) {
+        self.fd = descriptor
+        self.saved = sinter_io_tty_raw_enter(descriptor)
+        self.active = self.saved != null
+    }
+
+    ~RawMode() { self.restore() }
+
+    pub fun isActive(): bool => self.active
+    pub fun restore(): void {
+        if self.active {
+            sinter_io_tty_raw_restore(self.fd, self.saved)
+            self.saved = null
+            self.active = false
+        }
+    }
+}

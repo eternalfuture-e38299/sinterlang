@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Reader/writer locks. POSIX uses `pthread_rwlock_t`; Windows uses
+// `SRWLOCK`.
+module std.sync.rwlock
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#ifdef _WIN32
+#include <windows.h>
+typedef struct { SRWLOCK lock; int mode; } sinter_rwlock;
+void* sinter_rwlock_new(void) {
+    sinter_rwlock* r = (sinter_rwlock*)calloc(1, sizeof(sinter_rwlock));
+    if (r) InitializeSRWLock(&r->lock);
+    return r;
+}
+void sinter_rwlock_free_handle(void* h) { free(h); }
+void sinter_rwlock_rdlock_handle(void* h) { if (h) { AcquireSRWLockShared(&((sinter_rwlock*)h)->lock); ((sinter_rwlock*)h)->mode = 1; } }
+void sinter_rwlock_wrlock_handle(void* h) { if (h) { AcquireSRWLockExclusive(&((sinter_rwlock*)h)->lock); ((sinter_rwlock*)h)->mode = 2; } }
+int64_t sinter_rwlock_tryrd(void* h) { return h ? (TryAcquireSRWLockShared(&((sinter_rwlock*)h)->lock) ? 1 : 0) : 0; }
+int64_t sinter_rwlock_trywr(void* h) { return h ? (TryAcquireSRWLockExclusive(&((sinter_rwlock*)h)->lock) ? 1 : 0) : 0; }
+void sinter_rwlock_unlock_handle(void* h) {
+    if (!h) return;
+    sinter_rwlock* r = (sinter_rwlock*)h;
+    if (r->mode == 1) ReleaseSRWLockShared(&r->lock);
+    else if (r->mode == 2) ReleaseSRWLockExclusive(&r->lock);
+    r->mode = 0;
+}
+#else
+#include <pthread.h>
+typedef struct { pthread_rwlock_t lock; } sinter_rwlock;
+void* sinter_rwlock_new(void) {
+    sinter_rwlock* r = (sinter_rwlock*)calloc(1, sizeof(sinter_rwlock));
+    if (!r) return NULL;
+    if (pthread_rwlock_init(&r->lock, NULL) != 0) { free(r); return NULL; }
+    return r;
+}
+void sinter_rwlock_free_handle(void* h) {
+    if (!h) return;
+    pthread_rwlock_destroy(&((sinter_rwlock*)h)->lock);
+    free(h);
+}
+void sinter_rwlock_rdlock_handle(void* h) { if (h) pthread_rwlock_rdlock(&((sinter_rwlock*)h)->lock); }
+void sinter_rwlock_wrlock_handle(void* h) { if (h) pthread_rwlock_wrlock(&((sinter_rwlock*)h)->lock); }
+int64_t sinter_rwlock_tryrd(void* h) {
+    if (!h) return 0;
+    return pthread_rwlock_tryrdlock(&((sinter_rwlock*)h)->lock) == 0 ? 1 : 0;
+}
+int64_t sinter_rwlock_trywr(void* h) {
+    if (!h) return 0;
+    return pthread_rwlock_trywrlock(&((sinter_rwlock*)h)->lock) == 0 ? 1 : 0;
+}
+void sinter_rwlock_unlock_handle(void* h) { if (h) pthread_rwlock_unlock(&((sinter_rwlock*)h)->lock); }
+#endif
+}
+
+bind C fun sinter_rwlock_new(): ptr
+bind C fun sinter_rwlock_free_handle(h: ptr): void
+bind C fun sinter_rwlock_rdlock_handle(h: ptr): void
+bind C fun sinter_rwlock_wrlock_handle(h: ptr): void
+bind C fun sinter_rwlock_tryrd(h: ptr): i64
+bind C fun sinter_rwlock_trywr(h: ptr): i64
+bind C fun sinter_rwlock_unlock_handle(h: ptr): void
+
+/// A reader/writer lock. The Windows path accepts the same calls; unlock is
+/// shared/exclusive-agnostic on POSIX and tracked by the caller on Windows.
+pub class RwLock {
+    var handle: ptr
+
+    RwLock() { self.handle = sinter_rwlock_new() }
+    ~RwLock() { self.free() }
+
+    pub fun readLock(): void => sinter_rwlock_rdlock_handle(self.handle)
+    pub fun writeLock(): void => sinter_rwlock_wrlock_handle(self.handle)
+    pub fun tryReadLock(): bool => sinter_rwlock_tryrd(self.handle) != 0
+    pub fun tryWriteLock(): bool => sinter_rwlock_trywr(self.handle) != 0
+    pub fun unlock(): void => sinter_rwlock_unlock_handle(self.handle)
+    pub fun free(): void {
+        if self.handle != null { sinter_rwlock_free_handle(self.handle) }
+        self.handle = null
+    }
+}

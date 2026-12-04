@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: `PersistentVector<T>` (collections.persistentvector)
+//
+// A persistent (immutable) sequence.  Every `push` / `set` / `pop` returns a
+// **new** vector and leaves the receiver untouched, so old versions remain
+// valid indefinitely.  This baseline uses copy-on-write whole-buffer snapshots;
+// it is deliberately simple and ownership-safe.  A future revision can add
+// 32-way trie structural sharing without changing the public surface.
+//
+//     import std.collections.persistentvector
+//
+//     val a = PersistentVector<i64>()
+//     val b = a.push(1).push(2)
+//     println(a.size())   // 0
+//     println(b.size())   // 2
+module std.collections.persistentvector
+
+import std
+import std.generic
+import std.list
+
+pub class PersistentVector<T> : Any {
+    var data: *T
+    var cnt: i64
+
+    PersistentVector() {
+        self.data = null
+        self.cnt = 0
+    }
+
+    ~PersistentVector() {
+        var i: i64 = 0
+        while i < self.cnt {
+            sinter_gen_drop(self.data[i])
+            i = i + 1
+        }
+        if self.data != null { free(self.data) }
+        self.data = null
+        self.cnt = 0
+    }
+
+    pub fun size(): i64 => self.cnt
+    pub fun len(): i64 => self.cnt
+    pub fun isEmpty(): bool => self.cnt == 0
+
+    pub fun get(i: i64): T {
+        if i < 0 || i >= self.cnt { ret sinter_gen_blank() }
+        ret sinter_gen_clone(self.data[i])
+    }
+
+    /// Return a new vector with `v` appended.
+    pub fun push(v: T): PersistentVector<T> {
+        val out = PersistentVector<T>()
+        val n = self.cnt + 1
+        val empty: *T = null
+        out.data = sinter_gen_grow(empty, n)
+        out.cnt = 0
+        if out.data == null { ret out }
+        var i: i64 = 0
+        while i < self.cnt {
+            out.data[i] = sinter_gen_clone(self.data[i])
+            i = i + 1
+        }
+        out.data[self.cnt] = sinter_gen_clone(v)
+        out.cnt = n
+        ret out
+    }
+
+    /// Return a new vector with index `i` replaced (out-of-range returns a copy).
+    pub fun set(i: i64, v: T): PersistentVector<T> {
+        val out = self.copy()
+        if i >= 0 && i < out.cnt {
+            sinter_gen_drop(out.data[i])
+            out.data[i] = sinter_gen_clone(v)
+        }
+        ret out
+    }
+
+    /// Return a new vector without the last element.
+    pub fun pop(): PersistentVector<T> {
+        if self.cnt == 0 { ret PersistentVector<T>() }
+        val out = PersistentVector<T>()
+        val n = self.cnt - 1
+        val empty: *T = null
+        out.data = sinter_gen_grow(empty, n)
+        out.cnt = 0
+        if out.data == null { ret out }
+        var i: i64 = 0
+        while i < n {
+            out.data[i] = sinter_gen_clone(self.data[i])
+            i = i + 1
+        }
+        out.cnt = n
+        ret out
+    }
+
+    /// Deep copy of this version.
+    pub fun copy(): PersistentVector<T> {
+        val out = PersistentVector<T>()
+        val empty: *T = null
+        out.data = sinter_gen_grow(empty, self.cnt)
+        out.cnt = 0
+        if out.data == null { ret out }
+        var i: i64 = 0
+        while i < self.cnt {
+            out.data[i] = sinter_gen_clone(self.data[i])
+            i = i + 1
+        }
+        out.cnt = self.cnt
+        ret out
+    }
+
+    pub fun toList(): List<T> {
+        val out = List<T>()
+        var i: i64 = 0
+        while i < self.cnt {
+            out.add(self.data[i])
+            i = i + 1
+        }
+        ret out
+    }
+
+    pub override fun toString(): str => self.toList().toString()
+}

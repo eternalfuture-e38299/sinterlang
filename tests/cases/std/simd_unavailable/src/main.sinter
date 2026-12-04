@@ -1,0 +1,14 @@
+// Negative gate test.  std.simd ships vector_size backends only, so SVE2 is
+// reported unavailable on every host; this keeps the expectation deterministic
+// instead of depending on whether the CI CPU happens to have AVX-512.
+module simd_unavailable
+
+import std
+
+@simd_require("sve2")
+fun sve2Kernel(): void {
+}
+
+fun main(): void {
+    sve2Kernel()
+}

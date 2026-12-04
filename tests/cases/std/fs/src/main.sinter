@@ -1,0 +1,14 @@
+module main
+import std
+import std.fs.metadata
+import std.fs.walk
+fun main(): void {
+    writeText("/tmp/sinter_fs_a.txt", "abc")
+    println(fsSize("/tmp/sinter_fs_a.txt"))
+    println(fsIsRegular("/tmp/sinter_fs_a.txt"))
+    println(fsIsDirectory("/tmp"))
+    println(fsRealPath("/tmp/sinter_fs_a.txt").length() > 0)
+    println(fsMode("/tmp/sinter_fs_a.txt") >= 0)
+    println(walk("/tmp").size() > 0)
+    println(removeTree("/tmp/sinter_fs_missing_tree"))
+}

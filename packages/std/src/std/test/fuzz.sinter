@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Deterministic pseudo-random generators used by fuzz harnesses. These are
+// not cryptographic; use `std.crypto.rng` for security.
+module std.test.fuzz
+
+import std
+import std.text
+import std.bytes
+import std.arrays
+
+/// xorshift64* generator. Same seed produces the same stream.
+pub class FuzzRng {
+    var state: i64
+
+    FuzzRng(seed: i64) {
+        self.state = seed == 0 ? 88172645463325252 : seed
+    }
+
+    pub fun next(): i64 {
+        var x = self.state
+        x = x ^ (x >> 12)
+        x = x ^ (x << 25)
+        x = x ^ (x >> 27)
+        self.state = x
+        ret x * 2685821657736338717
+    }
+
+    pub fun nextBelow(bound: i64): i64 {
+        if bound <= 0 { ret 0 }
+        val v = self.next()
+        val positive = v < 0 ? -v : v
+        ret positive % bound
+    }
+
+    /// Random bytes as a byte string.
+    pub fun bytes(n: i64): str {
+        val sb = StringBuilder()
+        var i: i64 = 0
+        while i < n {
+            val v = self.next()
+            sb.appendByte(((v % 256 + 256) % 256) as u8)
+            i = i + 1
+        }
+        ret sb.toString()
+    }
+}
+
+/// Flip, insert or delete a small number of bytes in `input`.
+pub fun fuzzMutate(input: str, seed: i64): str {
+    val rng = FuzzRng(seed)
+    if input.length() == 0 { ret rng.bytes(1 + rng.nextBelow(16)) }
+    val sb = StringBuilder()
+    sb.append(input)
+    var out = sb.toString()
+    val operations = 1 + rng.nextBelow(4)
+    var i: i64 = 0
+    while i < operations {
+        if out.length() == 0 { out = "A" }
+        val pos = rng.nextBelow(out.length())
+        val kind = rng.nextBelow(3)
+        if kind == 0 {
+            val b = (rng.nextBelow(256)) as u8
+            out = out.substring(0, pos) + textOf(byteArrayOf(b as i64)) + out.substring(pos + 1, out.length())
+        } else if kind == 1 {
+            val b = (rng.nextBelow(256)) as u8
+            out = out.substring(0, pos) + textOf(byteArrayOf(b as i64)) + out.substring(pos, out.length())
+        } else {
+            out = out.substring(0, pos) + out.substring(pos + 1, out.length())
+        }
+        i = i + 1
+    }
+    ret out
+}

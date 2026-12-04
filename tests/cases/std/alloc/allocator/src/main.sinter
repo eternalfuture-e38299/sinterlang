@@ -1,0 +1,48 @@
+module case_std_alloc_allocator
+import std
+import std.memory
+import std.core.layout
+import std.alloc.allocator
+import std.alloc.rc
+import std.alloc.container
+
+fun main(): void {
+    val p = allocBytes(16)
+    println(isNull(p))
+    fillBytes(p, 7, 16)
+    println(readU8(p))
+    freeBytes(p)
+
+    val z = allocZero(4)
+    println(readU32(z))
+    freeBytes(z)
+
+    val a = allocAligned(32, 16)
+    println(isAligned(ptrToInt(a), 16))
+    freeAligned(a)
+
+    val u = Unique<i64>(7)
+    println(u.get())
+    u.set(9)
+    println(u.get())
+    println(u.take())
+    println(u.isNull())
+
+    val r = Rc<str>("shared")
+    println(r.strongCount())
+    val r2 = r.clone()
+    println(r2.strongCount())
+    println(r2.get())
+    r2.release()
+    println(r.strongCount())
+
+    val buf = RawBuffer()
+    buf.appendByte(0x41)
+    buf.appendByte(0x42)
+    buf.appendByte(0xFF)
+    println(buf.size())
+    println(buf.toHex())
+    println(buf.get(0))
+    buf.resize(2)
+    println(buf.size())
+}

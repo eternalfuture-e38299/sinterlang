@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: `BinaryHeap<T>` (collections.binaryheap)
+//
+// An array-backed binary heap.  The default is a max-heap according to
+// `sinter_gen_cmp` (so `str` orders lexicographically); pass `false` to the
+// constructor for a min-heap.
+//
+//     import std.collections.binaryheap
+//
+//     val h = BinaryHeap<i64>()
+//     h.push(3); h.push(9); h.push(1)
+//     println(h.pop())        // 9
+module std.collections.binaryheap
+
+import std
+import std.list
+import std.generic
+
+pub class BinaryHeap<T> : Any {
+    var items: List<T>
+    var maxHeap: bool
+
+    BinaryHeap(wantMax: bool = true) {
+        self.items = List<T>()
+        self.maxHeap = wantMax
+    }
+
+    pub override fun typeLabel(): str => "BinaryHeap"
+    pub override fun toString(): str => self.items.toString()
+
+    pub fun size(): i64 => self.items.size()
+    pub fun len(): i64 => self.items.size()
+    pub fun isEmpty(): bool => self.items.size() == 0
+    pub fun clear(): void => self.items.clear()
+
+    /// Should `a` sit above `b`?
+    fun higher(a: T, b: T): bool {
+        val c = sinter_gen_cmp(a, b)
+        if self.maxHeap { ret c > 0 }
+        ret c < 0
+    }
+
+    fun swapAt(i: i64, j: i64): void {
+        val a = self.items.get(i)
+        val b = self.items.get(j)
+        self.items.set(i, b)
+        self.items.set(j, a)
+    }
+
+    fun siftUp(start: i64): void {
+        var i = start
+        while i > 0 {
+            val parent = (i - 1) / 2
+            val a = self.items.get(i)
+            val b = self.items.get(parent)
+            if !self.higher(a, b) { ret }
+            self.items.set(i, b)
+            self.items.set(parent, a)
+            i = parent
+        }
+    }
+
+    fun siftDown(start: i64): void {
+        var i = start
+        val n = self.items.size()
+        while true {
+            var best = i
+            val left = i * 2 + 1
+            val right = i * 2 + 2
+            if left < n {
+                val a = self.items.get(left)
+                val b = self.items.get(best)
+                if self.higher(a, b) { best = left }
+            }
+            if right < n {
+                val a = self.items.get(right)
+                val b = self.items.get(best)
+                if self.higher(a, b) { best = right }
+            }
+            if best == i { ret }
+            self.swapAt(i, best)
+            i = best
+        }
+    }
+
+    pub fun push(v: T): void {
+        self.items.add(v)
+        self.siftUp(self.items.size() - 1)
+    }
+
+    pub fun peek(): T => self.items.first()
+
+    pub fun pop(): T {
+        if self.items.size() == 0 { ret self.items.blank() }
+        val top = self.items.get(0)
+        val last = self.items.removeLast()
+        if self.items.size() > 0 {
+            self.items.set(0, last)
+            self.siftDown(0)
+        }
+        ret top
+    }
+
+    /// Build a heap from an existing list without reallocating element storage.
+    pub fun heapify(source: List<T>): void {
+        self.items.clear()
+        var i: i64 = 0
+        while i < source.size() {
+            self.items.add(source.get(i))
+            i = i + 1
+        }
+        var k: i64 = self.items.size() / 2 - 1
+        while k >= 0 {
+            self.siftDown(k)
+            k = k - 1
+        }
+    }
+
+    /// Drain the heap into ascending order for a max-heap (descending for a
+    /// min-heap).  The heap is consumed.
+    pub fun drainSorted(): List<T> {
+        val out = List<T>()
+        while self.items.size() > 0 { out.add(self.pop()) }
+        ret out
+    }
+}

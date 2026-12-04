@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: C11-style atomics (core.atomic)
+//
+// The implementation uses the compiler's `__atomic_*` builtins (GCC/Clang),
+// which expose exactly the C11 memory-ordering model while remaining valid
+// under the project's default `-std=c99` C mode.  Every operation names its
+// ordering explicitly at the C layer; the Sinter surface keeps the usual
+// sequentially-consistent defaults and adds `*Relaxed`/`*Acquire`/`*Release`
+// variants where they matter.
+//
+//     import std.core.atomic
+//
+//     val counter = AtomicI64(0)
+//     counter.fetchAdd(1)
+//     println(counter.load())       // 1
+module std.core.atomic
+
+embed C {
+    #include <stdint.h>
+    #include <stdlib.h>
+
+    typedef struct { int64_t value; } sinter_atomic_i64;
+    typedef struct { uint8_t value; } sinter_atomic_bool;
+
+    void* sinter_atomic_i64_new(int64_t v) {
+        sinter_atomic_i64* p = (sinter_atomic_i64*)malloc(sizeof(sinter_atomic_i64));
+        if (!p) return 0;
+        __atomic_store_n(&p->value, v, __ATOMIC_SEQ_CST);
+        return (void*)p;
+    }
+
+    void sinter_atomic_i64_free(void* h) { free(h); }
+
+    int64_t sinter_atomic_i64_load(void* h) {
+        return __atomic_load_n(&((sinter_atomic_i64*)h)->value, __ATOMIC_SEQ_CST);
+    }
+
+    int64_t sinter_atomic_i64_load_relaxed(void* h) {
+        return __atomic_load_n(&((sinter_atomic_i64*)h)->value, __ATOMIC_RELAXED);
+    }
+
+    void sinter_atomic_i64_store(void* h, int64_t v) {
+        __atomic_store_n(&((sinter_atomic_i64*)h)->value, v, __ATOMIC_SEQ_CST);
+    }
+
+    void sinter_atomic_i64_store_release(void* h, int64_t v) {
+        __atomic_store_n(&((sinter_atomic_i64*)h)->value, v, __ATOMIC_RELEASE);
+    }
+
+    int64_t sinter_atomic_i64_fetch_add(void* h, int64_t v) {
+        return __atomic_fetch_add(&((sinter_atomic_i64*)h)->value, v, __ATOMIC_SEQ_CST);
+    }
+
+    int64_t sinter_atomic_i64_fetch_sub(void* h, int64_t v) {
+        return __atomic_fetch_sub(&((sinter_atomic_i64*)h)->value, v, __ATOMIC_SEQ_CST);
+    }
+
+    int64_t sinter_atomic_i64_fetch_and(void* h, int64_t v) {
+        return __atomic_fetch_and(&((sinter_atomic_i64*)h)->value, v, __ATOMIC_SEQ_CST);
+    }
+
+    int64_t sinter_atomic_i64_fetch_or(void* h, int64_t v) {
+        return __atomic_fetch_or(&((sinter_atomic_i64*)h)->value, v, __ATOMIC_SEQ_CST);
+    }
+
+    int64_t sinter_atomic_i64_fetch_xor(void* h, int64_t v) {
+        return __atomic_fetch_xor(&((sinter_atomic_i64*)h)->value, v, __ATOMIC_SEQ_CST);
+    }
+
+    int64_t sinter_atomic_i64_exchange(void* h, int64_t v) {
+        return __atomic_exchange_n(&((sinter_atomic_i64*)h)->value, v, __ATOMIC_SEQ_CST);
+    }
+
+    int64_t sinter_atomic_i64_cas(void* h, int64_t expected, int64_t desired) {
+        int64_t old = expected;
+        __atomic_compare_exchange_n(&((sinter_atomic_i64*)h)->value, &old, desired, 0,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+        return old;
+    }
+
+    void* sinter_atomic_bool_new(int64_t v) {
+        sinter_atomic_bool* p = (sinter_atomic_bool*)malloc(sizeof(sinter_atomic_bool));
+        if (!p) return 0;
+        __atomic_store_n(&p->value, v ? 1u : 0u, __ATOMIC_SEQ_CST);
+        return (void*)p;
+    }
+
+    void sinter_atomic_bool_free(void* h) { free(h); }
+
+    int64_t sinter_atomic_bool_load(void* h) {
+        return __atomic_load_n(&((sinter_atomic_bool*)h)->value, __ATOMIC_SEQ_CST) ? 1 : 0;
+    }
+
+    void sinter_atomic_bool_store(void* h, int64_t v) {
+        __atomic_store_n(&((sinter_atomic_bool*)h)->value, (uint8_t)(v ? 1u : 0u), __ATOMIC_SEQ_CST);
+    }
+
+    int64_t sinter_atomic_bool_exchange(void* h, int64_t v) {
+        return __atomic_exchange_n(&((sinter_atomic_bool*)h)->value,
+                                   (uint8_t)(v ? 1u : 0u), __ATOMIC_SEQ_CST) ? 1 : 0;
+    }
+
+    int64_t sinter_atomic_bool_cas(void* h, int64_t expected, int64_t desired) {
+        uint8_t old = (uint8_t)(expected ? 1u : 0u);
+        __atomic_compare_exchange_n(&((sinter_atomic_bool*)h)->value, &old,
+                                    (uint8_t)(desired ? 1u : 0u), 0,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+        return old ? 1 : 0;
+    }
+
+    void sinter_atomic_fence(void) {
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    }
+}
+
+bind C fun sinter_atomic_i64_new(v: i64): ptr
+bind C fun sinter_atomic_i64_free(h: ptr): void
+bind C fun sinter_atomic_i64_load(h: ptr): i64
+bind C fun sinter_atomic_i64_load_relaxed(h: ptr): i64
+bind C fun sinter_atomic_i64_store(h: ptr, v: i64): void
+bind C fun sinter_atomic_i64_store_release(h: ptr, v: i64): void
+bind C fun sinter_atomic_i64_fetch_add(h: ptr, v: i64): i64
+bind C fun sinter_atomic_i64_fetch_sub(h: ptr, v: i64): i64
+bind C fun sinter_atomic_i64_fetch_and(h: ptr, v: i64): i64
+bind C fun sinter_atomic_i64_fetch_or(h: ptr, v: i64): i64
+bind C fun sinter_atomic_i64_fetch_xor(h: ptr, v: i64): i64
+bind C fun sinter_atomic_i64_exchange(h: ptr, v: i64): i64
+bind C fun sinter_atomic_i64_cas(h: ptr, expected: i64, desired: i64): i64
+bind C fun sinter_atomic_bool_new(v: i64): ptr
+bind C fun sinter_atomic_bool_free(h: ptr): void
+bind C fun sinter_atomic_bool_load(h: ptr): i64
+bind C fun sinter_atomic_bool_store(h: ptr, v: i64): void
+bind C fun sinter_atomic_bool_exchange(h: ptr, v: i64): i64
+bind C fun sinter_atomic_bool_cas(h: ptr, expected: i64, desired: i64): i64
+bind C fun sinter_atomic_fence(): void
+
+/// Sequentially-consistent 64-bit atomic integer.
+pub class AtomicI64 {
+    var handle: ptr
+
+    AtomicI64(initial: i64 = 0) { self.handle = sinter_atomic_i64_new(initial) }
+
+    ~AtomicI64() {
+        if self.handle != null { sinter_atomic_i64_free(self.handle) }
+        self.handle = null
+    }
+
+    pub fun load(): i64 => sinter_atomic_i64_load(self.handle)
+    pub fun loadRelaxed(): i64 => sinter_atomic_i64_load_relaxed(self.handle)
+    pub fun store(v: i64): void => sinter_atomic_i64_store(self.handle, v)
+    pub fun storeRelease(v: i64): void => sinter_atomic_i64_store_release(self.handle, v)
+
+    /// Adds `v` and returns the previous value.
+    pub fun fetchAdd(v: i64): i64 => sinter_atomic_i64_fetch_add(self.handle, v)
+    pub fun fetchSub(v: i64): i64 => sinter_atomic_i64_fetch_sub(self.handle, v)
+    pub fun fetchAnd(v: i64): i64 => sinter_atomic_i64_fetch_and(self.handle, v)
+    pub fun fetchOr(v: i64): i64 => sinter_atomic_i64_fetch_or(self.handle, v)
+    pub fun fetchXor(v: i64): i64 => sinter_atomic_i64_fetch_xor(self.handle, v)
+    pub fun exchange(v: i64): i64 => sinter_atomic_i64_exchange(self.handle, v)
+
+    /// Compare-and-swap.  Returns true when the stored value equalled
+    /// `expected` and was replaced with `desired`.
+    pub fun compareExchange(expected: i64, desired: i64): bool {
+        ret sinter_atomic_i64_cas(self.handle, expected, desired) == expected
+    }
+
+    /// Atomic `+=`; returns the new value.
+    pub fun add(v: i64): i64 {
+        ret sinter_atomic_i64_fetch_add(self.handle, v) + v
+    }
+}
+
+/// Sequentially-consistent atomic boolean.
+pub class AtomicBool {
+    var handle: ptr
+
+    AtomicBool(initial: bool = false) { self.handle = sinter_atomic_bool_new(initial ? 1 : 0) }
+
+    ~AtomicBool() {
+        if self.handle != null { sinter_atomic_bool_free(self.handle) }
+        self.handle = null
+    }
+
+    pub fun load(): bool => sinter_atomic_bool_load(self.handle) != 0
+    pub fun store(v: bool): void => sinter_atomic_bool_store(self.handle, v ? 1 : 0)
+    pub fun exchange(v: bool): bool => sinter_atomic_bool_exchange(self.handle, v ? 1 : 0) != 0
+    pub fun compareExchange(expected: bool, desired: bool): bool {
+        ret sinter_atomic_bool_cas(self.handle, expected ? 1 : 0, desired ? 1 : 0) == (expected ? 1 : 0)
+    }
+}
+
+/// A one-shot test-and-set flag (atomics-based spin lock primitive).
+pub class AtomicFlag {
+    var handle: ptr
+
+    AtomicFlag() { self.handle = sinter_atomic_bool_new(0) }
+
+    ~AtomicFlag() {
+        if self.handle != null { sinter_atomic_bool_free(self.handle) }
+        self.handle = null
+    }
+
+    /// Atomically set the flag; returns true only for the first caller.
+    pub fun testAndSet(): bool => sinter_atomic_bool_exchange(self.handle, 1) == 0
+
+    pub fun clear(): void => sinter_atomic_bool_store(self.handle, 0)
+    pub fun isSet(): bool => sinter_atomic_bool_load(self.handle) != 0
+}
+
+/// Full sequentially-consistent thread fence.
+pub fun atomicFence(): void => sinter_atomic_fence()

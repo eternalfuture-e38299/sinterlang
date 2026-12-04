@@ -1,0 +1,24 @@
+module main
+import std
+import std.list
+import std.archive.encoding
+import std.archive.gzip
+import std.archive.zlib
+import std.archive.zip
+import std.archive.tar
+import std.archive.lz4
+import std.archive.zstd
+fun main(): void {
+    println(hexEncodeData("abc"))
+    println(base64EncodeData("abc"))
+    println(gzipDecompress(gzipCompress("hello")) == "hello")
+    println(zlibDecompress(zlibCompress("hello")) == "hello")
+    val names = List<str>()
+    names.add("a.txt")
+    val contents = List<str>()
+    contents.add("alpha")
+    println(zipExtract(zipBuild(names, contents), "a.txt"))
+    println(tarExtract(tarBuild(names, contents, 0), "a.txt"))
+    if lz4Available() { println(lz4Decompress(lz4Compress("x")) == "x") } else { println(true) }
+    if zstdAvailable() { println(zstdDecompress(zstdCompress("x", 3)) == "x") } else { println(true) }
+}

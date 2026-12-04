@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Process creation and waiting. The portable shell helpers use `system` and
+// `popen`; `processSpawn` uses `fork`+`execvp` with an argv text where one
+// argument is one line. Windows supports the shell helpers and reports
+// `processSpawn` as unsupported.
+module std.process.exec
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <errno.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#ifndef _WIN32
+#include <unistd.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <signal.h>
+#endif
+
+    static char* sinter_proc_cstr(sinter_string s) {
+        char* p = (char*)malloc((size_t)s.len + 1);
+        if (!p) return NULL;
+        if (s.len > 0) memcpy(p, s.data, (size_t)s.len);
+        p[s.len] = '\0';
+        return p;
+    }
+
+    int64_t sinter_proc_run_shell(sinter_string command) {
+        char* c = sinter_proc_cstr(command);
+        if (!c) return -1;
+        int rc = system(c);
+        free(c);
+        return (int64_t)rc;
+    }
+
+    sinter_string sinter_proc_capture_shell(sinter_string command) {
+        char* c = sinter_proc_cstr(command);
+        if (!c) return sinter_string_from_literal("", 0);
+        FILE* p = popen(c, "r");
+        free(c);
+        if (!p) return sinter_string_from_literal("", 0);
+        int64_t cap = 4096, n = 0;
+        char* buf = (char*)malloc((size_t)cap);
+        if (!buf) { pclose(p); return sinter_string_from_literal("", 0); }
+        for (;;) {
+            if (n == cap) { cap *= 2; char* np = (char*)realloc(buf, (size_t)cap); if (!np) break; buf = np; }
+            size_t got = fread(buf + n, 1, (size_t)(cap - n), p);
+            n += (int64_t)got;
+            if (got == 0) break;
+        }
+        pclose(p);
+        sinter_string r = sinter_string_from_buf(buf, n);
+        free(buf);
+        return r;
+    }
+
+    /* argv: one argument per line (arguments may not contain newlines). */
+    int64_t sinter_proc_spawn(sinter_string path, sinter_string args, int64_t detach) {
+#ifndef _WIN32
+        char* p = sinter_proc_cstr(path);
+        if (!p) return -1;
+        int count = 1;
+        for (int64_t i = 0; i < args.len; ++i) if (args.data[i] == '\n') count++;
+        char** argv = (char**)calloc((size_t)count + 2, sizeof(char*));
+        if (!argv) { free(p); return -1; }
+        argv[0] = p;
+        int idx = 1;
+        int64_t start = 0;
+        for (int64_t i = 0; i <= args.len; ++i) {
+            if (i == args.len || args.data[i] == '\n') {
+                if (i > start) {
+                    char* a = (char*)malloc((size_t)(i - start) + 1);
+                    if (!a) break;
+                    memcpy(a, args.data + start, (size_t)(i - start));
+                    a[i - start] = '\0';
+                    argv[idx++] = a;
+                }
+                start = i + 1;
+            }
+        }
+        argv[idx] = NULL;
+        pid_t pid = fork();
+        if (pid == 0) {
+            execvp(p, argv);
+            _exit(127);
+        }
+        for (int i = 0; i < idx; ++i) free(argv[i]);
+        free(argv);
+        if (pid < 0) return -1;
+        if (detach) return (int64_t)pid;
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+        return (int64_t)pid;
+#else
+        (void)path; (void)args; (void)detach; errno = ENOSYS; return -1;
+#endif
+    }
+
+    /* Wait for a pid. Returns exit code, 128+signal, or -1. */
+    int64_t sinter_proc_wait(int64_t pid) {
+#ifndef _WIN32
+        int status = 0;
+        pid_t r;
+        do { r = waitpid((pid_t)pid, &status, 0); } while (r < 0 && errno == EINTR);
+        if (r < 0) return -1;
+        if (WIFEXITED(status)) return (int64_t)WEXITSTATUS(status);
+        if (WIFSIGNALED(status)) return 128 + (int64_t)WTERMSIG(status);
+        return -1;
+#else
+        (void)pid; return -1;
+#endif
+    }
+
+    int64_t sinter_proc_kill(int64_t pid, int64_t sig) {
+#ifndef _WIN32
+        return kill((pid_t)pid, (int)sig) == 0 ? 0 : -1;
+#else
+        (void)pid; (void)sig; errno = ENOSYS; return -1;
+#endif
+    }
+
+    int64_t sinter_proc_getpid(void) {
+#ifdef _WIN32
+        return (int64_t)GetCurrentProcessId();
+#else
+        return (int64_t)getpid();
+#endif
+    }
+
+    int64_t sinter_proc_getppid(void) {
+#ifdef _WIN32
+        return 0;
+#else
+        return (int64_t)getppid();
+#endif
+    }
+
+    int64_t sinter_proc_last_status(void) { return (int64_t)errno; }
+}
+
+bind C fun sinter_proc_run_shell(command: str): i64
+bind C fun sinter_proc_capture_shell(command: str): str
+bind C fun sinter_proc_spawn(path: str, args: str, detach: i64): i64
+bind C fun sinter_proc_wait(pid: i64): i64
+bind C fun sinter_proc_kill(pid: i64, sig: i64): i64
+bind C fun sinter_proc_getpid(): i64
+bind C fun sinter_proc_getppid(): i64
+
+/// Run a shell command (returns the raw `system` status).
+pub fun processRunShell(command: str): i64 => sinter_proc_run_shell(command)
+/// Capture stdout of a shell command.
+pub fun processCapture(command: str): str => sinter_proc_capture_shell(command)
+/// Spawn a program with one argument per newline. Returns pid, or -1.
+pub fun processSpawn(path: str, args: str, detach: bool): i64 =>
+    sinter_proc_spawn(path, args, detach ? 1 : 0)
+/// Wait for a pid and decode its exit status (128+signal when killed).
+pub fun processWait(pid: i64): i64 => sinter_proc_wait(pid)
+/// Send a signal (POSIX); false when unsupported.
+pub fun processKill(pid: i64, signal: i64): bool => sinter_proc_kill(pid, signal) == 0
+pub fun processId(): i64 => sinter_proc_getpid()
+pub fun processParentId(): i64 => sinter_proc_getppid()
+
+/// Common POSIX signal numbers (correct on Linux and BSD).
+pub const SIG_TERM: i64 = 15
+pub const SIG_KILL: i64 = 9
+pub const SIG_INT: i64 = 2
+pub const SIG_HUP: i64 = 1

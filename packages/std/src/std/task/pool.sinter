@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Task-pool helpers over the async executor. Tasks use the existing
+// `(ptr) -> ptr` entry contract, so no callback bridge is introduced.
+module std.task.pool
+
+import std
+import std.async.executor
+
+/// A named wrapper around `Executor`.
+pub class TaskPool {
+    var executor: Executor
+    var threads: i64
+
+    TaskPool(workers: i64) {
+        self.threads = workers > 0 ? workers : 1
+        self.executor = Executor(self.threads)
+    }
+
+    ~TaskPool() { self.shutdown() }
+
+    pub fun size(): i64 => self.threads
+    pub fun isRunning(): bool => self.executor.isRunning()
+    pub fun submit(fn: (ptr) -> ptr, arg: ptr): void => self.executor.submit(fn, arg)
+    pub fun shutdown(): void => self.executor.shutdown()
+}
+
+/// Create a pool with `workers` threads (at least one).
+pub fun taskPoolNew(workers: i64): TaskPool => TaskPool(workers)
+
+/// Submit one task to a pool.
+pub fun taskSubmit(pool: TaskPool, fn: (ptr) -> ptr, arg: ptr): void => pool.submit(fn, arg)
+
+/// Wait for all tasks and stop the pool.
+pub fun taskPoolShutdown(pool: TaskPool): void => pool.shutdown()

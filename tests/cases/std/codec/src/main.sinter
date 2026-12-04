@@ -1,0 +1,32 @@
+module main
+import std
+import std.codec.json
+import std.codec.csv
+import std.codec.yaml
+import std.codec.xml
+import std.codec.msgpack
+import std.codec.cbor
+import std.codec.protobuf
+fun main(): void {
+    println(jsonIsValid("{\"a\":1}"))
+    println(csvRowCount("a,b\n1,2\n"))
+    val y = yamlParse("name: sinter\n")
+    println(y.get("name"))
+    val x = xmlParse("<root><child>hi</child></root>")
+    println(x.root.childText("child"))
+    val mw = MsgpackWriter()
+    mw.arrayHeader(1)
+    mw.intValue(7)
+    val mr = MsgpackReader(mw.bytes())
+    println(mr.readArrayHeader())
+    println(mr.readInt())
+    val cw = CborWriter()
+    cw.uintValue(9)
+    val cr = CborReader(cw.bytes())
+    println(cr.readInt())
+    val pw = ProtobufWriter()
+    pw.fieldVarint(1, 5)
+    val pr = ProtobufReader(pw.bytes())
+    println(pr.nextField())
+    println(pr.readVarintValue())
+}

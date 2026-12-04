@@ -1,0 +1,7 @@
+module main
+import std
+import std.sys.epoll
+fun main(): void {
+    val e = Epoll()
+    println(e.noSuchMember())
+}

@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: non-generic byte container (alloc.container)
+//
+// `RawBuffer` is the shared, allocation-aware base used by the collection
+// layer for byte-oriented storage (bitsets, serialization scratch space and
+// small-vector overflow).  It is intentionally non-generic: one byte view that
+// any typed collection can cast when it grows.
+//
+//     import std.alloc.container
+//
+//     val b = RawBuffer()
+//     b.appendByte(0x41)
+//     b.appendByte(0x42)
+//     println(b.size())              // 2
+module std.alloc.container
+
+import std
+import std.alloc.allocator
+
+embed C {
+    #include <stdint.h>
+    #include <stdlib.h>
+
+    sinter_string sinter_alloc_hex(uint8_t* data, int64_t n) {
+        static const char digits[] = "0123456789abcdef";
+        if (n <= 0) return sinter_string_from_buf("", 0);
+        char* out = (char*)malloc((size_t)n * 2);
+        if (!out) return sinter_string_from_buf("", 0);
+        for (int64_t i = 0; i < n; ++i) {
+            out[i * 2] = digits[(data[i] >> 4) & 0xF];
+            out[i * 2 + 1] = digits[data[i] & 0xF];
+        }
+        sinter_string s = sinter_string_from_buf(out, n * 2);
+        free(out);
+        return s;
+    }
+}
+
+bind C fun sinter_alloc_hex(data: *u8, n: i64): str
+
+pub class RawBuffer : Any {
+    var data: *u8
+    var len: i64
+    var cap: i64
+
+    RawBuffer(initial: i64 = 0) {
+        self.data = null
+        self.len = 0
+        self.cap = 0
+        if initial > 0 { self.reserve(initial) }
+    }
+
+    ~RawBuffer() {
+        if self.data != null { freeBytes(self.data as ptr) }
+        self.data = null
+        self.len = 0
+        self.cap = 0
+    }
+
+    pub fun size(): i64 => self.len
+    pub fun capacity(): i64 => self.cap
+    pub fun isEmpty(): bool => self.len == 0
+    pub fun raw(): *u8 => self.data
+
+    /// Grow the backing store to at least `need` bytes (geometric growth).
+    pub fun reserve(need: i64): void {
+        if need <= self.cap { ret }
+        var next = self.cap
+        if next < 16 { next = 16 }
+        while next < need { next = next * 2 }
+        val grown: *u8 = reallocBytes(self.data as ptr, next) as *u8
+        if grown == null { ret }
+        self.data = grown
+        self.cap = next
+    }
+
+    /// Release unused capacity.  The contents up to `len` are preserved.
+    pub fun shrinkToFit(): void {
+        if self.len >= self.cap { ret }
+        if self.len == 0 {
+            if self.data != null { freeBytes(self.data as ptr) }
+            self.data = null
+            self.cap = 0
+            ret
+        }
+        val exact: *u8 = reallocBytes(self.data as ptr, self.len) as *u8
+        if exact == null { ret }
+        self.data = exact
+        self.cap = self.len
+    }
+
+    pub fun appendByte(v: u8): void {
+        self.reserve(self.len + 1)
+        if self.len >= self.cap { ret }
+        self.data[self.len] = v
+        self.len = self.len + 1
+    }
+
+    /// Append `n` bytes copied from `src`.
+    pub fun append(src: ptr, n: i64): void {
+        if n <= 0 || src == null { ret }
+        self.reserve(self.len + n)
+        if self.len + n > self.cap { ret }
+        copyBytes((self.data + self.len) as ptr, src, n)
+        self.len = self.len + n
+    }
+
+    /// Append another buffer's bytes.
+    pub fun appendBuffer(other: RawBuffer): void {
+        if other.len <= 0 { ret }
+        self.append(other.data as ptr, other.len)
+    }
+
+    pub fun get(i: i64): u8 {
+        if i < 0 || i >= self.len { ret 0 as u8 }
+        ret self.data[i]
+    }
+
+    pub fun set(i: i64, v: u8): void {
+        if i < 0 || i >= self.len { ret }
+        self.data[i] = v
+    }
+
+    pub fun setAt(i: i64, v: u8): void => self.set(i, v)
+
+    /// Shrink to `n` bytes (does not zero the tail).
+    pub fun resize(n: i64): void {
+        if n < 0 { ret }
+        if n > self.len {
+            self.reserve(n)
+            if n > self.cap { ret }
+            fillBytes((self.data + self.len) as ptr, 0, n - self.len)
+        }
+        self.len = n
+    }
+
+    pub fun clear(): void { self.len = 0 }
+
+    /// Copy `n` bytes starting at `offset` into `dst`.
+    pub fun copyTo(offset: i64, dst: ptr, n: i64): void {
+        if offset < 0 || n <= 0 || offset + n > self.len { ret }
+        copyBytes(dst, (self.data + offset) as ptr, n)
+    }
+
+    /// A checked mutable view starting at `offset`; null when the range is invalid.
+    pub fun view(offset: i64, n: i64): *u8 {
+        if offset < 0 || n < 0 || offset + n > self.len { ret null }
+        ret self.data + offset
+    }
+
+    /// Hex dump, for diagnostics (`0102ff`).
+    pub fun toHex(): str => sinter_alloc_hex(self.data, self.len)
+}

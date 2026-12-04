@@ -1,0 +1,7 @@
+[package]
+name = "std_lite_bad"
+version = "0.1.0"
+entry = "src/main.sinter"
+
+[dependencies]
+std-lite = { version = "0.1.0", source = "path:../../../packages/std-lite" }

@@ -1,0 +1,8 @@
+[package]
+name = "std_algo_expected_error"
+version = "0.1.0"
+entry = "src/main.sinter"
+features = ["core"]
+
+[dependencies]
+std = { version = "1.8.0", source = "path:../../../packages/std" }

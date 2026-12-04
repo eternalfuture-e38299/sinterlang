@@ -1,0 +1,7 @@
+module main
+import std
+import std.log.trace
+fun main(): void {
+    val tr = Tracer()
+    println(tr.noSuchMember())
+}

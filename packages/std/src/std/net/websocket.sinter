@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// WebSocket (RFC 6455) handshake and frame codec. Handshake uses SHA-1 +
+// Base64 exactly as the RFC specifies. Frames support text/binary/close/ping/
+// pong, 7/16/64-bit lengths and optional client masking.
+module std.net.websocket
+
+import std
+import std.text
+import std.text.utf8
+import std.binary
+import std.bytes
+import std.crypto.sha
+import std.crypto.rng
+import std.net
+import std.net.http
+
+/// Fixed handshake GUID from RFC 6455.
+pub fun wsGuid(): str => "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+pub const OP_CONT: i64 = 0
+pub const OP_TEXT: i64 = 1
+pub const OP_BINARY: i64 = 2
+pub const OP_CLOSE: i64 = 8
+pub const OP_PING: i64 = 9
+pub const OP_PONG: i64 = 10
+
+/// Compute the `Sec-WebSocket-Accept` value for a client key.
+pub fun wsAcceptKey(key: str): str => base64Encode(bytesOf(sha1Raw(key + wsGuid())))
+
+/// Build a client handshake request. `key` must be 16 random bytes encoded as
+/// Base64, as produced by `wsNewKey`.
+pub fun wsHandshakeRequest(host: str, path: str, key: str): str {
+    var out = "GET " + path + " HTTP/1.1\r\n"
+    out = out + "Host: " + host + "\r\n"
+    out = out + "Upgrade: websocket\r\n"
+    out = out + "Connection: Upgrade\r\n"
+    out = out + "Sec-WebSocket-Key: " + key + "\r\n"
+    out = out + "Sec-WebSocket-Version: 13\r\n\r\n"
+    ret out
+}
+
+/// Generate a fresh 16-byte Base64 handshake key.
+pub fun wsNewKey(): str => base64Encode(bytesOf(randomBytes(16)))
+
+/// Check a server handshake response. Returns false unless the status is 101
+/// and `Sec-WebSocket-Accept` matches `key`.
+pub fun wsCheckHandshake(response: str, key: str): bool {
+    val r = httpParseResponse(response)
+    if r.status != 101 { ret false }
+    ret r.header("Sec-WebSocket-Accept") == wsAcceptKey(key)
+}
+
+/// Connect, upgrade and return the raw socket descriptor. Throws on failure.
+pub fun wsConnect(host: str, port: i64, path: str): i64 {
+    val fd = tcpConnect(host, port)
+    if fd < 0 {
+        val msg = "error[E_WS_CONNECT]: cannot connect to " + host + ":" + port
+        throw msg
+    }
+    val key = wsNewKey()
+    val req = wsHandshakeRequest(host + ":" + port, path, key)
+    if tcpSend(fd, bytesOf(req)) < 0 {
+        tcpClose(fd)
+        throw "error[E_WS_HANDSHAKE]: write failed"
+    }
+    var raw = ""
+    while true {
+        val line = textOf(tcpRecvLine(fd))
+        raw = raw + line + "\r\n"
+        if line.length() == 0 { break }
+    }
+    if !wsCheckHandshake(raw, key) {
+        tcpClose(fd)
+        throw "error[E_WS_HANDSHAKE]: bad upgrade response"
+    }
+    ret fd
+}
+
+/// One decoded frame.
+pub class WsFrame {
+    var fin: bool
+    var opcode: i64
+    var masked: bool
+    var payload: str
+    var consumed: i64
+
+    WsFrame() {
+        self.fin = true
+        self.opcode = 0
+        self.masked = false
+        self.payload = ""
+        self.consumed = 0
+    }
+
+    /// Parse one frame from the front of `data`. Returns false for a short
+    /// buffer or an unsupported 64-bit length above `i64`.
+    pub fun decode(data: str): bool {
+        self.consumed = 0
+        if data.length() < 2 { ret false }
+        val b0 = data.at(0)
+        val b1 = data.at(1)
+        self.fin = (b0 & 128) != 0
+        self.opcode = b0 & 15
+        self.masked = (b1 & 128) != 0
+        var len: i64 = b1 & 127
+        var off: i64 = 2
+        if len == 126 {
+            if data.length() < 4 { ret false }
+            len = data.at(2) * 256 + data.at(3)
+            off = 4
+        } else if len == 127 {
+            if data.length() < 10 { ret false }
+            if data.at(2) >= 128 { ret false }
+            len = 0
+            var k: i64 = 0
+            while k < 8 { len = len * 256 + data.at(2 + k); k = k + 1 }
+            off = 10
+        }
+        var mask0: i64 = 0
+        var mask1: i64 = 0
+        var mask2: i64 = 0
+        var mask3: i64 = 0
+        if self.masked {
+            if data.length() < off + 4 { ret false }
+            mask0 = data.at(off)
+            mask1 = data.at(off + 1)
+            mask2 = data.at(off + 2)
+            mask3 = data.at(off + 3)
+            off = off + 4
+        }
+        if data.length() < off + len { ret false }
+        val sb = StringBuilder()
+        var i: i64 = 0
+        while i < len {
+            var b = data.at(off + i)
+            if self.masked {
+                if i % 4 == 0 { b = b ^ mask0 }
+                else if i % 4 == 1 { b = b ^ mask1 }
+                else if i % 4 == 2 { b = b ^ mask2 }
+                else { b = b ^ mask3 }
+            }
+            sb.appendByte((b % 256) as u8)
+            i = i + 1
+        }
+        self.payload = sb.toString()
+        self.consumed = off + len
+        ret true
+    }
+}
+
+/// Encode a frame. `mask` must be true for client-to-server frames.
+pub fun wsEncode(opcode: i64, payload: str, fin: bool, mask: bool): str {
+    val sb = StringBuilder()
+    var b0 = opcode & 15
+    if fin { b0 = b0 | 128 }
+    sb.appendByte((b0 % 256) as u8)
+    val n = payload.length()
+    var maskBit: i64 = 0
+    if mask { maskBit = 128 }
+    if n < 126 {
+        sb.appendByte(((n + maskBit) % 256) as u8)
+    } else if n <= 65535 {
+        sb.appendByte(((126 + maskBit) % 256) as u8)
+        sb.appendByte(((n / 256) % 256) as u8)
+        sb.appendByte((n % 256) as u8)
+    } else {
+        sb.appendByte(((127 + maskBit) % 256) as u8)
+        var k: i64 = 7
+        while k >= 0 {
+            val shift = k * 8
+            sb.appendByte((((n >> shift) & 255)) as u8)
+            k = k - 1
+        }
+    }
+    if mask {
+        val key = randomBytes(4)
+        val m0 = key.at(0)
+        val m1 = key.at(1)
+        val m2 = key.at(2)
+        val m3 = key.at(3)
+        sb.appendByte((m0 % 256) as u8)
+        sb.appendByte((m1 % 256) as u8)
+        sb.appendByte((m2 % 256) as u8)
+        sb.appendByte((m3 % 256) as u8)
+        var i: i64 = 0
+        while i < n {
+            var b = payload.at(i)
+            if i % 4 == 0 { b = b ^ m0 }
+            else if i % 4 == 1 { b = b ^ m1 }
+            else if i % 4 == 2 { b = b ^ m2 }
+            else { b = b ^ m3 }
+            sb.appendByte((b % 256) as u8)
+            i = i + 1
+        }
+    } else {
+        sb.append(payload)
+    }
+    ret sb.toString()
+}
+
+pub fun wsTextFrame(text: str, mask: bool): str => wsEncode(OP_TEXT, text, true, mask)
+pub fun wsBinaryFrame(data: str, mask: bool): str => wsEncode(OP_BINARY, data, true, mask)
+pub fun wsPing(payload: str, mask: bool): str => wsEncode(OP_PING, payload, true, mask)
+pub fun wsPong(payload: str, mask: bool): str => wsEncode(OP_PONG, payload, true, mask)
+pub fun wsCloseFrame(code: i64, reason: str, mask: bool): str {
+    var payload = ""
+    if code > 0 {
+        val sb = StringBuilder()
+        sb.appendByte(((code / 256) % 256) as u8)
+        sb.appendByte((code % 256) as u8)
+        sb.append(reason)
+        payload = sb.toString()
+    }
+    ret wsEncode(OP_CLOSE, payload, true, mask)
+}
+
+/// Read one frame from a connected socket. Returns null payload on EOF via
+/// `WsFrame.decode` returning false; loop until enough bytes have arrived.
+pub fun wsReadFrame(fd: i64, frame: WsFrame): bool {
+    var buf = ""
+    while true {
+        val chunk = textOf(tcpRecv(fd, 65536))
+        if chunk.length() == 0 { ret false }
+        buf = buf + chunk
+        if frame.decode(buf) { ret true }
+        if buf.length() > 16 * 1024 * 1024 {
+            throw "error[E_WS_FRAME]: frame too large"
+        }
+    }
+    ret false
+}

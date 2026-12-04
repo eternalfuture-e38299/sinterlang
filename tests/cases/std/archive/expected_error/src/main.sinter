@@ -1,0 +1,7 @@
+module main
+import std
+import std.archive.tar
+fun main(): void {
+    val w = TarWriter()
+    println(w.noSuchMember())
+}

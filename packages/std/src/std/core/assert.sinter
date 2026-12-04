@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: assertions and invariants (core.assert)
+//
+// Thin, dependency-free wrappers over `panic`.  The prelude already exports a
+// general `assert(cond, message)`; this module adds typed/diagnostic helpers
+// for library code and tests.
+//
+//     import std.core.assert
+//
+//     require(1 + 1 == 2, "arithmetic")
+//     requireEqI64(x, 42, "x")
+module std.core.assert
+
+import std
+
+/// Abort with a message.  Never returns.
+pub fun fail(message: str): void => panic(message)
+
+/// Abort with a diagnostic that includes a caller-supplied label.
+pub fun failLabel(label: str, message: str): void => panic(label + ": " + message)
+
+/// Require `cond`; panic with `message` when it is false.
+pub fun require(cond: bool, message: str): void {
+    if !cond { panic(message) }
+}
+
+/// Require `cond`; panic with `label: message` when it is false.
+pub fun requireLabel(cond: bool, label: str, message: str): void {
+    if !cond { panic(label + ": " + message) }
+}
+
+/// Require equality of two i64 values.
+pub fun requireEqI64(got: i64, want: i64, label: str): void {
+    if got != want { panic(label + ": expected " + "${want}" + ", got " + "${got}") }
+}
+
+/// Require inequality of two i64 values.
+pub fun requireNeI64(a: i64, b: i64, label: str): void {
+    if a == b { panic(label + ": values are both " + "${a}") }
+}
+
+/// Require `v <= hi`.
+pub fun requireAtMost(v: i64, hi: i64, label: str): void {
+    if v > hi { panic(label + ": " + "${v}" + " > " + "${hi}") }
+}
+
+/// Require `v >= lo`.
+pub fun requireAtLeast(v: i64, lo: i64, label: str): void {
+    if v < lo { panic(label + ": " + "${v}" + " < " + "${lo}") }
+}
+
+/// Require a value inside the inclusive range [lo, hi].
+pub fun requireInRange(v: i64, lo: i64, hi: i64, label: str): void {
+    if v < lo || v > hi {
+        panic(label + ": " + "${v}" + " not in [" + "${lo}" + ", " + "${hi}" + "]")
+    }
+}
+
+/// Require two strings to be equal.
+pub fun requireEqStr(got: str, want: str, label: str): void {
+    if got != want { panic(label + ": expected \"" + want + "\", got \"" + got + "\"") }
+}
+
+/// Require a non-null pointer.
+pub fun requireNotNull(p: ptr, label: str): void {
+    if p == null { panic(label + ": null pointer") }
+}
+
+/// Require a finite floating-point value (rejects NaN and +/-Infinity).
+pub fun requireFinite(v: f64, label: str): void {
+    if v != v { panic(label + ": NaN") }
+    if v > 1.7976931348623157e308 || v < -1.7976931348623157e308 {
+        panic(label + ": infinity")
+    }
+}
+
+/// Explicitly mark a branch as unreachable.
+pub fun unreachable(message: str): void => panic("unreachable: " + message)
+
+/// Debug-only assertion.  Kept explicit (rather than depending on a build
+/// flag) so release and debug builds behave identically unless callers opt in.
+pub fun debugAssert(cond: bool, message: str): void {
+    if !cond { panic("debug assertion failed: " + message) }
+}
+
+/// Assert that a value is within [lo, hi]; returns the value for chaining.
+pub fun checkedClamp(v: i64, lo: i64, hi: i64, label: str): i64 {
+    requireInRange(v, lo, hi, label)
+    ret v
+}

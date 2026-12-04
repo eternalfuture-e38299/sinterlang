@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: heap allocator interface (alloc.allocator)
+//
+// This is the heap surface used by the rest of the new standard modules.  It is
+// deliberately thin: `malloc` / `calloc` / `realloc` / `free` plus an aligned
+// allocation shim.  The compiler's built-in collection machinery keeps using
+// its own `sinter_gen_*` helpers; these wrappers are for user code, `RawBuffer`
+// and the smart pointers in `std.alloc.rc`.
+//
+//     import std.alloc.allocator
+//
+//     val p = allocBytes(64)
+//     // ...
+//     freeBytes(p)
+module std.alloc.allocator
+
+embed C {
+    #include <stdint.h>
+    #include <stdlib.h>
+    #include <string.h>
+
+    void* sinter_alloc_bytes(int64_t n) { return malloc((size_t)(n > 0 ? n : 1)); }
+    void* sinter_alloc_zero(int64_t n) { return calloc((size_t)(n > 0 ? n : 1), 1); }
+    void* sinter_alloc_realloc(void* p, int64_t n) {
+        return realloc(p, (size_t)(n > 0 ? n : 1));
+    }
+    void sinter_alloc_free(void* p) { free(p); }
+
+    void* sinter_alloc_aligned(int64_t n, int64_t align) {
+        size_t size = (size_t)(n > 0 ? n : 1);
+        size_t a = (size_t)(align > 0 ? align : 1);
+#ifdef _WIN32
+        return _aligned_malloc(size, a);
+#else
+        void* p = 0;
+        if (posix_memalign(&p, a, size) != 0) return 0;
+        return p;
+#endif
+    }
+
+    void sinter_alloc_aligned_free(void* p) {
+#ifdef _WIN32
+        _aligned_free(p);
+#else
+        free(p);
+#endif
+    }
+
+    void sinter_alloc_copy(void* dst, void* src, int64_t n) {
+        if (dst && src && n > 0) memcpy(dst, src, (size_t)n);
+    }
+
+    void sinter_alloc_fill(void* dst, int64_t byte, int64_t n) {
+        if (dst && n > 0) memset(dst, (int)byte, (size_t)n);
+    }
+
+    int64_t sinter_alloc_usable(int64_t n) { return n > 0 ? n : 0; }
+}
+
+bind C fun sinter_alloc_bytes(n: i64): ptr
+bind C fun sinter_alloc_zero(n: i64): ptr
+bind C fun sinter_alloc_realloc(p: ptr, n: i64): ptr
+bind C fun sinter_alloc_free(p: ptr): void
+bind C fun sinter_alloc_aligned(n: i64, align: i64): ptr
+bind C fun sinter_alloc_aligned_free(p: ptr): void
+bind C fun sinter_alloc_copy(dst: ptr, src: ptr, n: i64): void
+bind C fun sinter_alloc_fill(dst: ptr, byte: i64, n: i64): void
+bind C fun sinter_alloc_usable(n: i64): i64
+
+/// Allocate at least `n` bytes.  The result is null only on exhaustion.
+pub fun allocBytes(n: i64): ptr => sinter_alloc_bytes(n)
+
+/// Allocate `n` zeroed bytes.
+pub fun allocZero(n: i64): ptr => sinter_alloc_zero(n)
+
+/// Grow or shrink an allocation; the result is null on failure.
+pub fun reallocBytes(p: ptr, n: i64): ptr => sinter_alloc_realloc(p, n)
+
+/// Release an allocation obtained from this module.
+pub fun freeBytes(p: ptr): void => sinter_alloc_free(p)
+
+/// Allocate `n` bytes aligned to a power-of-two `align`.
+pub fun allocAligned(n: i64, align: i64): ptr => sinter_alloc_aligned(n, align)
+
+/// Release memory obtained from `allocAligned`.
+pub fun freeAligned(p: ptr): void => sinter_alloc_aligned_free(p)
+
+pub fun copyBytes(dst: ptr, src: ptr, n: i64): void => sinter_alloc_copy(dst, src, n)
+pub fun fillBytes(dst: ptr, byte: i64, n: i64): void => sinter_alloc_fill(dst, byte, n)
+
+/// The requested size, clamped to zero (there is no portable usable-size query).
+pub fun usableBytes(n: i64): i64 => sinter_alloc_usable(n)
+
+/// A small allocator object that can be passed through APIs without exposing a
+/// global function name.  The object itself performs no bookkeeping; it exists
+/// so callers can accept an allocator parameter in generic code.
+pub class Allocator : Any {
+    var label: str
+
+    Allocator(label: str = "heap") { self.label = label }
+
+    pub fun alloc(n: i64): ptr => allocBytes(n)
+    pub fun allocZeroed(n: i64): ptr => allocZero(n)
+    pub fun realloc(p: ptr, n: i64): ptr => reallocBytes(p, n)
+    pub fun free(p: ptr): void => freeBytes(p)
+    pub fun allocAlignedBytes(n: i64, align: i64): ptr => allocAligned(n, align)
+    pub fun freeAlignedBytes(p: ptr): void => freeAligned(p)
+    pub override fun toString(): str => "Allocator(" + self.label + ")"
+}
+
+/// The process heap allocator.
+pub fun heapAllocator(): Allocator => Allocator("heap")

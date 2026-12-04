@@ -1,0 +1,16 @@
+module main
+import std
+import std.ffi.types
+import std.ffi.libc
+fun main(): void {
+    println(ptrSize() > 0)
+    println(i64Size())
+    println(f64Size())
+    println(ptrFromInt(123) != null)
+    println(intFromPtr(ptrFromInt(123)))
+    val p = libcMalloc(16)
+    println(isNull(p))
+    libcFree(p)
+    println(libcTextCompare("a", "a"))
+    println(libcTextIndexOf("hello", "ell"))
+}

@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Parameterized test and benchmark helpers.
+module std.test.param
+
+import std
+import std.list
+import std.text
+import std.time.clock
+
+/// Run `body` once for each case name. The body returns true on success.
+/// Returns the number of failures and leaves details in `report`.
+pub fun runNamed(cases: List<str>, body: (str) -> bool, report: StringBuilder): i64 {
+    var failures: i64 = 0
+    var i: i64 = 0
+    while i < cases.size() {
+        val name = cases.get(i)
+        var ok = false
+        try {
+            ok = body(name)
+        } catch (e: str) {
+            ok = false
+            report.append("EXCEPTION " + name + ": " + e)
+            report.newline()
+        }
+        if !ok {
+            failures = failures + 1
+            report.append("FAIL " + name)
+            report.newline()
+        }
+        i = i + 1
+    }
+    ret failures
+}
+
+/// Cartesian product of two parameter lists, one name `a/b` per pair.
+pub fun pairwise(a: List<str>, b: List<str>): List<str> {
+    val out = List<str>()
+    var i: i64 = 0
+    while i < a.size() {
+        var j: i64 = 0
+        while j < b.size() {
+            out.add(a.get(i) + "/" + b.get(j))
+            j = j + 1
+        }
+        i = i + 1
+    }
+    ret out
+}
+
+/// Bench `fn` for at least `iterations` runs; returns nanoseconds per run.
+pub fun benchNanos(fn: () -> void, iterations: i64): i64 {
+    if iterations <= 0 { ret 0 }
+    val c = MonoClock()
+    var i: i64 = 0
+    while i < iterations {
+        fn()
+        i = i + 1
+    }
+    ret c.elapsedNanos() / iterations
+}
+
+/// Bench and return total nanoseconds.
+pub fun benchTotalNanos(fn: () -> void, iterations: i64): i64 {
+    val c = MonoClock()
+    var i: i64 = 0
+    while i < iterations {
+        fn()
+        i = i + 1
+    }
+    ret c.elapsedNanos()
+}

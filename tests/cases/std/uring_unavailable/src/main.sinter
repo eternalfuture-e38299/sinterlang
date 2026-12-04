@@ -1,0 +1,14 @@
+// Negative gate test: io_uring only exists on Linux.  The explicit target
+// argument stands in for a cross build whose target is Windows.
+module uring_unavailable
+
+import std
+import std.sys.uring
+
+@require_uring("windows")
+fun windowsRing(): void {
+}
+
+fun main(): void {
+    windowsRing()
+}

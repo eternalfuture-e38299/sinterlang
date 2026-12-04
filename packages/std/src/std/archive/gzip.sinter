@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// gzip (RFC 1952) container around `std.binary`'s real raw-DEFLATE codec.
+// `gzipDecompress` validates CRC-32 and ISIZE; malformed input throws
+// `E_GZIP`.
+module std.archive.gzip
+
+import std
+import std.text
+import std.bytes
+import std.binary
+
+fun le16(s: str, pos: i64): i64 => s.at(pos) + s.at(pos + 1) * 256
+fun le32(s: str, pos: i64): i64 =>
+    s.at(pos) + s.at(pos + 1) * 256 + s.at(pos + 2) * 65536 + s.at(pos + 3) * 16777216
+
+fun putLe32(sb: StringBuilder, v: i64): void {
+    sb.appendByte(((v % 256 + 256) % 256) as u8)
+    sb.appendByte(((v / 256) % 256) as u8)
+    sb.appendByte(((v / 65536) % 256) as u8)
+    sb.appendByte(((v / 16777216) % 256) as u8)
+}
+
+/// Compress text into a single-member gzip stream.
+pub fun gzipCompress(text: str): str {
+    val sb = StringBuilder()
+    sb.appendByte(31u8)
+    sb.appendByte(139u8)
+    sb.appendByte(8u8)
+    sb.appendByte(0u8)
+    sb.appendByte(0u8); sb.appendByte(0u8); sb.appendByte(0u8); sb.appendByte(0u8)
+    sb.appendByte(0u8)
+    sb.appendByte(3u8)
+    val deflated = deflate(bytesOf(text))
+    sb.append(textOf(deflated))
+    putLe32(sb, crc32(bytesOf(text)))
+    putLe32(sb, text.length())
+    ret sb.toString()
+}
+
+/// Decompress a gzip stream. Throws `E_GZIP` for malformed data or checksum
+/// mismatch.
+pub fun gzipDecompress(data: str): str {
+    if data.length() < 18 { throw "error[E_GZIP]: truncated stream" }
+    if data.at(0) != 31 || data.at(1) != 139 { throw "error[E_GZIP]: bad magic" }
+    if data.at(2) != 8 { throw "error[E_GZIP]: unsupported compression method" }
+    val flags = data.at(3)
+    var pos: i64 = 10
+    val hasExtra = (flags / 4) % 2
+    val hasCrc16 = (flags / 2) % 2
+    val hasName = (flags / 8) % 2
+    val hasComment = (flags / 16) % 2
+    if hasExtra == 1 {
+        if pos + 2 > data.length() { throw "error[E_GZIP]: truncated extra field" }
+        val xlen = le16(data, pos)
+        pos = pos + 2 + xlen
+    }
+    if hasName == 1 {
+        while pos < data.length() && data.at(pos) != 0 { pos = pos + 1 }
+        pos = pos + 1
+    }
+    if hasComment == 1 {
+        while pos < data.length() && data.at(pos) != 0 { pos = pos + 1 }
+        pos = pos + 1
+    }
+    if hasCrc16 == 1 { pos = pos + 2 }
+    if pos < 10 || pos + 8 > data.length() { throw "error[E_GZIP]: truncated header" }
+    val payload = data.substring(pos, data.length() - 8)
+    val body = textOf(inflate(bytesOf(payload)))
+    val crcExpected = le32(data, data.length() - 8)
+    val sizeExpected = le32(data, data.length() - 4)
+    if crc32(bytesOf(body)) != crcExpected { throw "error[E_GZIP]: CRC-32 mismatch" }
+    if body.length() != sizeExpected { throw "error[E_GZIP]: ISIZE mismatch" }
+    ret body
+}

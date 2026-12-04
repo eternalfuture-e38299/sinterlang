@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Advisory file locks (`fcntl` POSIX record locks). Locks are per-process on
+// POSIX; two handles in one process do not conflict. Windows is not emulated.
+module std.io.lock
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#ifndef _WIN32
+#include <unistd.h>
+#include <fcntl.h>
+#endif
+
+    typedef struct { int fd; } sinter_file_lock;
+
+    void* sinter_io_lock_open(sinter_string path, int64_t exclusive, int64_t blocking) {
+#ifndef _WIN32
+        char* p = (char*)malloc((size_t)path.len + 1);
+        if (!p) return NULL;
+        if (path.len > 0) memcpy(p, path.data, (size_t)path.len);
+        p[path.len] = '\0';
+        int fd = open(p, O_RDWR | O_CREAT, 0666);
+        free(p);
+        if (fd < 0) return NULL;
+        struct flock fl;
+        memset(&fl, 0, sizeof(fl));
+        fl.l_type = exclusive ? F_WRLCK : F_RDLCK;
+        fl.l_whence = SEEK_SET;
+        fl.l_start = 0;
+        fl.l_len = 0;
+        int cmd = blocking ? F_SETLKW : F_SETLK;
+        if (fcntl(fd, cmd, &fl) != 0) { close(fd); return NULL; }
+        sinter_file_lock* l = (sinter_file_lock*)calloc(1, sizeof(sinter_file_lock));
+        if (!l) { close(fd); return NULL; }
+        l->fd = fd;
+        return l;
+#else
+        (void)path; (void)exclusive; (void)blocking; errno = ENOSYS; return NULL;
+#endif
+    }
+
+    int64_t sinter_io_lock_release(void* h) {
+#ifndef _WIN32
+        if (!h) return -1;
+        sinter_file_lock* l = (sinter_file_lock*)h;
+        struct flock fl;
+        memset(&fl, 0, sizeof(fl));
+        fl.l_type = F_UNLCK;
+        fl.l_whence = SEEK_SET;
+        int rc = fcntl(l->fd, F_SETLK, &fl);
+        close(l->fd);
+        free(l);
+        return rc == 0 ? 0 : -1;
+#else
+        (void)h; return -1;
+#endif
+    }
+
+    /* Non-blocking test: acquires the lock or fails immediately. */
+    int64_t sinter_io_lock_try(sinter_string path, int64_t exclusive) {
+#ifndef _WIN32
+        char* p = (char*)malloc((size_t)path.len + 1);
+        if (!p) return 0;
+        if (path.len > 0) memcpy(p, path.data, (size_t)path.len);
+        p[path.len] = '\0';
+        int fd = open(p, O_RDWR | O_CREAT, 0666);
+        free(p);
+        if (fd < 0) return 0;
+        struct flock fl;
+        memset(&fl, 0, sizeof(fl));
+        fl.l_type = exclusive ? F_WRLCK : F_RDLCK;
+        fl.l_whence = SEEK_SET;
+        int ok = fcntl(fd, F_SETLK, &fl) == 0;
+        if (ok) {
+            fl.l_type = F_UNLCK;
+            fcntl(fd, F_SETLK, &fl);
+        }
+        close(fd);
+        return ok ? 1 : 0;
+#else
+        (void)path; (void)exclusive; return 0;
+#endif
+    }
+}
+
+bind C fun sinter_io_lock_open(path: str, exclusive: i64, blocking: i64): ptr
+bind C fun sinter_io_lock_release(h: ptr): i64
+bind C fun sinter_io_lock_try(path: str, exclusive: i64): i64
+
+/// An advisory exclusive or shared lock held for the lifetime of the object.
+pub class FileLock {
+    var handle: ptr
+
+    FileLock() { self.handle = null }
+    ~FileLock() { self.release() }
+
+    /// Acquire a lock. Without `blocking`, returns false immediately when the
+    /// lock is held by another process.
+    pub fun acquire(path: str, exclusive: bool, blocking: bool): bool {
+        self.release()
+        self.handle = sinter_io_lock_open(path, exclusive ? 1 : 0, blocking ? 1 : 0)
+        ret self.handle != null
+    }
+
+    pub fun isHeld(): bool => self.handle != null
+    pub fun release(): void {
+        if self.handle != null { sinter_io_lock_release(self.handle) }
+        self.handle = null
+    }
+}
+
+/// Try to acquire and immediately release a lock.
+pub fun tryLock(path: str, exclusive: bool): bool => sinter_io_lock_try(path, exclusive ? 1 : 0) != 0

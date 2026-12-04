@@ -1,0 +1,44 @@
+// @lite
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// std-lite: a tiny deterministic state machine.
+//
+// The machine is a plain integer value: callers keep the current state and
+// feed events back in. There is no allocation, no pointer and no hidden
+// object. Invalid transitions return a status code and leave the state
+// unchanged, so callers can decide whether to ignore or report them.
+module std.lite.sm
+
+import std.lite.core
+
+pub const SM_IDLE: i64 = 0
+pub const SM_RUNNING: i64 = 1
+pub const SM_DONE: i64 = 2
+pub const SM_FAULT: i64 = 3
+
+pub const SM_EV_START: i64 = 1
+pub const SM_EV_STOP: i64 = 2
+pub const SM_EV_RESET: i64 = 3
+pub const SM_EV_FAULT: i64 = 4
+
+/// Next state plus status. On error `state` is the unchanged input state.
+pub struct SmStep(val status: i32, val state: i64)
+
+pub fun smInitial(): i64 => SM_IDLE
+
+pub fun smIsFinal(state: i64): bool => state == SM_DONE
+
+pub fun smIsActive(state: i64): bool => state == SM_RUNNING
+
+pub fun smIsFaulted(state: i64): bool => state == SM_FAULT
+
+pub fun smStep(state: i64, event: i64): SmStep {
+    if state < SM_IDLE || state > SM_FAULT { ret SmStep(LITE_ERR_RANGE, state) }
+    if event == SM_EV_RESET { ret SmStep(LITE_OK, SM_IDLE) }
+    if state == SM_FAULT { ret SmStep(LITE_ERR_INVALID, state) }
+    if event == SM_EV_FAULT { ret SmStep(LITE_OK, SM_FAULT) }
+    if state == SM_IDLE && event == SM_EV_START { ret SmStep(LITE_OK, SM_RUNNING) }
+    if state == SM_RUNNING && event == SM_EV_STOP { ret SmStep(LITE_OK, SM_DONE) }
+    ret SmStep(LITE_ERR_INVALID, state)
+}

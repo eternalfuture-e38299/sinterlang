@@ -1,0 +1,55 @@
+// Fixed-width i32/f32 vectors through std.simd.  `@simd_require("sse2")` is
+// the positive side of the compiler gate: x86_64 always has the SSE2 baseline.
+module simd
+
+import std
+import std.memory
+import std.simd
+
+@simd_require("sse2")
+fun addKernel(dst: *i32, a: *i32, b: *i32): void {
+    addI32x4(dst, a, b)
+}
+
+fun main(): void {
+    println("sse2=" + cpuSupportsSse2())
+
+    val a = alloc(16) as *i32
+    val b = alloc(16) as *i32
+    val c = alloc(16) as *i32
+    a[0] = 1; a[1] = 2; a[2] = 3; a[3] = 4
+    b[0] = 9; b[1] = 9; b[2] = 9; b[3] = 9
+    addKernel(c, a, b)
+    println("add=" + c[0] + "," + c[1] + "," + c[2] + "," + c[3])
+
+    val t = alloc(32) as *i32
+    val u = alloc(32) as *i32
+    val v = alloc(32) as *i32
+    var i = 0
+    while i < 8 {
+        t[i] = i
+        u[i] = 100 + i
+        i = i + 1
+    }
+    addI32x8(v, t, u)
+    println("x8=" + v[0] + "," + v[7])
+    addI32(v, t, u, 6)
+    println("tail=" + v[0] + "," + v[4] + "," + v[5])
+
+    val fa = alloc(16) as *f32
+    val fb = alloc(16) as *f32
+    store<f32>(fa as ptr, 1.0)
+    store<f32>(offset(fa as ptr, 4), 2.0)
+    store<f32>(offset(fa as ptr, 8), 3.0)
+    store<f32>(offset(fa as ptr, 12), 4.0)
+    store<f32>(fb as ptr, 2.0)
+    store<f32>(offset(fb as ptr, 4), 2.0)
+    store<f32>(offset(fb as ptr, 8), 2.0)
+    store<f32>(offset(fb as ptr, 12), 2.0)
+    println("dot4=" + dotF32x4(fa, fb))
+    println("dotn=" + dotF32(fa, fb, 4))
+
+    dealloc(a); dealloc(b); dealloc(c)
+    dealloc(t); dealloc(u); dealloc(v)
+    dealloc(fa); dealloc(fb)
+}

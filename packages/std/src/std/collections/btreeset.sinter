@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: `BTreeSet<K>` (collections.btreeset)
+//
+// Ordered set backed by the B-tree in `collections.btreemap`: membership is the
+// map's key test, and iteration is naturally sorted.
+//
+//     import std.collections.btreeset
+//
+//     val s = BTreeSet<i64>()
+//     s.add(3); s.add(1); s.add(3)
+//     println(s.toList())     // [1, 3]
+module std.collections.btreeset
+
+import std
+import std.collections.btreemap
+import std.list
+
+pub class BTreeSet<K> : Any {
+    var inner: BTreeMap<K, i64>
+
+    BTreeSet() { self.inner = BTreeMap<K, i64>() }
+
+    pub override fun typeLabel(): str => "BTreeSet"
+    pub override fun toString(): str => self.inner.toString()
+
+    pub fun add(v: K): void => self.inner.put(v, 1)
+    pub fun insert(v: K): void => self.inner.put(v, 1)
+
+    pub fun contains(v: K): bool => self.inner.containsKey(v)
+    pub fun has(v: K): bool => self.inner.containsKey(v)
+
+    pub fun remove(v: K): void {
+        self.inner.remove(v)
+    }
+
+    pub fun size(): i64 => self.inner.size()
+    pub fun len(): i64 => self.inner.size()
+    pub fun isEmpty(): bool => self.inner.size() == 0
+    pub fun clear(): void => self.inner.clear()
+
+    pub fun keys(): List<K> => self.inner.keys()
+    pub fun toList(): List<K> => self.inner.keys()
+
+    pub fun first(): K => self.inner.firstKey()
+    pub fun last(): K => self.inner.lastKey()
+
+    pub fun lowerBound(key: K): K => self.inner.lowerBound(key)
+}

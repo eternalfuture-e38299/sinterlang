@@ -1,0 +1,7 @@
+module main
+import std
+import std.task.pool
+fun main(): void {
+    val p = TaskPool(1)
+    println(p.noSuchMember())
+}

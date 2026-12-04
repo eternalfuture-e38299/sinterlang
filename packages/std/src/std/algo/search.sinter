@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: searching (algo.search)
+//
+// Linear search for arrays/lists, KMP for substring search (O(n+m)), and a
+// Boyer-Moore-Horspool alternative for long haystacks.  String indices are
+// byte offsets, matching `str.length()` / `str.at()`.
+//
+//     import std.algo.search
+//
+//     println(kmpSearch("abracadabra", "cad"))   // 4
+module std.algo.search
+
+import std
+import std.arrays
+import std.list
+
+pub fun linearSearchInt(xs: Array<i64>, target: i64): i64 {
+    var i: i64 = 0
+    while i < xs.size {
+        if xs.get(i) == target { ret i }
+        i = i + 1
+    }
+    ret -1
+}
+
+pub fun linearSearchListInt(xs: List<i64>, target: i64): i64 {
+    var i: i64 = 0
+    while i < xs.size() {
+        if xs.get(i) == target { ret i }
+        i = i + 1
+    }
+    ret -1
+}
+
+/// First occurrence of `pattern` in `text`, or -1.
+pub fun findSubstring(text: str, pattern: str): i64 {
+    val n = text.length()
+    val m = pattern.length()
+    if m == 0 { ret 0 }
+    if m > n { ret -1 }
+    var i: i64 = 0
+    while i + m <= n {
+        var j: i64 = 0
+        while j < m && text.at(i + j) == pattern.at(j) { j = j + 1 }
+        if j == m { ret i }
+        i = i + 1
+    }
+    ret -1
+}
+
+/// Count non-overlapping occurrences.
+pub fun countSubstring(text: str, pattern: str): i64 {
+    val m = pattern.length()
+    if m == 0 { ret 0 }
+    var i: i64 = 0
+    var n: i64 = 0
+    while i + m <= text.length() {
+        if findSubstring(text.substring(i, text.length()), pattern) == 0 {
+            n = n + 1
+            i = i + m
+        } else {
+            i = i + 1
+        }
+    }
+    ret n
+}
+
+fun buildPrefix(pattern: str): Array<i64> {
+    val m = pattern.length()
+    val pi = intArray(m, 0)
+    var k: i64 = 0
+    var i: i64 = 1
+    while i < m {
+        while k > 0 && pattern.at(i) != pattern.at(k) { k = pi.get(k - 1) }
+        if pattern.at(i) == pattern.at(k) { k = k + 1 }
+        pi.set(i, k)
+        i = i + 1
+    }
+    ret pi
+}
+
+/// Knuth-Morris-Pratt first occurrence, or -1.
+pub fun kmpSearch(text: str, pattern: str): i64 {
+    val m = pattern.length()
+    if m == 0 { ret 0 }
+    if m > text.length() { ret -1 }
+    val pi = buildPrefix(pattern)
+    var k: i64 = 0
+    var i: i64 = 0
+    while i < text.length() {
+        while k > 0 && text.at(i) != pattern.at(k) { k = pi.get(k - 1) }
+        if text.at(i) == pattern.at(k) { k = k + 1 }
+        if k == m { ret i - m + 1 }
+        i = i + 1
+    }
+    ret -1
+}
+
+/// All occurrence offsets, in ascending order (overlaps allowed).
+pub fun kmpFindAll(text: str, pattern: str): Array<i64> {
+    val out = List<i64>()
+    val m = pattern.length()
+    if m == 0 { ret intArray(0, 0) }
+    if m > text.length() { ret intArray(0, 0) }
+    val pi = buildPrefix(pattern)
+    var k: i64 = 0
+    var i: i64 = 0
+    while i < text.length() {
+        while k > 0 && text.at(i) != pattern.at(k) { k = pi.get(k - 1) }
+        if text.at(i) == pattern.at(k) { k = k + 1 }
+        if k == m {
+            out.add(i - m + 1)
+            k = pi.get(k - 1)
+        }
+        i = i + 1
+    }
+    val arr = intArray(out.size(), 0)
+    var j: i64 = 0
+    while j < out.size() {
+        arr.set(j, out.get(j))
+        j = j + 1
+    }
+    ret arr
+}
+
+/// Boyer-Moore-Horspool first occurrence, or -1.
+pub fun horspoolSearch(text: str, pattern: str): i64 {
+    val n = text.length()
+    val m = pattern.length()
+    if m == 0 { ret 0 }
+    if m > n { ret -1 }
+    val shift = intArray(256, m)
+    var i: i64 = 0
+    while i < m - 1 {
+        shift.set(pattern.at(i) & 0xFF, m - 1 - i)
+        i = i + 1
+    }
+    var at: i64 = 0
+    while at + m <= n {
+        var j = m - 1
+        while j >= 0 && text.at(at + j) == pattern.at(j) { j = j - 1 }
+        if j < 0 { ret at }
+        at = at + shift.get(text.at(at + m - 1) & 0xFF)
+    }
+    ret -1
+}
+
+pub fun isPalindrome(text: str): bool {
+    var i: i64 = 0
+    var j: i64 = text.length() - 1
+    while i < j {
+        if text.at(i) != text.at(j) { ret false }
+        i = i + 1
+        j = j - 1
+    }
+    ret true
+}
+
+/// Edit distance (insert/delete/substitute).  `std.algo` also has
+/// `levenshtein`; this name keeps the two modules independent.
+pub fun editDistance(a: str, b: str): i64 {
+    val n = b.length()
+    val row = intArray(n + 1, 0)
+    var j: i64 = 0
+    while j <= n { row.set(j, j); j = j + 1 }
+    var i: i64 = 1
+    while i <= a.length() {
+        var prev = row.get(0)
+        row.set(0, i)
+        j = 1
+        while j <= n {
+            val old = row.get(j)
+            if a.at(i - 1) == b.at(j - 1) {
+                row.set(j, prev)
+            } else {
+                var best = prev
+                if row.get(j) < best { best = row.get(j) }
+                if row.get(j - 1) < best { best = row.get(j - 1) }
+                row.set(j, best + 1)
+            }
+            prev = old
+            j = j + 1
+        }
+        i = i + 1
+    }
+    ret row.get(n)
+}

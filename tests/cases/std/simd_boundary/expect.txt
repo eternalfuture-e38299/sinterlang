@@ -1,0 +1,4 @@
+zero=0
+one=8,0
+three=8,9,10,0
+lane=8,11

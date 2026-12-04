@@ -1,0 +1,12 @@
+module main
+import std
+import std.task.pool
+fun worker(arg: ptr): ptr { ret null }
+fun main(): void {
+    val p = TaskPool(2)
+    println(p.size())
+    p.submit(worker, null)
+    p.submit(worker, null)
+    p.shutdown()
+    println(p.isRunning())
+}

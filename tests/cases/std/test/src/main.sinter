@@ -1,0 +1,24 @@
+module main
+import std
+import std.list
+import std.test.assertions
+import std.test.param
+import std.test.bench
+import std.test.fuzz
+fun body(name: str): bool { ret name.length() > 0 }
+fun tick(): void { }
+fun main(): void {
+    assertTrue(true, "ok")
+    assertEqualInt(2, 2, "int")
+    assertNear(1.0, 1.0, 0.01, "near")
+    val cases = List<str>()
+    cases.add("a")
+    cases.add("b")
+    val report = StringBuilder()
+    println(runNamed(cases, body, report))
+    println(pairwise(cases, cases).size())
+    println(benchAvg(tick, 2) >= 0)
+    val r = FuzzRng(42)
+    println(r.bytes(4).length())
+    println(fuzzMutate("hello", 1).length() > 0)
+}

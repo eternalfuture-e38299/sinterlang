@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Runnable coverage for the independent std-lite modules.
+//
+// The test intentionally imports only std.lite.* (no std prelude): that is the
+// shape the E_LITE_MIX gate accepts. Output goes through a tiny C helper so the
+// program does not depend on std.io.
+module std_lite_app
+
+import std.lite
+import std.lite.core
+import std.lite.arena
+import std.lite.buf
+import std.lite.sm
+import std.lite.arch
+
+embed C {
+#include <stdio.h>
+void sl_out_i(int64_t value) { printf("%lld\n", (long long)value); }
+}
+bind C fun sl_out_i(value: i64): void
+
+fun outBool(value: bool): void {
+    if value { sl_out_i(1) } else { sl_out_i(0) }
+}
+
+fun main(): void {
+    // ---- core: status codes and integer helpers -------------------------
+    sl_out_i(LITE_OK as i64)
+    sl_out_i(LITE_ERR_FULL as i64)
+    sl_out_i(LITE_ERR_EMPTY as i64)
+    sl_out_i(LITE_ERR_RANGE as i64)
+    sl_out_i(LITE_ERR_INVALID as i64)
+    outBool(liteOk(LITE_OK))
+    outBool(liteOk(LITE_ERR_INVALID))
+    outBool(liteIsError(LITE_ERR_FULL))
+    sl_out_i(minI64(3, 9))
+    sl_out_i(maxI64(3, 9))
+    sl_out_i(absI64(-5))
+    sl_out_i(clampI64(12, 0, 10))
+    sl_out_i(clampI64(-2, 0, 10))
+    sl_out_i(clampI64(4, 0, 10))
+    outBool(isPow2(64))
+    outBool(isPow2(48))
+    sl_out_i(alignUp(13, 8))
+    sl_out_i(alignUp(16, 8))
+    sl_out_i(alignDown(13, 8))
+    sl_out_i(divRoundUp(13, 8))
+    sl_out_i(divRoundUp(0, 8))
+
+    // ---- arena: offsets, alignment, exact capacity boundary -------------
+    sl_out_i(arenaMax())
+    sl_out_i(arenaInit(64) as i64)
+    sl_out_i(arenaCapacity())
+    val a0 = arenaAlloc(8, 8)
+    sl_out_i(a0.status as i64)
+    sl_out_i(a0.offset)
+    sl_out_i(arenaWriteI64(a0.offset, 123456789) as i64)
+    val r0 = arenaReadI64(a0.offset)
+    sl_out_i(r0.status as i64)
+    sl_out_i(r0.value)
+    val a1 = arenaAlloc(16, 8)
+    sl_out_i(a1.status as i64)
+    sl_out_i(a1.offset)
+    sl_out_i(arenaUsed())
+    // Exactly fills the 64-byte arena: 24 -> aligned 24, +40 = 64.
+    val a2 = arenaAlloc(40, 8)
+    sl_out_i(a2.status as i64)
+    sl_out_i(a2.offset)
+    sl_out_i(arenaUsed())
+    // Boundary: one more byte must fail with LITE_ERR_FULL.
+    val a3 = arenaAlloc(1, 1)
+    sl_out_i(a3.status as i64)
+    sl_out_i(a3.offset)
+    sl_out_i(arenaReadI64(60).status as i64)
+    sl_out_i(arenaReadI64(-1).status as i64)
+    sl_out_i(arenaWriteI64(60, 1) as i64)
+    sl_out_i(arenaReset() as i64)
+    sl_out_i(arenaUsed())
+    sl_out_i(arenaInit(4097) as i64)
+
+    // Alignment boundary: byte then 8-byte allocation.
+    sl_out_i(arenaInit(32) as i64)
+    val b0 = arenaAlloc(1, 1)
+    sl_out_i(b0.offset)
+    val b1 = arenaAlloc(1, 8)
+    sl_out_i(b1.offset)
+    sl_out_i(arenaUsed())
+    val b2 = arenaAlloc(4, 3)
+    sl_out_i(b2.status as i64)
+
+    // ---- buf: FIFO, full/empty/invalid boundaries -----------------------
+    sl_out_i(bufInit(0, 4) as i64)
+    sl_out_i(bufWriteU8(0, 10) as i64)
+    sl_out_i(bufWriteU8(0, 20) as i64)
+    sl_out_i(bufWriteU8(0, 30) as i64)
+    sl_out_i(bufWriteU8(0, 40) as i64)
+    sl_out_i(bufWriteU8(0, 50) as i64)
+    val bs = bufStat(0)
+    sl_out_i(bs.status as i64)
+    sl_out_i(bs.length)
+    sl_out_i(bs.capacity)
+    sl_out_i(bufReadU8(0) as i64)
+    sl_out_i(bufReadU8(0) as i64)
+    sl_out_i(bufWriteU8(0, 77) as i64)
+    val bs2 = bufStat(0)
+    sl_out_i(bs2.length)
+    sl_out_i(bufClear(0) as i64)
+    sl_out_i(bufReadU8(0) as i64)
+    sl_out_i(bufWriteU8(0, 256) as i64)
+    sl_out_i(bufWriteU8(0, -1) as i64)
+    sl_out_i(bufInit(9, 4) as i64)
+    sl_out_i(bufInit(0, 257) as i64)
+
+    // ---- sm: deterministic transitions and invalid events ---------------
+    sl_out_i(smInitial())
+    val s1 = smStep(SM_IDLE, SM_EV_START)
+    sl_out_i(s1.status as i64)
+    sl_out_i(s1.state)
+    outBool(smIsActive(s1.state))
+    val s2 = smStep(s1.state, SM_EV_STOP)
+    sl_out_i(s2.status as i64)
+    sl_out_i(s2.state)
+    outBool(smIsFinal(s2.state))
+    val s3 = smStep(s2.state, SM_EV_START)
+    sl_out_i(s3.status as i64)
+    sl_out_i(s3.state)
+    val s4 = smStep(s2.state, SM_EV_RESET)
+    sl_out_i(s4.status as i64)
+    sl_out_i(s4.state)
+    val s5 = smStep(SM_IDLE, SM_EV_FAULT)
+    sl_out_i(s5.status as i64)
+    sl_out_i(s5.state)
+    outBool(smIsFaulted(s5.state))
+    val s6 = smStep(s5.state, SM_EV_RESET)
+    sl_out_i(s6.state)
+    val s7 = smStep(99, SM_EV_START)
+    sl_out_i(s7.status as i64)
+    sl_out_i(s7.state)
+
+    // ---- arch: word size, endianness, bit operations --------------------
+    outBool(archPointerBits() == 32 || archPointerBits() == 64)
+    sl_out_i(archWordBytes())
+    outBool(archIsLittleEndian())
+    sl_out_i(archBswap16(0x1234) as i64)
+    sl_out_i(archBswap32(0x12345678) as i64)
+    sl_out_i(archBswap64(0x0102030405060708) as i64)
+    sl_out_i(archPopcount64(0xF0F0))
+    sl_out_i(archClz64(1))
+    sl_out_i(archClz64(0))
+    sl_out_i(archCtz64(0x100))
+    sl_out_i(archCtz64(0))
+    sl_out_i(archCacheLine())
+    outBool(archIsAligned(64, 16))
+    outBool(archIsAligned(65, 16))
+    sl_out_i(archAlignUp(13, 8))
+}

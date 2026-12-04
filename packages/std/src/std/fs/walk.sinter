@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Recursive directory traversal and tree removal built on `std.io.dir` and
+// `std.fs.metadata`. Symbolic links are never followed during traversal, so
+// cycles cannot hang a walk.
+module std.fs.walk
+
+import std
+import std.list
+import std.path
+import std.file
+import std.io.dir
+import std.fs.metadata
+
+fun walkInto(dir: str, out: List<str>, includeDirs: bool): void {
+    val entries = dirList(dir)
+    var i: i64 = 0
+    while i < entries.size() {
+        val name = entries.get(i)
+        val full = join(dir, name)
+        if fsIsSymlink(full) {
+            out.add(full)
+        } else if fsIsDirectory(full) {
+            if includeDirs { out.add(full) }
+            walkInto(full, out, includeDirs)
+        } else {
+            out.add(full)
+        }
+        i = i + 1
+    }
+}
+
+/// All regular files below `root`, depth-first. The root itself is not included.
+pub fun walk(root: str): List<str> {
+    val out = List<str>()
+    walkInto(root, out, false)
+    ret out
+}
+
+/// All entries (files and directories) below `root`, depth-first.
+pub fun walkAll(root: str): List<str> {
+    val out = List<str>()
+    walkInto(root, out, true)
+    ret out
+}
+
+/// Walk result as newline-separated absolute-ish paths (root prefix preserved).
+pub fun walkText(root: str): str {
+    return listText(walk(root))
+}
+
+/// Walk including directories, as text.
+pub fun walkAllText(root: str): str {
+    return listText(walkAll(root))
+}
+
+fun listText(xs: List<str>): str {
+    var out = ""
+    var i: i64 = 0
+    while i < xs.size() {
+        if i > 0 { out = out + "\n" }
+        out = out + xs.get(i)
+        i = i + 1
+    }
+    ret out
+}
+
+/// Remove a directory tree. Returns false if any entry cannot be removed.
+pub fun removeTree(root: str): bool {
+    if !File(root).exists() { ret true }
+    if !File(root).isDirectory() { ret File(root).removeFile() }
+    val entries = dirList(root)
+    var ok = true
+    var i: i64 = 0
+    while i < entries.size() {
+        val full = join(root, entries.get(i))
+        if fsIsDirectory(full) && !fsIsSymlink(full) {
+            if !removeTree(full) { ok = false }
+        } else {
+            if !File(full).removeFile() { ok = false }
+        }
+        i = i + 1
+    }
+    if !File(root).removeFile() { ok = false }
+    ret ok
+}

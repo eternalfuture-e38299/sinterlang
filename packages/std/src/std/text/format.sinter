@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Formatting helpers: numeric bases, padding, alignment, float precision,
+// byte-size and duration rendering.
+module std.text.format
+
+import std
+import std.text
+import std.list
+import std.arrays
+
+embed C {
+#include <stdio.h>
+
+    sinter_string sinter_fmt_float(double v, int64_t precision) {
+        if (precision < 0) precision = 0;
+        if (precision > 17) precision = 17;
+        char buf[64];
+        snprintf(buf, sizeof(buf), "%.*f", (int)precision, v);
+        return sinter_string_from_cstr(buf);
+    }
+
+    sinter_string sinter_fmt_float_exp(double v, int64_t precision) {
+        if (precision < 0) precision = 0;
+        if (precision > 17) precision = 17;
+        char buf[64];
+        snprintf(buf, sizeof(buf), "%.*e", (int)precision, v);
+        return sinter_string_from_cstr(buf);
+    }
+}
+
+bind C fun sinter_fmt_float(v: f64, precision: i64): str
+bind C fun sinter_fmt_float_exp(v: f64, precision: i64): str
+
+fun digitsOf(value: i64, base: i64): str {
+    if base < 2 || base > 36 { throw "error[E_FORMAT_BASE]: base must be 2..36" }
+    if value == 0 { ret "0" }
+    val table = "0123456789abcdefghijklmnopqrstuvwxyz"
+    var v = value
+    var neg = false
+    if v < 0 { neg = true; v = -v }
+    var out = ""
+    while v > 0 {
+        val d = (v % base) as i64
+        out = table.substring(d, d + 1) + out
+        v = v / base
+    }
+    if neg { out = "-" + out }
+    ret out
+}
+
+/// Integer in an arbitrary base (2..36, lowercase digits).
+pub fun formatIntBase(value: i64, base: i64): str => digitsOf(value, base)
+
+/// Zero-padded decimal integer, preserving the sign.
+pub fun formatPadInt(value: i64, width: i64): str {
+    val s = fromInt(value)
+    if s.length() >= width { ret s }
+    var zeros = ""
+    var i: i64 = s.length()
+    while i < width { zeros = zeros + "0"; i = i + 1 }
+    if value < 0 {
+        ret "-" + zeros + s.substring(1, s.length())
+    }
+    ret zeros + s
+}
+
+/// Pad on the left to `width` with `pad` (single character).
+pub fun formatPadLeft(s: str, width: i64, pad: str): str {
+    if width <= s.length() { ret s }
+    var out = s
+    while out.length() < width { out = pad + out }
+    ret out
+}
+
+/// Pad on the right to `width` with `pad` (single character).
+pub fun formatPadRight(s: str, width: i64, pad: str): str {
+    if width <= s.length() { ret s }
+    var out = s
+    while out.length() < width { out = out + pad }
+    ret out
+}
+
+/// Center in a field of `width`; odd extra cells go to the right.
+pub fun formatCenter(s: str, width: i64, pad: str): str {
+    if width <= s.length() { ret s }
+    val extra = width - s.length()
+    val left = extra / 2
+    ret formatPadLeft(formatPadRight(s, s.length() + left, pad), width, pad)
+}
+
+/// Fixed-point float with `precision` digits after the decimal point.
+pub fun formatFloatFixed(v: f64, precision: i64): str => sinter_fmt_float(v, precision)
+
+/// Scientific notation.
+pub fun formatFloatExp(v: f64, precision: i64): str => sinter_fmt_float_exp(v, precision)
+
+/// Human-readable byte count (base 1024, one decimal for non-bytes).
+pub fun formatBytes(n: i64): str {
+    if n < 0 { ret "-" + formatBytes(-n) }
+    if n < 1024 { ret fromInt(n) + " B" }
+    val units = List<str>()
+    units.add("KiB")
+    units.add("MiB")
+    units.add("GiB")
+    units.add("TiB")
+    units.add("PiB")
+    var v: f64 = (n as f64) / 1024.0
+    var u: i64 = 0
+    while v >= 1024.0 && u + 1 < units.size() { v = v / 1024.0; u = u + 1 }
+    ret formatFloatFixed(v, 1) + " " + units.get(u)
+}
+
+/// Duration from milliseconds, e.g. `1h 02m 03.500s`.
+pub fun formatDuration(ms: i64): str {
+    if ms < 0 { ret "-" + formatDuration(-ms) }
+    val h = ms / 3600000
+    val m = (ms % 3600000) / 60000
+    val s = (ms % 60000) / 1000
+    val frac = ms % 1000
+    var out = ""
+    if h > 0 { out = fromInt(h) + "h " + formatPadInt(m, 2) + "m " }
+    else if m > 0 { out = fromInt(m) + "m " }
+    out = out + formatPadInt(s, 2) + "."
+    out = out + formatPadInt(frac, 3) + "s"
+    ret out
+}
+
+/// Join strings from a `List<str>`.
+pub fun joinText(xs: List<str>, sep: str): str {
+    var out = ""
+    var i: i64 = 0
+    while i < xs.size() {
+        if i > 0 { out = out + sep }
+        out = out + xs.get(i)
+        i = i + 1
+    }
+    ret out
+}

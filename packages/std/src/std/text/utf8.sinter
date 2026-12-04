@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// UTF-8 validation, decoding and encoding.
+//
+// `str` is a byte string, so a UTF-8 codepoint can span several bytes.  The
+// helpers here reject overlong forms, surrogate halves and values above
+// U+10FFFF.  Iteration returns `List<i64>` (Unicode scalar values); encoding
+// accepts the same values and returns UTF-8 text.
+module std.text.utf8
+
+import std
+import std.list
+import std.arrays
+
+embed C {
+#include <stdint.h>
+
+    /* Decode one codepoint. Returns the number of bytes consumed, or 0 for a
+       malformed sequence. `*cp` receives the scalar value. */
+    static int64_t sinter_utf8_decode(const uint8_t* p, int64_t n, int64_t* cp) {
+        if (n <= 0 || !p) return 0;
+        uint8_t b0 = p[0];
+        if (b0 < 0x80) { *cp = (int64_t)b0; return 1; }
+        if (b0 < 0xC2) return 0;                 /* continuation or overlong */
+        if (b0 < 0xE0) {
+            if (n < 2 || (p[1] & 0xC0) != 0x80) return 0;
+            *cp = ((int64_t)(b0 & 0x1F) << 6) | (int64_t)(p[1] & 0x3F);
+            return 2;
+        }
+        if (b0 < 0xF0) {
+            if (n < 3 || (p[1] & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80) return 0;
+            int64_t v = ((int64_t)(b0 & 0x0F) << 12) |
+                        ((int64_t)(p[1] & 0x3F) << 6) |
+                        (int64_t)(p[2] & 0x3F);
+            if (v < 0x800 || (v >= 0xD800 && v <= 0xDFFF)) return 0;
+            *cp = v;
+            return 3;
+        }
+        if (b0 < 0xF5) {
+            if (n < 4 || (p[1] & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80 ||
+                (p[3] & 0xC0) != 0x80) return 0;
+            int64_t v = ((int64_t)(b0 & 0x07) << 18) |
+                        ((int64_t)(p[1] & 0x3F) << 12) |
+                        ((int64_t)(p[2] & 0x3F) << 6) |
+                        (int64_t)(p[3] & 0x3F);
+            if (v < 0x10000 || v > 0x10FFFF) return 0;
+            *cp = v;
+            return 4;
+        }
+        return 0;
+    }
+
+    int64_t sinter_utf8_valid(sinter_string s) {
+        int64_t i = 0;
+        while (i < s.len) {
+            int64_t cp = 0;
+            int64_t k = sinter_utf8_decode((const uint8_t*)s.data + i, s.len - i, &cp);
+            if (k == 0) return 0;
+            i += k;
+        }
+        return 1;
+    }
+
+    int64_t sinter_utf8_count(sinter_string s) {
+        int64_t i = 0, n = 0;
+        while (i < s.len) {
+            int64_t cp = 0;
+            int64_t k = sinter_utf8_decode((const uint8_t*)s.data + i, s.len - i, &cp);
+            if (k == 0) return -1;
+            i += k;
+            n++;
+        }
+        return n;
+    }
+
+    /* Encode a scalar value into `out` (at most 4 bytes). Returns byte count,
+       or 0 when the value is not a Unicode scalar value. */
+    static int64_t sinter_utf8_encode(int64_t cp, uint8_t* out) {
+        if (cp < 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343)) return 0;
+        if (cp < 0x80) { out[0] = (uint8_t)cp; return 1; }
+        if (cp < 0x800) {
+            out[0] = (uint8_t)(0xC0 | (cp >> 6));
+            out[1] = (uint8_t)(0x80 | (cp & 0x3F));
+            return 2;
+        }
+        if (cp < 0x10000) {
+            out[0] = (uint8_t)(0xE0 | (cp >> 12));
+            out[1] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F));
+            out[2] = (uint8_t)(0x80 | (cp & 0x3F));
+            return 3;
+        }
+        out[0] = (uint8_t)(0xF0 | (cp >> 18));
+        out[1] = (uint8_t)(0x80 | ((cp >> 12) & 0x3F));
+        out[2] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F));
+        out[3] = (uint8_t)(0x80 | (cp & 0x3F));
+        return 4;
+    }
+
+    int64_t sinter_utf8_at(sinter_string s, int64_t byte_index) {
+        if (byte_index < 0 || byte_index >= s.len) return -1;
+        int64_t cp = 0;
+        if (sinter_utf8_decode((const uint8_t*)s.data + byte_index, s.len - byte_index, &cp) == 0) return -1;
+        return cp;
+    }
+
+    /* Byte offset of the codepoint at `index` (0-based). Returns -1 when out of
+       range. */
+    int64_t sinter_utf8_offset(sinter_string s, int64_t index) {
+        if (index < 0) return -1;
+        int64_t i = 0, n = 0;
+        while (i < s.len) {
+            if (n == index) return i;
+            int64_t cp = 0;
+            int64_t k = sinter_utf8_decode((const uint8_t*)s.data + i, s.len - i, &cp);
+            if (k == 0) return -1;
+            i += k;
+            n++;
+        }
+        return index == n ? i : -1;
+    }
+
+    sinter_string sinter_utf8_encode_string(int64_t cp) {
+        uint8_t buf[4];
+        int64_t n = sinter_utf8_encode(cp, buf);
+        if (n == 0) return sinter_string_from_literal("", 0);
+        return sinter_string_from_buf((const char*)buf, n);
+    }
+
+    int64_t sinter_utf8_codepoints(sinter_string s, int64_t* out, int64_t cap) {
+        int64_t i = 0, n = 0;
+        while (i < s.len) {
+            int64_t cp = 0;
+            int64_t k = sinter_utf8_decode((const uint8_t*)s.data + i, s.len - i, &cp);
+            if (k == 0) return -1;
+            if (n < cap) out[n] = cp;
+            i += k;
+            n++;
+        }
+        return n;
+    }
+}
+
+bind C fun sinter_utf8_valid(s: str): i64
+bind C fun sinter_utf8_count(s: str): i64
+bind C fun sinter_utf8_at(s: str, byteIndex: i64): i64
+bind C fun sinter_utf8_offset(s: str, index: i64): i64
+bind C fun sinter_utf8_encode_string(cp: i64): str
+bind C fun sinter_utf8_codepoints(s: str, out: *i64, cap: i64): i64
+
+/// True when every byte sequence is a well-formed Unicode scalar value.
+pub fun utf8Valid(s: str): bool => sinter_utf8_valid(s) != 0
+
+/// Number of codepoints, or -1 for malformed input.
+pub fun utf8Length(s: str): i64 => sinter_utf8_count(s)
+
+/// Codepoint starting at a byte offset, or -1 for an invalid offset.
+pub fun utf8CodepointAtByte(s: str, byteIndex: i64): i64 => sinter_utf8_at(s, byteIndex)
+
+/// Byte offset of the codepoint at a 0-based character index; -1 if out of range.
+pub fun utf8ByteOffsetOf(s: str, index: i64): i64 => sinter_utf8_offset(s, index)
+
+/// Encode one Unicode scalar value. Throws `E_UTF8_RANGE` for surrogates or
+/// values above U+10FFFF.
+pub fun utf8Encode(cp: i64): str {
+    if cp < 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343) {
+        val msg = "error[E_UTF8_RANGE]: not a Unicode scalar value: " + cp
+        throw msg
+    }
+    ret sinter_utf8_encode_string(cp)
+}
+
+/// Decode text into scalar values. Throws `E_UTF8_INVALID` on malformed input.
+pub fun utf8Codepoints(s: str): List<i64> {
+    val out = List<i64>()
+    if s.length() == 0 { ret out }
+    val n = sinter_utf8_count(s)
+    if n < 0 { throw "error[E_UTF8_INVALID]: malformed UTF-8" }
+    val arena = intArray(n, 0)
+    sinter_utf8_codepoints(s, arena.data, n)
+    var i: i64 = 0
+    while i < n { out.add(arena.data[i]); i = i + 1 }
+    ret out
+}
+
+/// Encode scalar values back to UTF-8.
+pub fun utf8FromCodepoints(cps: List<i64>): str {
+    var out = ""
+    var i: i64 = 0
+    while i < cps.size() {
+        out = out + utf8Encode(cps.get(i))
+        i = i + 1
+    }
+    ret out
+}

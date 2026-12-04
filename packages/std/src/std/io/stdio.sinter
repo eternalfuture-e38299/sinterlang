@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Buffered stdio (`FILE*`) handles. The handle is an opaque pointer obtained
+// from `open`, `stdin`, `stdout` or `stderr`; call `close` when finished.
+//
+// This layer is intentionally separate from `std.io`, which uses raw file
+// descriptors and no libc buffering.
+module std.io.stdio
+
+import std
+
+embed C {
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+
+#ifdef _WIN32
+#define sinter_fseek _fseeki64
+#define sinter_ftell _ftelli64
+#else
+#define sinter_fseek fseeko
+#define sinter_ftell ftello
+#endif
+
+    static char* sinter_stdio_cstr(sinter_string s) {
+        char* p = (char*)malloc((size_t)s.len + 1);
+        if (!p) return NULL;
+        if (s.len > 0) memcpy(p, s.data, (size_t)s.len);
+        p[s.len] = '\0';
+        return p;
+    }
+
+    void* sinter_io_stdio_open(sinter_string path, sinter_string mode) {
+        char* p = sinter_stdio_cstr(path);
+        char* m = sinter_stdio_cstr(mode);
+        if (!p || !m) { free(p); free(m); return NULL; }
+        FILE* f = fopen(p, m);
+        free(p); free(m);
+        return (void*)f;
+    }
+
+    void* sinter_io_stdio_stdin(void) { return (void*)stdin; }
+    void* sinter_io_stdio_stdout(void) { return (void*)stdout; }
+    void* sinter_io_stdio_stderr(void) { return (void*)stderr; }
+
+    int64_t sinter_io_stdio_close(void* h) {
+        if (!h) return -1;
+        return fclose((FILE*)h) == 0 ? 0 : -1;
+    }
+
+    int64_t sinter_io_stdio_flush(void* h) {
+        if (!h) return -1;
+        return fflush((FILE*)h) == 0 ? 0 : -1;
+    }
+
+    int64_t sinter_io_stdio_eof(void* h) {
+        if (!h) return 1;
+        return feof((FILE*)h) ? 1 : 0;
+    }
+
+    int64_t sinter_io_stdio_errorflag(void* h) {
+        if (!h) return 1;
+        return ferror((FILE*)h) ? 1 : 0;
+    }
+
+    int64_t sinter_io_stdio_seek(void* h, int64_t offset, int64_t whence) {
+        if (!h) return -1;
+        int w = whence == 1 ? SEEK_CUR : (whence == 2 ? SEEK_END : SEEK_SET);
+        return sinter_fseek((FILE*)h, (off_t)offset, w) == 0 ? 0 : -1;
+    }
+
+    int64_t sinter_io_stdio_tell(void* h) {
+        if (!h) return -1;
+        return (int64_t)sinter_ftell((FILE*)h);
+    }
+
+    int64_t sinter_io_stdio_write(void* h, sinter_string text) {
+        if (!h) return -1;
+        if (text.len <= 0) return 0;
+        size_t n = fwrite(text.data, 1, (size_t)text.len, (FILE*)h);
+        return (int64_t)n;
+    }
+
+    sinter_string sinter_io_stdio_read(void* h, int64_t n) {
+        if (!h || n <= 0) return sinter_string_from_literal("", 0);
+        char* buf = (char*)malloc((size_t)n);
+        if (!buf) return sinter_string_from_literal("", 0);
+        size_t got = fread(buf, 1, (size_t)n, (FILE*)h);
+        sinter_string r = sinter_string_from_buf(buf, (int64_t)got);
+        free(buf);
+        return r;
+    }
+
+    sinter_string sinter_io_stdio_read_all(void* h) {
+        if (!h) return sinter_string_from_literal("", 0);
+        int64_t cap = 4096, n = 0;
+        char* buf = (char*)malloc((size_t)cap);
+        if (!buf) return sinter_string_from_literal("", 0);
+        for (;;) {
+            if (n == cap) {
+                cap *= 2;
+                char* np = (char*)realloc(buf, (size_t)cap);
+                if (!np) break;
+                buf = np;
+            }
+            size_t got = fread(buf + n, 1, (size_t)(cap - n), (FILE*)h);
+            n += (int64_t)got;
+            if (got == 0) break;
+        }
+        sinter_string r = sinter_string_from_buf(buf, n);
+        free(buf);
+        return r;
+    }
+
+    /* One line without the terminator. An empty result with eof() set means
+       end of file; an empty result without eof() is a real blank line. */
+    sinter_string sinter_io_stdio_read_line(void* h) {
+        if (!h) return sinter_string_from_literal("", 0);
+        int64_t cap = 128, n = 0;
+        char* buf = (char*)malloc((size_t)cap);
+        if (!buf) return sinter_string_from_literal("", 0);
+        int c;
+        while ((c = fgetc((FILE*)h)) != EOF) {
+            if (c == '\n') break;
+            if (n + 1 >= cap) {
+                cap *= 2;
+                char* np = (char*)realloc(buf, (size_t)cap);
+                if (!np) { free(buf); return sinter_string_from_literal("", 0); }
+                buf = np;
+            }
+            buf[n++] = (char)c;
+        }
+        if (n > 0 && buf[n - 1] == '\r') n--;
+        sinter_string r = sinter_string_from_buf(buf, n);
+        free(buf);
+        return r;
+    }
+
+    sinter_string sinter_io_stdio_error(void) {
+        const char* e = strerror(errno);
+        return sinter_string_from_cstr(e ? e : "unknown error");
+    }
+}
+
+bind C fun sinter_io_stdio_open(path: str, mode: str): ptr
+bind C fun sinter_io_stdio_stdin(): ptr
+bind C fun sinter_io_stdio_stdout(): ptr
+bind C fun sinter_io_stdio_stderr(): ptr
+bind C fun sinter_io_stdio_close(h: ptr): i64
+bind C fun sinter_io_stdio_flush(h: ptr): i64
+bind C fun sinter_io_stdio_eof(h: ptr): i64
+bind C fun sinter_io_stdio_errorflag(h: ptr): i64
+bind C fun sinter_io_stdio_seek(h: ptr, offset: i64, whence: i64): i64
+bind C fun sinter_io_stdio_tell(h: ptr): i64
+bind C fun sinter_io_stdio_write(h: ptr, text: str): i64
+bind C fun sinter_io_stdio_read(h: ptr, n: i64): str
+bind C fun sinter_io_stdio_read_all(h: ptr): str
+bind C fun sinter_io_stdio_read_line(h: ptr): str
+bind C fun sinter_io_stdio_error(): str
+
+/// `fseek` whence values.
+pub const SEEK_SET: i64 = 0
+pub const SEEK_CUR: i64 = 1
+pub const SEEK_END: i64 = 2
+
+/// A buffered `FILE*` handle.
+pub class StdioFile {
+    var handle: ptr
+    var owned: bool
+
+    StdioFile(h: ptr, takeOwnership: bool) {
+        self.handle = h
+        self.owned = takeOwnership
+    }
+
+    ~StdioFile() { self.close() }
+
+    /// Open a path; throws `E_IO_OPEN` when the file cannot be opened.
+    pub fun open(path: str, mode: str): bool {
+        val h = sinter_io_stdio_open(path, mode)
+        if h == null { ret false }
+        self.handle = h
+        self.owned = true
+        ret true
+    }
+
+    pub fun isOpen(): bool => self.handle != null
+    pub fun flush(): bool => sinter_io_stdio_flush(self.handle) == 0
+    pub fun atEnd(): bool => sinter_io_stdio_eof(self.handle) != 0
+    pub fun hasError(): bool => sinter_io_stdio_errorflag(self.handle) != 0
+    pub fun seek(offset: i64, whence: i64): bool => sinter_io_stdio_seek(self.handle, offset, whence) == 0
+    pub fun tell(): i64 => sinter_io_stdio_tell(self.handle)
+    pub fun write(text: str): i64 => sinter_io_stdio_write(self.handle, text)
+    pub fun read(n: i64): str => sinter_io_stdio_read(self.handle, n)
+    pub fun readAll(): str => sinter_io_stdio_read_all(self.handle)
+    pub fun readLine(): str => sinter_io_stdio_read_line(self.handle)
+
+    pub fun close(): void {
+        if self.handle != null && self.owned {
+            sinter_io_stdio_close(self.handle)
+        }
+        self.handle = null
+        self.owned = false
+    }
+}
+
+/// Open a path and return a `StdioFile`. Throws `E_IO_OPEN` on failure.
+pub fun openFile(path: str, mode: str): StdioFile {
+    val h = sinter_io_stdio_open(path, mode)
+    if h == null {
+        val msg = "error[E_IO_OPEN]: cannot open " + path + ": " + sinter_io_stdio_error()
+        throw msg
+    }
+    ret StdioFile(h, true)
+}
+
+/// Standard input, not owned by the returned wrapper.
+pub fun stdinFile(): StdioFile => StdioFile(sinter_io_stdio_stdin(), false)
+/// Standard output, not owned by the returned wrapper.
+pub fun stdoutFile(): StdioFile => StdioFile(sinter_io_stdio_stdout(), false)
+/// Standard error, not owned by the returned wrapper.
+pub fun stderrFile(): StdioFile => StdioFile(sinter_io_stdio_stderr(), false)
+
+/// Last libc error message.
+pub fun stdioError(): str => sinter_io_stdio_error()

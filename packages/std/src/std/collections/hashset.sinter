@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: `HashSet<K>` (collections.hashset)
+//
+// Set semantics over the open-addressing `HashMap` in this package.  A set is
+// stored as `K -> 1`, so membership and removal share the map's probing and
+// growth behaviour.
+//
+//     import std.collections.hashset
+//
+//     val s = HashSet<i64>()
+//     s.add(3); s.add(3)
+//     println(s.size())        // 1
+//     println(s.contains(3))   // true
+module std.collections.hashset
+
+import std
+import std.collections.hashmap
+import std.list
+
+pub class HashSet<K> : Any {
+    var inner: HashMap<K, i64>
+
+    HashSet() { self.inner = HashMap<K, i64>() }
+
+    pub override fun typeLabel(): str => "HashSet"
+    pub override fun toString(): str => self.inner.toString()
+
+    pub fun add(v: K): void => self.inner.put(v, 1)
+    pub fun put(v: K): void => self.inner.put(v, 1)
+
+    pub fun contains(v: K): bool => self.inner.containsKey(v)
+    pub fun has(v: K): bool => self.inner.containsKey(v)
+
+    pub fun remove(v: K): void {
+        self.inner.remove(v)
+    }
+
+    pub fun size(): i64 => self.inner.size()
+    pub fun len(): i64 => self.inner.size()
+    pub fun isEmpty(): bool => self.inner.size() == 0
+    pub fun clear(): void => self.inner.clear()
+
+    /// Add every key of `other`.
+    pub fun addAll(other: HashSet<K>): void {
+        var i: i64 = 0
+        while i < other.inner.slots {
+            if other.inner.used[i] != 0 { self.add(other.inner.keys[i]) }
+            i = i + 1
+        }
+    }
+
+    /// Keep only keys also present in `other`.
+    pub fun retainAll(other: HashSet<K>): void {
+        var i: i64 = 0
+        while i < self.inner.slots {
+            if self.inner.used[i] != 0 {
+                if !other.contains(self.inner.keys[i]) { self.inner.remove(self.inner.keys[i]) }
+            }
+            i = i + 1
+        }
+    }
+
+    /// Remove every key present in `other`.
+    pub fun removeAll(other: HashSet<K>): void {
+        var i: i64 = 0
+        while i < other.inner.slots {
+            if other.inner.used[i] != 0 { self.remove(other.inner.keys[i]) }
+            i = i + 1
+        }
+    }
+
+    /// Copy the keys into a fresh list (iteration order follows slot order).
+    pub fun toList(): List<K> {
+        val out = List<K>()
+        var i: i64 = 0
+        while i < self.inner.slots {
+            if self.inner.used[i] != 0 { out.add(self.inner.keys[i]) }
+            i = i + 1
+        }
+        ret out
+    }
+}

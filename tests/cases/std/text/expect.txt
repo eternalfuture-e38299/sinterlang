@@ -1,0 +1,12 @@
+true
+5
+true
+true
+aab
+aa
+true
+-00042
+ff
+hello world {ok} {1}
+true
+false

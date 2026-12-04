@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Minimal benchmark helper with monotonic timing.
+module std.test.bench
+
+import std
+import std.time.clock
+
+/// Run `fn` `iterations` times and return total nanoseconds.
+pub fun benchTotal(fn: () -> void, iterations: i64): i64 {
+    if iterations <= 0 { ret 0 }
+    val c = MonoClock()
+    var i: i64 = 0
+    while i < iterations {
+        fn()
+        i = i + 1
+    }
+    ret c.elapsedNanos()
+}
+
+/// Run `fn` `iterations` times and return average nanoseconds.
+pub fun benchAvg(fn: () -> void, iterations: i64): i64 {
+    if iterations <= 0 { ret 0 }
+    ret benchTotal(fn, iterations) / iterations
+}

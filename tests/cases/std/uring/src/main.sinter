@@ -1,0 +1,48 @@
+// io_uring SQ/CQ smoke test.  The status branch keeps kernels without
+// io_uring from aborting: they report "unsupported" and exit cleanly.
+module uring
+
+import std
+import std.bytes
+import std.memory
+import std.sys.uring
+
+fun main(): void {
+    if !uringAvailable() {
+        println("io_uring: unsupported")
+        ret
+    }
+    println("io_uring: supported")
+
+    val ring = Ring(16)
+    val path = "/tmp/sinter_uring_case.txt"
+    val fd = ring.openAt(path, O_RDWR | O_CREAT | O_TRUNC, 0x1a4)
+    var fdText = "error"
+    if fd >= 0 { fdText = "ok" }
+    println("fd=" + fdText)
+    val fds = alloc(4) as *i32
+    fds[0] = fd as i32
+    println("register=" + ring.registerFiles(fds, 1))
+    println("unregister=" + ring.unregisterFiles())
+    dealloc(fds)
+    println("write=" + ring.write(fd, "hello-uring", 0))
+    val buf = byteArray(11, 0)
+    println("read=" + ring.read(fd, buf.data, 11, 0))
+    println("data=" + textOf(buf))
+    println("close=" + ring.closeFd(fd))
+    ring.closeRing()
+
+    // An impossible setup flag must be a runtime E_URING_UNAVAILABLE, never a
+    // fake success.  0x80000000 is rejected by io_uring_setup with EINVAL.
+    try {
+        val bad = Ring(8, 2147483648)
+        bad.closeRing()
+        println("bad=unexpected-success")
+    } catch (e: str) {
+        if e.contains("E_URING_UNAVAILABLE") {
+            println("bad=E_URING_UNAVAILABLE")
+        } else {
+            println("bad=wrong-code")
+        }
+    }
+}

@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// POSIX shared memory (`shm_open` + `mmap`). Windows is reported as
+// unsupported instead of falling back to a file with different semantics.
+module std.process.shm
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#ifndef _WIN32
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#endif
+
+    typedef struct {
+        char name[256];
+        int fd;
+        void* ptr;
+        int64_t size;
+        int unlink_on_close;
+    } sinter_shm;
+
+    static char* sinter_shm_cstr(sinter_string s) {
+        char* p = (char*)malloc((size_t)s.len + 1);
+        if (!p) return NULL;
+        if (s.len > 0) memcpy(p, s.data, (size_t)s.len);
+        p[s.len] = '\0';
+        return p;
+    }
+
+    void* sinter_shm_open(sinter_string name, int64_t size, int64_t create) {
+#ifndef _WIN32
+        char* n = sinter_shm_cstr(name);
+        if (!n) return NULL;
+        if (strlen(n) >= sizeof(((sinter_shm*)0)->name)) { free(n); errno = ENAMETOOLONG; return NULL; }
+        int flags = O_RDWR | (create ? O_CREAT : 0);
+        int fd = shm_open(n, flags, 0600);
+        if (fd < 0) { free(n); return NULL; }
+        if (create && ftruncate(fd, (off_t)size) != 0) { close(fd); free(n); return NULL; }
+        struct stat st;
+        if (fstat(fd, &st) != 0) { close(fd); free(n); return NULL; }
+        int64_t actual = (int64_t)st.st_size;
+        void* at = mmap(NULL, (size_t)actual, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (at == MAP_FAILED) { close(fd); free(n); return NULL; }
+        sinter_shm* h = (sinter_shm*)calloc(1, sizeof(sinter_shm));
+        if (!h) { munmap(at, (size_t)actual); close(fd); free(n); return NULL; }
+        strcpy(h->name, n);
+        free(n);
+        h->fd = fd;
+        h->ptr = at;
+        h->size = actual;
+        h->unlink_on_close = (int)create;
+        return h;
+#else
+        (void)name; (void)size; (void)create; errno = ENOSYS; return NULL;
+#endif
+    }
+
+    int64_t sinter_shm_size(void* h) { return h ? ((sinter_shm*)h)->size : -1; }
+
+    sinter_string sinter_shm_read(void* h, int64_t offset, int64_t n) {
+        if (!h || offset < 0 || n <= 0) return sinter_string_from_literal("", 0);
+        sinter_shm* s = (sinter_shm*)h;
+        if (offset >= s->size) return sinter_string_from_literal("", 0);
+        if (offset + n > s->size) n = s->size - offset;
+        return sinter_string_from_buf((const char*)s->ptr + offset, n);
+    }
+
+    int64_t sinter_shm_write(void* h, int64_t offset, sinter_string text) {
+        if (!h) return -1;
+        sinter_shm* s = (sinter_shm*)h;
+        if (offset < 0 || offset + text.len > s->size) return -1;
+        if (text.len > 0) memcpy((char*)s->ptr + offset, text.data, (size_t)text.len);
+        return text.len;
+    }
+
+    void sinter_shm_close(void* h) {
+        if (!h) return;
+        sinter_shm* s = (sinter_shm*)h;
+#ifndef _WIN32
+        if (s->ptr) munmap(s->ptr, (size_t)s->size);
+        if (s->fd >= 0) close(s->fd);
+        if (s->unlink_on_close) shm_unlink(s->name);
+#endif
+        free(s);
+    }
+
+    int64_t sinter_shm_unlink(sinter_string name) {
+#ifndef _WIN32
+        char* n = sinter_shm_cstr(name);
+        if (!n) return -1;
+        int rc = shm_unlink(n);
+        free(n);
+        return rc == 0 ? 0 : -1;
+#else
+        (void)name; errno = ENOSYS; return -1;
+#endif
+    }
+}
+
+bind C fun sinter_shm_open(name: str, size: i64, create: i64): ptr
+bind C fun sinter_shm_size(h: ptr): i64
+bind C fun sinter_shm_read(h: ptr, offset: i64, n: i64): str
+bind C fun sinter_shm_write(h: ptr, offset: i64, text: str): i64
+bind C fun sinter_shm_close(h: ptr): void
+bind C fun sinter_shm_unlink(name: str): i64
+
+/// A mapped shared-memory segment. Names must start with `/` on POSIX.
+pub class SharedMemory {
+    var handle: ptr
+
+    SharedMemory() { self.handle = null }
+    ~SharedMemory() { self.close() }
+
+    pub fun create(name: str, size: i64): bool {
+        self.close()
+        self.handle = sinter_shm_open(name, size, 1)
+        ret self.handle != null
+    }
+
+    pub fun open(name: str): bool {
+        self.close()
+        self.handle = sinter_shm_open(name, 0, 0)
+        ret self.handle != null
+    }
+
+    pub fun isOpen(): bool => self.handle != null
+    pub fun size(): i64 => sinter_shm_size(self.handle)
+    pub fun read(offset: i64, n: i64): str => sinter_shm_read(self.handle, offset, n)
+    pub fun writeAt(offset: i64, text: str): i64 => sinter_shm_write(self.handle, offset, text)
+    pub fun close(): void {
+        if self.handle != null { sinter_shm_close(self.handle) }
+        self.handle = null
+    }
+}
+
+/// Remove a shared-memory name.
+pub fun shmUnlink(name: str): bool => sinter_shm_unlink(name) == 0

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Best-effort sampling profiler. POSIX uses `setitimer(ITIMER_PROF)` plus
+// `backtrace(3)` in the signal handler. Calling `backtrace` from a signal
+// handler is not strictly async-signal-safe; the profiler is therefore a
+// diagnostic aid, not a hard real-time sampling tool. Windows reports
+// `E_NOT_IMPLEMENTED`.
+module std.diag.profiler
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#if defined(__linux__) || defined(__APPLE__)
+#include <signal.h>
+#include <sys/time.h>
+#include <execinfo.h>
+#define SINTER_HAVE_PROF 1
+#else
+#define SINTER_HAVE_PROF 0
+#endif
+
+#if SINTER_HAVE_PROF
+#define SINTER_PROF_MAX 4096
+#define SINTER_PROF_DEPTH 24
+    static void* sinter_prof_frames[SINTER_PROF_MAX][SINTER_PROF_DEPTH];
+    static int sinter_prof_depths[SINTER_PROF_MAX];
+    static volatile int64_t sinter_prof_count = 0;
+    static volatile int64_t sinter_prof_running = 0;
+
+    static void sinter_prof_handler(int sig) {
+        (void)sig;
+        if (!sinter_prof_running) return;
+        int64_t idx = sinter_prof_count;
+        if (idx >= SINTER_PROF_MAX) return;
+        sinter_prof_depths[idx] = backtrace(sinter_prof_frames[idx], SINTER_PROF_DEPTH);
+        sinter_prof_count = idx + 1;
+    }
+#endif
+
+    int64_t sinter_prof_available(void) { return SINTER_HAVE_PROF ? 1 : 0; }
+
+    int64_t sinter_prof_start(int64_t interval_us) {
+#if SINTER_HAVE_PROF
+        if (interval_us <= 0) interval_us = 1000;
+        sinter_prof_count = 0;
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = sinter_prof_handler;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESTART;
+        if (sigaction(SIGPROF, &sa, NULL) != 0) return -1;
+        struct itimerval it;
+        memset(&it, 0, sizeof(it));
+        it.it_interval.tv_sec = interval_us / 1000000;
+        it.it_interval.tv_usec = interval_us % 1000000;
+        it.it_value = it.it_interval;
+        if (setitimer(ITIMER_PROF, &it, NULL) != 0) return -1;
+        sinter_prof_running = 1;
+        return 0;
+#else
+        (void)interval_us;
+        return -1;
+#endif
+    }
+
+    void sinter_prof_stop(void) {
+#if SINTER_HAVE_PROF
+        sinter_prof_running = 0;
+        struct itimerval it;
+        memset(&it, 0, sizeof(it));
+        setitimer(ITIMER_PROF, &it, NULL);
+#endif
+    }
+
+    int64_t sinter_prof_samples(void) {
+#if SINTER_HAVE_PROF
+        return sinter_prof_count;
+#else
+        return 0;
+#endif
+    }
+
+    /* Flattened records: one header line per sample, then one address per
+       frame, resolved lazily with dladdr. */
+    sinter_string sinter_prof_text(void) {
+#if SINTER_HAVE_PROF
+        sinter_string out = sinter_string_from_literal("", 0);
+        int64_t total = sinter_prof_count;
+        for (int64_t i = 0; i < total; ++i) {
+            char header[64];
+            snprintf(header, sizeof(header), "-- sample %lld --\n", (long long)i);
+            sinter_string h = sinter_string_from_cstr(header);
+            sinter_string tmp = sinter_string_concat(out, h);
+            sinter_string_free(out); sinter_string_free(h);
+            out = tmp;
+            for (int k = 0; k < sinter_prof_depths[i]; ++k) {
+                char line[64];
+                intptr_t addr = (intptr_t)sinter_prof_frames[i][k];
+                snprintf(line, sizeof(line), "0x%llx\n", (unsigned long long)addr);
+                sinter_string l = sinter_string_from_cstr(line);
+                sinter_string t2 = sinter_string_concat(out, l);
+                sinter_string_free(out); sinter_string_free(l);
+                out = t2;
+            }
+        }
+        return out;
+#else
+        return sinter_string_from_literal("", 0);
+#endif
+    }
+}
+
+bind C fun sinter_prof_available(): i64
+bind C fun sinter_prof_start(intervalUs: i64): i64
+bind C fun sinter_prof_stop(): void
+bind C fun sinter_prof_samples(): i64
+bind C fun sinter_prof_text(): str
+
+/// True on platforms with the SIGPROF backend.
+pub fun profilerAvailable(): bool => sinter_prof_available() != 0
+
+/// Start sampling every `intervalUs` microseconds of CPU time.
+pub fun profilerStart(intervalUs: i64): bool {
+    if !profilerAvailable() { throw "error[E_NOT_IMPLEMENTED]: sampling profiler unavailable" }
+    ret sinter_prof_start(intervalUs) == 0
+}
+
+pub fun profilerStop(): void => sinter_prof_stop()
+pub fun profilerSamples(): i64 => sinter_prof_samples()
+
+/// Collected sample stacks as text.
+pub fun profilerText(): str => sinter_prof_text()

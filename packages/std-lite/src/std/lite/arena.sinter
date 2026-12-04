@@ -1,0 +1,137 @@
+// @lite
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// std-lite: a fixed-capacity bump arena.
+//
+// Storage is a single extern-C static byte array; the Sinter API never exposes
+// a pointer. Callers receive integer byte offsets (or a status code) and read
+// or write through those offsets. There is no heap, no libc allocation and no
+// hidden destructor.
+module std.lite.arena
+
+import std.lite.core
+
+embed C {
+    /* 4 KiB is the whole arena: sized for small embedded scratch buffers.
+       The generated header already defines int64_t/uint64_t/uint8_t. */
+    #define LITE_ARENA_STORAGE_BYTES 4096
+
+    uint8_t lite_arena_storage[LITE_ARENA_STORAGE_BYTES];
+    int64_t lite_arena_used_bytes = 0;
+    int64_t lite_arena_capacity_bytes = LITE_ARENA_STORAGE_BYTES;
+
+    int64_t lite_arena_max(void) {
+        return LITE_ARENA_STORAGE_BYTES;
+    }
+
+    int64_t lite_arena_init(int64_t capacity) {
+        if (capacity < 0 || capacity > LITE_ARENA_STORAGE_BYTES) return -3;
+        lite_arena_used_bytes = 0;
+        lite_arena_capacity_bytes = capacity;
+        return 0;
+    }
+
+    int64_t lite_arena_reset(void) {
+        lite_arena_used_bytes = 0;
+        return 0;
+    }
+
+    int64_t lite_arena_used(void) {
+        return lite_arena_used_bytes;
+    }
+
+    int64_t lite_arena_capacity(void) {
+        return lite_arena_capacity_bytes;
+    }
+
+    int64_t lite_arena_alloc(int64_t size, int64_t align) {
+        if (size < 0 || align <= 0) return -4;
+        if ((align & (align - 1)) != 0) return -4;
+        int64_t base = lite_arena_used_bytes;
+        int64_t aligned = (base + align - 1) & ~(align - 1);
+        if (aligned < base) return -5;
+        if (size > lite_arena_capacity_bytes - aligned) return -1;
+        int64_t next = aligned + size;
+        if (next < aligned) return -5;
+        lite_arena_used_bytes = next;
+        return aligned;
+    }
+
+    int64_t lite_arena_write_status(int64_t offset) {
+        if (offset < 0 || offset > lite_arena_used_bytes - 8) return -3;
+        return 0;
+    }
+
+    int64_t lite_arena_write_i64(int64_t offset, int64_t value) {
+        int64_t status = lite_arena_write_status(offset);
+        if (status != 0) return status;
+        uint64_t u = (uint64_t)value;
+        int64_t i = 0;
+        while (i < 8) {
+            lite_arena_storage[offset + i] = (uint8_t)(u >> (i * 8));
+            i = i + 1;
+        }
+        return 0;
+    }
+
+    int64_t lite_arena_read_status(int64_t offset) {
+        if (offset < 0 || offset > lite_arena_used_bytes - 8) return -3;
+        return 0;
+    }
+
+    int64_t lite_arena_read_i64(int64_t offset) {
+        uint64_t u = 0;
+        int64_t i = 0;
+        while (i < 8) {
+            u = u | ((uint64_t)lite_arena_storage[offset + i] << (i * 8));
+            i = i + 1;
+        }
+        return (int64_t)u;
+    }
+}
+
+bind C fun lite_arena_max(): i64
+bind C fun lite_arena_init(capacity: i64): i64
+bind C fun lite_arena_reset(): i64
+bind C fun lite_arena_used(): i64
+bind C fun lite_arena_capacity(): i64
+bind C fun lite_arena_alloc(size: i64, align: i64): i64
+bind C fun lite_arena_write_status(offset: i64): i64
+bind C fun lite_arena_write_i64(offset: i64, value: i64): i64
+bind C fun lite_arena_read_status(offset: i64): i64
+bind C fun lite_arena_read_i64(offset: i64): i64
+
+/// Result of an allocation: `status == LITE_OK` means `offset` is valid.
+pub struct ArenaAlloc(val status: i32, val offset: i64)
+
+/// Result of a read: `status == LITE_OK` means `value` is valid.
+pub struct ArenaValue(val status: i32, val value: i64)
+
+pub fun arenaMax(): i64 => lite_arena_max()
+
+pub fun arenaInit(capacity: i64): i32 => lite_arena_init(capacity) as i32
+
+pub fun arenaReset(): i32 => lite_arena_reset() as i32
+
+pub fun arenaUsed(): i64 => lite_arena_used()
+
+pub fun arenaCapacity(): i64 => lite_arena_capacity()
+
+/// Allocate `size` bytes at the given power-of-two alignment.
+/// Returns a negative status inside `ArenaAlloc.status` when it does not fit.
+pub fun arenaAlloc(size: i64, align: i64): ArenaAlloc {
+    val offset = lite_arena_alloc(size, align)
+    if offset < 0 { ret ArenaAlloc(offset as i32, 0) }
+    ret ArenaAlloc(LITE_OK, offset)
+}
+
+pub fun arenaWritable(offset: i64): bool => lite_arena_write_status(offset) == 0
+
+pub fun arenaWriteI64(offset: i64, value: i64): i32 => lite_arena_write_i64(offset, value) as i32
+
+pub fun arenaReadI64(offset: i64): ArenaValue {
+    val status = lite_arena_read_status(offset) as i32
+    if status != LITE_OK { ret ArenaValue(status, 0) }
+    ret ArenaValue(LITE_OK, lite_arena_read_i64(offset))
+}

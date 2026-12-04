@@ -1,0 +1,9 @@
+io_uring: supported
+fd=ok
+register=0
+unregister=0
+write=11
+read=11
+data=hello-uring
+close=0
+bad=E_URING_UNAVAILABLE

@@ -1,0 +1,19 @@
+module case_std_collections_hashmap
+import std
+import std.collections.hashmap
+
+fun main(): void {
+    val h = HashMap<str, i64>()
+    h.put("one", 1)
+    h.put("two", 2)
+    h.put("one", 11)
+    println(h.size())
+    println(h.get("one"))
+    println(h.getOr("missing", -1))
+    println(h.containsKey("two"))
+    println(h.remove("two"))
+    println(h.size())
+    println(h.isEmpty())
+    h.clear()
+    println(h.size())
+}

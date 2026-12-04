@@ -16,6 +16,7 @@ bind C fun sinter_future_cancel_v(f: ptr): void
 bind C fun sinter_future_ready_v(f: ptr): cint
 bind C fun sinter_future_is_cancelled_v(f: ptr): cint
 bind C fun sinter_future_await_timeout_v(f: ptr, millis: i64, ok: ptr): ptr
+bind C fun sinter_future_select_v(a: ptr, b: ptr): ptr
 bind C fun sinter_future_free_v(f: ptr): void
 
 /// Request cancellation.  The worker observes the flag at the next await
@@ -41,10 +42,4 @@ pub fun release(future: ptr): void => sinter_future_free_v(future)
 /// Portable two-way select: return whichever future becomes ready first.
 /// A pair is used instead of a `List<ptr>` because generic pointer
 /// containers are not part of the shared ABI layer.
-pub fun select(a: ptr, b: ptr): ptr {
-    while true {
-        if isReady(a) { ret a }
-        if isReady(b) { ret b }
-    }
-    ret null
-}
+pub fun select(a: ptr, b: ptr): ptr => sinter_future_select_v(a, b)

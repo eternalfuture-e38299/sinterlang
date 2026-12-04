@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Minimal HTTP/1.1 client and server building blocks. The client uses
+// `Connection: close` and reads to EOF. The server side exposes accept,
+// request parsing and response writing separately so a caller can choose its
+// own dispatch policy (no function-pointer callback layer is imposed).
+module std.net.http
+
+import std
+import std.list
+import std.text
+import std.bytes
+import std.net
+import std.net.uri
+import std.net.mime
+
+pub class HttpRequest {
+    var method: str
+    var path: str
+    var version: str
+    var headers: List<str>
+    var body: str
+
+    HttpRequest() {
+        self.method = ""
+        self.path = ""
+        self.version = "HTTP/1.1"
+        self.headers = List<str>()
+        self.body = ""
+    }
+
+    pub fun header(name: str): str {
+        val want = name.lowercase()
+        var i: i64 = 0
+        while i < self.headers.size() {
+            val line = self.headers.get(i)
+            val colon = line.indexOf(":")
+            if colon > 0 && line.substring(0, colon).trim().lowercase() == want {
+                ret line.substring(colon + 1, line.length()).trim()
+            }
+            i = i + 1
+        }
+        ret ""
+    }
+
+    pub fun headerCount(): i64 => self.headers.size()
+}
+
+pub class HttpResponse {
+    var status: i64
+    var reason: str
+    var headers: List<str>
+    var body: str
+
+    HttpResponse() {
+        self.status = 0
+        self.reason = ""
+        self.headers = List<str>()
+        self.body = ""
+    }
+
+    pub fun setHeader(name: str, value: str): void {
+        val want = name.lowercase()
+        var i: i64 = 0
+        while i < self.headers.size() {
+            val line = self.headers.get(i)
+            val colon = line.indexOf(":")
+            if colon > 0 && line.substring(0, colon).trim().lowercase() == want {
+                self.headers.set(i, name + ": " + value)
+                ret
+            }
+            i = i + 1
+        }
+        self.headers.add(name + ": " + value)
+    }
+
+    pub fun header(name: str): str {
+        val want = name.lowercase()
+        var i: i64 = 0
+        while i < self.headers.size() {
+            val line = self.headers.get(i)
+            val colon = line.indexOf(":")
+            if colon > 0 && line.substring(0, colon).trim().lowercase() == want {
+                ret line.substring(colon + 1, line.length()).trim()
+            }
+            i = i + 1
+        }
+        ret ""
+    }
+
+    pub fun toText(): str {
+        var out = "HTTP/1.1 " + self.status + " " + self.reason + "\r\n"
+        if self.header("Content-Length").length() == 0 {
+            self.setHeader("Content-Length", fromInt(bytesOf(self.body).size))
+        }
+        var i: i64 = 0
+        while i < self.headers.size() {
+            out = out + self.headers.get(i) + "\r\n"
+            i = i + 1
+        }
+        out = out + "\r\n" + self.body
+        ret out
+    }
+}
+
+fun statusReason(status: i64): str {
+    if status == 200 { ret "OK" }
+    if status == 201 { ret "Created" }
+    if status == 204 { ret "No Content" }
+    if status == 301 { ret "Moved Permanently" }
+    if status == 302 { ret "Found" }
+    if status == 304 { ret "Not Modified" }
+    if status == 400 { ret "Bad Request" }
+    if status == 401 { ret "Unauthorized" }
+    if status == 403 { ret "Forbidden" }
+    if status == 404 { ret "Not Found" }
+    if status == 405 { ret "Method Not Allowed" }
+    if status == 413 { ret "Payload Too Large" }
+    if status == 429 { ret "Too Many Requests" }
+    if status == 500 { ret "Internal Server Error" }
+    if status == 502 { ret "Bad Gateway" }
+    if status == 503 { ret "Service Unavailable" }
+    ret "Unknown"
+}
+
+/// Parse a complete HTTP/1.x response (headers plus body).
+pub fun httpParseResponse(raw: str): HttpResponse {
+    val r = HttpResponse()
+    val headEnd = raw.indexOf("\r\n\r\n")
+    val sep = headEnd >= 0 ? 4 : (raw.indexOf("\n\n") >= 0 ? 2 : -1)
+    var head = raw
+    if sep < 0 {
+        r.body = ""
+    } else {
+        head = raw.substring(0, headEnd >= 0 ? headEnd : raw.indexOf("\n\n"))
+        r.body = raw.substring((headEnd >= 0 ? headEnd : raw.indexOf("\n\n")) + sep, raw.length())
+    }
+    val lines = split(head, "\n")
+    if lines.size() == 0 { ret r }
+    val statusLine = lines.get(0).trim()
+    val sp1 = statusLine.indexOf(" ")
+    if sp1 > 0 {
+        val rest = statusLine.substring(sp1 + 1, statusLine.length())
+        val sp2 = rest.indexOf(" ")
+        val code = sp2 >= 0 ? rest.substring(0, sp2) : rest
+        r.status = code.toLong()
+        if sp2 >= 0 { r.reason = rest.substring(sp2 + 1, rest.length()) }
+    }
+    var i: i64 = 1
+    while i < lines.size() {
+        val line = lines.get(i).trim()
+        if line.length() > 0 { r.headers.add(line) }
+        i = i + 1
+    }
+    if r.reason.length() == 0 { r.reason = statusReason(r.status) }
+    ret r
+}
+
+/// Parse an HTTP request head plus body.
+pub fun httpParseRequest(raw: str): HttpRequest {
+    val q = HttpRequest()
+    val headEnd = raw.indexOf("\r\n\r\n")
+    val sep = headEnd >= 0 ? 4 : (raw.indexOf("\n\n") >= 0 ? 2 : -1)
+    var head = raw
+    if sep < 0 {
+        q.body = ""
+    } else {
+        head = raw.substring(0, headEnd >= 0 ? headEnd : raw.indexOf("\n\n"))
+        q.body = raw.substring((headEnd >= 0 ? headEnd : raw.indexOf("\n\n")) + sep, raw.length())
+    }
+    val lines = split(head, "\n")
+    if lines.size() == 0 { ret q }
+    val first = lines.get(0).trim()
+    val a = first.indexOf(" ")
+    if a > 0 {
+        q.method = first.substring(0, a)
+        val rest = first.substring(a + 1, first.length())
+        val b = rest.indexOf(" ")
+        if b > 0 {
+            q.path = rest.substring(0, b)
+            q.version = rest.substring(b + 1, rest.length())
+        } else {
+            q.path = rest
+        }
+    }
+    var i: i64 = 1
+    while i < lines.size() {
+        val line = lines.get(i).trim()
+        if line.length() > 0 { q.headers.add(line) }
+        i = i + 1
+    }
+    ret q
+}
+
+fun buildRequest(method: str, path: str, host: str, headers: List<str>, body: str): str {
+    var out = method + " " + path + " HTTP/1.1\r\n"
+    out = out + "Host: " + host + "\r\n"
+    out = out + "Connection: close\r\n"
+    var i: i64 = 0
+    while i < headers.size() { out = out + headers.get(i) + "\r\n"; i = i + 1 }
+    if body.length() > 0 || method == "POST" || method == "PUT" || method == "PATCH" {
+        out = out + "Content-Length: " + fromInt(bytesOf(body).size) + "\r\n"
+    }
+    out = out + "\r\n" + body
+    ret out
+}
+
+/// Perform one HTTP/1.1 request. Throws `E_HTTP_CONNECT`/`E_HTTP_IO` on
+/// transport failure; an HTTP error status is a normal response.
+pub fun httpRequest(host: str, port: i64, method: str, path: str, headers: List<str>, body: str): HttpResponse {
+    val fd = tcpConnect(host, port)
+    if fd < 0 {
+        val msg = "error[E_HTTP_CONNECT]: cannot connect to " + host + ":" + port
+        throw msg
+    }
+    setSocketTimeout(fd, 30000)
+    val req = buildRequest(method, path, host + (port == 80 ? "" : ":" + port), headers, body)
+    val sent = tcpSend(fd, bytesOf(req))
+    if sent < 0 {
+        tcpClose(fd)
+        throw "error[E_HTTP_IO]: write failed"
+    }
+    val raw = textOf(tcpRecvAll(fd, 0))
+    tcpClose(fd)
+    ret httpParseResponse(raw)
+}
+
+/// `GET path` against a host and port.
+pub fun httpGet(host: str, port: i64, path: str): HttpResponse {
+    val hs = List<str>()
+    ret httpRequest(host, port, "GET", path, hs, "")
+}
+
+/// `GET` using a full `http://` URL.
+pub fun httpGetUrl(url: str): HttpResponse {
+    val u = parseUri(url)
+    val port = u.port >= 0 ? u.port : 80
+    val path = u.path.length() == 0 ? "/" : u.path
+    ret httpGet(u.host, port, path)
+}
+
+/// `POST` with a body (Content-Type defaults to text/plain).
+pub fun httpPost(host: str, port: i64, path: str, contentType: str, body: str): HttpResponse {
+    val hs = List<str>()
+    hs.add("Content-Type: " + contentType)
+    ret httpRequest(host, port, "POST", path, hs, body)
+}
+
+/// A listening server socket plus request/response helpers.
+pub class HttpServer {
+    var fd: i64
+    var host: str
+    var port: i64
+
+    HttpServer() {
+        self.fd = -1
+        self.host = "127.0.0.1"
+        self.port = 0
+    }
+
+    ~HttpServer() { self.stop() }
+
+    /// Listen on host:port (port 0 chooses an ephemeral port).
+    pub fun start(host: str, port: i64): bool {
+        self.stop()
+        self.fd = tcpListen(host, port)
+        if self.fd < 0 { ret false }
+        self.host = host
+        self.port = socketLocalPort(self.fd)
+        ret true
+    }
+
+    pub fun isListening(): bool => self.fd >= 0
+    pub fun localPort(): i64 => self.port
+    /// Accept one connection at a time (blocking).
+    pub fun accept(): i64 => tcpAccept(self.fd)
+
+    /// Read one request exactly (headers then Content-Length bytes).
+    pub fun readRequest(client: i64): HttpRequest {
+        var head = ""
+        while true {
+            val line = textOf(tcpRecvLine(client))
+            if line.length() == 0 { break }
+            head = head + line + "\r\n"
+        }
+        val req = httpParseRequest(head + "\r\n")
+        val len = req.header("Content-Length").toLong()
+        if len > 0 {
+            var body = ""
+            while body.length() < len {
+                val chunk = textOf(tcpRecv(client, len - body.length()))
+                if chunk.length() == 0 { break }
+                body = body + chunk
+            }
+            req.body = body
+        }
+        ret req
+    }
+
+    pub fun writeResponse(client: i64, resp: HttpResponse): bool {
+        if resp.header("Content-Type").length() == 0 {
+            resp.setHeader("Content-Type", "text/plain;charset=utf-8")
+        }
+        val text = resp.toText()
+        val n = tcpSend(client, bytesOf(text))
+        ret n >= 0
+    }
+
+    pub fun stop(): void {
+        if self.fd >= 0 { tcpClose(self.fd) }
+        self.fd = -1
+    }
+}
+
+/// Standard response with text/plain content type.
+pub fun httpText(status: i64, body: str): HttpResponse {
+    val r = HttpResponse()
+    r.status = status
+    r.reason = statusReason(status)
+    r.body = body
+    r.setHeader("Content-Type", "text/plain;charset=utf-8")
+    ret r
+}

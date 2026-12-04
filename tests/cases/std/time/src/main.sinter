@@ -1,0 +1,15 @@
+module main
+import std
+import std.time.clock
+import std.time.zone
+import std.time.cron
+fun main(): void {
+    println(monotonicNanos() > 0)
+    println(realtimeNanos() > 0)
+    println(zoneYear(1700000000, true))
+    println(zoneIso(0))
+    println(zoneMakeUtc(2026, 1, 1, 12, 0, 0) > 0)
+    println(cronMatches("0 12 * * *", zoneMakeUtc(2026, 1, 1, 12, 0, 0)))
+    println(cronNext("0 12 * * *", 1700000000) > 1700000000)
+    sleepNanos(0)
+}

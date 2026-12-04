@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// POSIX system information: uname, identity, hostname, sysconf and umask.
+// Windows returns -1/"" for these calls rather than inventing values.
+module std.sys.posix
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#ifndef _WIN32
+#include <unistd.h>
+#include <sys/utsname.h>
+#include <sys/stat.h>
+#endif
+
+    sinter_string sinter_sys_uname_field(int64_t field) {
+#ifndef _WIN32
+        struct utsname u;
+        if (uname(&u) != 0) return sinter_string_from_literal("", 0);
+        if (field == 0) return sinter_string_from_cstr(u.sysname);
+        if (field == 1) return sinter_string_from_cstr(u.nodename);
+        if (field == 2) return sinter_string_from_cstr(u.release);
+        if (field == 3) return sinter_string_from_cstr(u.version);
+        if (field == 4) return sinter_string_from_cstr(u.machine);
+        return sinter_string_from_literal("", 0);
+#else
+        (void)field; return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    int64_t sinter_sys_uid(void) {
+#ifndef _WIN32
+        return (int64_t)getuid();
+#else
+        return -1;
+#endif
+    }
+    int64_t sinter_sys_euid(void) {
+#ifndef _WIN32
+        return (int64_t)geteuid();
+#else
+        return -1;
+#endif
+    }
+    int64_t sinter_sys_gid(void) {
+#ifndef _WIN32
+        return (int64_t)getgid();
+#else
+        return -1;
+#endif
+    }
+    int64_t sinter_sys_egid(void) {
+#ifndef _WIN32
+        return (int64_t)getegid();
+#else
+        return -1;
+#endif
+    }
+
+    sinter_string sinter_sys_hostname(void) {
+#ifndef _WIN32
+        char buf[256];
+        if (gethostname(buf, sizeof(buf)) != 0) return sinter_string_from_literal("", 0);
+        buf[sizeof(buf) - 1] = '\0';
+        return sinter_string_from_cstr(buf);
+#else
+        return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    int64_t sinter_sys_conf(int64_t name) {
+#ifndef _WIN32
+        long v = sysconf((int)name);
+        return (int64_t)v;
+#else
+        (void)name; return -1;
+#endif
+    }
+
+    int64_t sinter_sys_access(sinter_string path, int64_t mode) {
+#ifndef _WIN32
+        char* p = (char*)malloc((size_t)path.len + 1);
+        if (!p) return -1;
+        if (path.len > 0) memcpy(p, path.data, (size_t)path.len);
+        p[path.len] = '\0';
+        int rc = access(p, (int)mode);
+        free(p);
+        return rc == 0 ? 0 : -1;
+#else
+        (void)path; (void)mode; errno = ENOSYS; return -1;
+#endif
+    }
+
+    int64_t sinter_sys_umask(int64_t mask) {
+#ifndef _WIN32
+        return (int64_t)umask((mode_t)mask);
+#else
+        (void)mask; return -1;
+#endif
+    }
+
+    sinter_string sinter_sys_errno_text(int64_t e) {
+        const char* s = strerror((int)e);
+        return sinter_string_from_cstr(s ? s : "unknown error");
+    }
+}
+
+bind C fun sinter_sys_uname_field(field: i64): str
+bind C fun sinter_sys_uid(): i64
+bind C fun sinter_sys_euid(): i64
+bind C fun sinter_sys_gid(): i64
+bind C fun sinter_sys_egid(): i64
+bind C fun sinter_sys_hostname(): str
+bind C fun sinter_sys_conf(name: i64): i64
+bind C fun sinter_sys_access(path: str, mode: i64): i64
+bind C fun sinter_sys_umask(mask: i64): i64
+bind C fun sinter_sys_errno_text(e: i64): str
+
+/// Kernel name (`uname.sysname`).
+pub fun unameSysname(): str => sinter_sys_uname_field(0)
+pub fun unameNodename(): str => sinter_sys_uname_field(1)
+pub fun unameRelease(): str => sinter_sys_uname_field(2)
+pub fun unameVersion(): str => sinter_sys_uname_field(3)
+pub fun unameMachine(): str => sinter_sys_uname_field(4)
+
+pub fun userId(): i64 => sinter_sys_uid()
+pub fun effectiveUserId(): i64 => sinter_sys_euid()
+pub fun groupId(): i64 => sinter_sys_gid()
+pub fun effectiveGroupId(): i64 => sinter_sys_egid()
+
+/// Hostname, or "" when unavailable.
+pub fun hostname(): str => sinter_sys_hostname()
+
+/// `sysconf` value, or -1.
+pub fun sysconf(name: i64): i64 => sinter_sys_conf(name)
+/// Test access permissions (`mode` is a combination of the ACCESS_* bits).
+pub fun sysAccess(path: str, mode: i64): bool => sinter_sys_access(path, mode) == 0
+
+/// Set the process umask, returning the previous mask.
+pub fun sysUmask(mask: i64): i64 => sinter_sys_umask(mask)
+/// `strerror` text for an errno value.
+pub fun sysErrorText(code: i64): str => sinter_sys_errno_text(code)
+
+pub const ACCESS_READ: i64 = 4
+pub const ACCESS_WRITE: i64 = 2
+pub const ACCESS_EXEC: i64 = 1
+
+pub const SC_PAGESIZE: i64 = 30
+pub const SC_NPROCESSORS: i64 = 84
+pub const SC_OPEN_MAX: i64 = 4

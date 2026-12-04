@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.simd` - fixed-width integer/float vectors with runtime dispatch.
+//
+// The implementation is ordinary C using GCC/Clang `vector_size` types.  It
+// does not add a VM or runtime IR: the C compiler still sees normal loads,
+// stores and arithmetic.  Widths are fixed at 4 and 8 lanes:
+//
+//     import std.simd
+//
+//     val dst = alloc(16) as *i32
+//     addI32x4(dst, a, b)
+//     val dot = dotF32(a, b, n)
+//
+// A build-time gate is available for kernels that *must* run on a named ISA.
+// The compiler checks `@simd_require("...")` in `sem` and reports
+// `error[E_SIMD_UNAVAILABLE]` when the target architecture or host CPU cannot
+// provide it.  The annotation is opt-in, so programs without it generate the
+// same C as before.
+module std.simd
+
+import std
+
+embed C {
+#include <stdint.h>
+#include <string.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+#define SINTER_SIMD_GNU 1
+typedef int32_t sinter_simd_i32x4 __attribute__((vector_size(16)));
+typedef float sinter_simd_f32x4 __attribute__((vector_size(16)));
+#if defined(__x86_64__) || defined(__i386__)
+typedef int32_t sinter_simd_i32x8 __attribute__((vector_size(32)));
+typedef float sinter_simd_f32x8 __attribute__((vector_size(32)));
+#endif
+#endif
+
+static int sinter_simd_cpu_ready = 0;
+
+static void sinter_simd_cpu_init(void) {
+    if (sinter_simd_cpu_ready) return;
+#if defined(SINTER_SIMD_GNU) && (defined(__x86_64__) || defined(__i386__))
+    __builtin_cpu_init();
+#endif
+    sinter_simd_cpu_ready = 1;
+}
+
+/* Bit numbers shared with the Sinter wrappers below. */
+int64_t sinter_simd_cpu_has(int64_t which) {
+    sinter_simd_cpu_init();
+#if defined(SINTER_SIMD_GNU) && (defined(__x86_64__) || defined(__i386__))
+    if (which == 1) return __builtin_cpu_supports("sse2") ? 1 : 0;
+    if (which == 2) return __builtin_cpu_supports("avx") ? 1 : 0;
+    if (which == 3) return __builtin_cpu_supports("avx2") ? 1 : 0;
+    if (which == 4) return __builtin_cpu_supports("fma") ? 1 : 0;
+    if (which == 5) return __builtin_cpu_supports("avx512f") ? 1 : 0;
+#elif defined(__aarch64__)
+    if (which == 1) return 0;
+    if (which == 2) return 0;
+    if (which == 3) return 0;
+    if (which == 4) return 0;
+    if (which == 5) return 0;
+    if (which == 6) return 1;
+#endif
+    if (which == 6) return 0;
+    if (which == 7) return 0;
+    if (which == 8) return 0;
+    return 0;
+}
+
+int64_t sinter_simd_backend(void) {
+    sinter_simd_cpu_init();
+#if defined(SINTER_SIMD_GNU) && (defined(__x86_64__) || defined(__i386__))
+    if (__builtin_cpu_supports("avx2")) return 3;
+    if (__builtin_cpu_supports("sse2")) return 1;
+    return 0;
+#elif defined(__aarch64__)
+    return 6;
+#else
+    return 0;
+#endif
+}
+
+const char* sinter_simd_backend_name(void) {
+    int64_t b = sinter_simd_backend();
+    if (b == 3) return "avx2";
+    if (b == 1) return "sse2";
+    if (b == 6) return "neon";
+    return "scalar";
+}
+
+#if defined(SINTER_SIMD_GNU)
+static sinter_simd_i32x4 sinter_simd_load_i32x4(const int32_t* p) {
+    sinter_simd_i32x4 v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+static sinter_simd_f32x4 sinter_simd_load_f32x4(const float* p) {
+    sinter_simd_f32x4 v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+static void sinter_simd_store_i32x4(int32_t* p, sinter_simd_i32x4 v) {
+    memcpy(p, &v, sizeof(v));
+}
+
+static void sinter_simd_store_f32x4(float* p, sinter_simd_f32x4 v) {
+    memcpy(p, &v, sizeof(v));
+}
+
+#if defined(__x86_64__) || defined(__i386__)
+__attribute__((target("avx2")))
+static void sinter_simd_add_i32x8_avx2(int32_t* dst, int32_t* a, int32_t* b) {
+    sinter_simd_i32x8 va, vb, vr;
+    memcpy(&va, a, sizeof(va));
+    memcpy(&vb, b, sizeof(vb));
+    vr = va + vb;
+    memcpy(dst, &vr, sizeof(vr));
+}
+
+__attribute__((target("avx2")))
+static void sinter_simd_add_f32x8_avx2(float* dst, float* a, float* b) {
+    sinter_simd_f32x8 va, vb, vr;
+    memcpy(&va, a, sizeof(va));
+    memcpy(&vb, b, sizeof(vb));
+    vr = va + vb;
+    memcpy(dst, &vr, sizeof(vr));
+}
+
+__attribute__((target("avx2")))
+static float sinter_simd_dot_f32x8_avx2(float* a, float* b) {
+    sinter_simd_f32x8 va, vb, vr;
+    memcpy(&va, a, sizeof(va));
+    memcpy(&vb, b, sizeof(vb));
+    vr = va * vb;
+    return vr[0] + vr[1] + vr[2] + vr[3] +
+           vr[4] + vr[5] + vr[6] + vr[7];
+}
+#endif
+#endif
+
+void sinter_simd_add_i32x4(int32_t* dst, int32_t* a, int32_t* b) {
+#if defined(SINTER_SIMD_GNU)
+    sinter_simd_store_i32x4(dst, sinter_simd_load_i32x4(a) + sinter_simd_load_i32x4(b));
+#else
+    int i;
+    for (i = 0; i < 4; i++) dst[i] = a[i] + b[i];
+#endif
+}
+
+void sinter_simd_add_f32x4(float* dst, float* a, float* b) {
+#if defined(SINTER_SIMD_GNU)
+    sinter_simd_store_f32x4(dst, sinter_simd_load_f32x4(a) + sinter_simd_load_f32x4(b));
+#else
+    int i;
+    for (i = 0; i < 4; i++) dst[i] = a[i] + b[i];
+#endif
+}
+
+void sinter_simd_add_i32x8(int32_t* dst, int32_t* a, int32_t* b) {
+#if defined(SINTER_SIMD_GNU) && (defined(__x86_64__) || defined(__i386__))
+    if (sinter_simd_cpu_has(3)) {
+        sinter_simd_add_i32x8_avx2(dst, a, b);
+        return;
+    }
+#endif
+    sinter_simd_add_i32x4(dst, a, b);
+    sinter_simd_add_i32x4(dst + 4, a + 4, b + 4);
+}
+
+void sinter_simd_add_f32x8(float* dst, float* a, float* b) {
+#if defined(SINTER_SIMD_GNU) && (defined(__x86_64__) || defined(__i386__))
+    if (sinter_simd_cpu_has(3)) {
+        sinter_simd_add_f32x8_avx2(dst, a, b);
+        return;
+    }
+#endif
+    sinter_simd_add_f32x4(dst, a, b);
+    sinter_simd_add_f32x4(dst + 4, a + 4, b + 4);
+}
+
+void sinter_simd_add_i32(int32_t* dst, int32_t* a, int32_t* b, int64_t n) {
+    int64_t i = 0;
+    if (n <= 0) return;
+#if defined(SINTER_SIMD_GNU) && (defined(__x86_64__) || defined(__i386__))
+    if (sinter_simd_cpu_has(3)) {
+        while (i + 8 <= n) {
+            sinter_simd_add_i32x8(dst + i, a + i, b + i);
+            i += 8;
+        }
+    }
+#endif
+#if defined(SINTER_SIMD_GNU)
+    while (i + 4 <= n) {
+        sinter_simd_add_i32x4(dst + i, a + i, b + i);
+        i += 4;
+    }
+#endif
+    for (; i < n; i++) dst[i] = a[i] + b[i];
+}
+
+void sinter_simd_add_f32(float* dst, float* a, float* b, int64_t n) {
+    int64_t i = 0;
+    if (n <= 0) return;
+#if defined(SINTER_SIMD_GNU) && (defined(__x86_64__) || defined(__i386__))
+    if (sinter_simd_cpu_has(3)) {
+        while (i + 8 <= n) {
+            sinter_simd_add_f32x8(dst + i, a + i, b + i);
+            i += 8;
+        }
+    }
+#endif
+#if defined(SINTER_SIMD_GNU)
+    while (i + 4 <= n) {
+        sinter_simd_add_f32x4(dst + i, a + i, b + i);
+        i += 4;
+    }
+#endif
+    for (; i < n; i++) dst[i] = a[i] + b[i];
+}
+
+float sinter_simd_dot_f32x4(float* a, float* b) {
+#if defined(SINTER_SIMD_GNU)
+    sinter_simd_f32x4 v = sinter_simd_load_f32x4(a) * sinter_simd_load_f32x4(b);
+    return v[0] + v[1] + v[2] + v[3];
+#else
+    int i;
+    float s = 0.0f;
+    for (i = 0; i < 4; i++) s += a[i] * b[i];
+    return s;
+#endif
+}
+
+float sinter_simd_dot_f32x8(float* a, float* b) {
+#if defined(SINTER_SIMD_GNU) && (defined(__x86_64__) || defined(__i386__))
+    if (sinter_simd_cpu_has(3)) {
+        return sinter_simd_dot_f32x8_avx2(a, b);
+    }
+#endif
+    return sinter_simd_dot_f32x4(a, b) + sinter_simd_dot_f32x4(a + 4, b + 4);
+}
+
+float sinter_simd_dot_f32(float* a, float* b, int64_t n) {
+    float acc = 0.0f;
+    int64_t i = 0;
+    if (n <= 0) return 0.0f;
+#if defined(SINTER_SIMD_GNU) && (defined(__x86_64__) || defined(__i386__))
+    if (sinter_simd_cpu_has(3)) {
+        while (i + 8 <= n) {
+            acc += sinter_simd_dot_f32x8(a + i, b + i);
+            i += 8;
+        }
+    }
+#endif
+#if defined(SINTER_SIMD_GNU)
+    while (i + 4 <= n) {
+        acc += sinter_simd_dot_f32x4(a + i, b + i);
+        i += 4;
+    }
+#endif
+    for (; i < n; i++) acc += a[i] * b[i];
+    return acc;
+}
+}
+
+bind C fun sinter_simd_cpu_has(which: i64): i64
+bind C fun sinter_simd_backend(): i64
+bind C fun sinter_simd_backend_name(): cstr
+bind C fun sinter_simd_add_i32x4(dst: *i32, a: *i32, b: *i32): void
+bind C fun sinter_simd_add_f32x4(dst: *f32, a: *f32, b: *f32): void
+bind C fun sinter_simd_add_i32x8(dst: *i32, a: *i32, b: *i32): void
+bind C fun sinter_simd_add_f32x8(dst: *f32, a: *f32, b: *f32): void
+bind C fun sinter_simd_add_i32(dst: *i32, a: *i32, b: *i32, n: i64): void
+bind C fun sinter_simd_add_f32(dst: *f32, a: *f32, b: *f32, n: i64): void
+bind C fun sinter_simd_dot_f32x4(a: *f32, b: *f32): f32
+bind C fun sinter_simd_dot_f32x8(a: *f32, b: *f32): f32
+bind C fun sinter_simd_dot_f32(a: *f32, b: *f32, n: i64): f32
+
+/// SSE2 available (x86_64 baseline, or a 32-bit CPU that reports it).
+pub fun cpuSupportsSse2(): bool => sinter_simd_cpu_has(1) != 0
+/// AVX available.
+pub fun cpuSupportsAvx(): bool => sinter_simd_cpu_has(2) != 0
+/// AVX2 available.  The 8-lane paths use it when present.
+pub fun cpuSupportsAvx2(): bool => sinter_simd_cpu_has(3) != 0
+/// FMA available.
+pub fun cpuSupportsFma(): bool => sinter_simd_cpu_has(4) != 0
+/// AVX-512F available.
+pub fun cpuSupportsAvx512f(): bool => sinter_simd_cpu_has(5) != 0
+/// AArch64 NEON available.
+pub fun cpuSupportsNeon(): bool => sinter_simd_cpu_has(6) != 0
+/// SVE is not implemented by this module; kept for capability reporting.
+pub fun cpuSupportsSve(): bool => sinter_simd_cpu_has(7) != 0
+/// SVE2 is not implemented by this module; kept for capability reporting.
+pub fun cpuSupportsSve2(): bool => sinter_simd_cpu_has(8) != 0
+
+/// Widest backend selected at runtime: 3=avx2, 1=sse2, 6=neon, 0=scalar.
+pub fun backend(): i64 => sinter_simd_backend()
+pub fun backendName(): str => fromCStr(sinter_simd_backend_name())
+/// Number of i32/f32 lanes the dispatch layer uses: 8, 4 or 1.
+pub fun laneWidth(): i64 {
+    if backend() == 3 { ret 8 }
+    if backend() == 1 || backend() == 6 { ret 4 }
+    ret 1
+}
+
+/// Add exactly four i32 lanes.
+pub fun addI32x4(dst: *i32, a: *i32, b: *i32): void => sinter_simd_add_i32x4(dst, a, b)
+/// Add exactly four f32 lanes.
+pub fun addF32x4(dst: *f32, a: *f32, b: *f32): void => sinter_simd_add_f32x4(dst, a, b)
+/// Add exactly eight i32 lanes; uses AVX2 when the CPU has it.
+pub fun addI32x8(dst: *i32, a: *i32, b: *i32): void => sinter_simd_add_i32x8(dst, a, b)
+/// Add exactly eight f32 lanes; uses AVX2 when the CPU has it.
+pub fun addF32x8(dst: *f32, a: *f32, b: *f32): void => sinter_simd_add_f32x8(dst, a, b)
+/// Add `n` i32 elements with a scalar tail.
+pub fun addI32(dst: *i32, a: *i32, b: *i32, n: i64): void => sinter_simd_add_i32(dst, a, b, n)
+/// Add `n` f32 elements with a scalar tail.
+pub fun addF32(dst: *f32, a: *f32, b: *f32, n: i64): void => sinter_simd_add_f32(dst, a, b, n)
+/// Dot product of exactly four f32 lanes.
+pub fun dotF32x4(a: *f32, b: *f32): f32 => sinter_simd_dot_f32x4(a, b)
+/// Dot product of exactly eight f32 lanes; uses AVX2 when the CPU has it.
+pub fun dotF32x8(a: *f32, b: *f32): f32 => sinter_simd_dot_f32x8(a, b)
+/// Dot product of `n` f32 elements with a scalar tail.
+pub fun dotF32(a: *f32, b: *f32, n: i64): f32 => sinter_simd_dot_f32(a, b, n)

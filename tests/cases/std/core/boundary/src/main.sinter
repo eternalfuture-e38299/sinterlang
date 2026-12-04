@@ -1,0 +1,28 @@
+module case_std_core_boundary
+import std
+import std.core.numeric
+import std.core.bits
+import std.core.atomic
+import std.core.layout
+import std.core.assert
+
+fun main(): void {
+    println(absI64(-9223372036854775807 - 1))
+    println(gcd64(0, 0))
+    println(lcm64(0, 5))
+    println(divFloor(-7, 3))
+    println(modFloor(-7, 3))
+    println(powMod64(2, 10, 1000))
+    println(nextPowerOfTwo64(0))
+    println(popcount64(0u64))
+    println(countLeadingZeros64(0u64))
+    println(countTrailingZeros64(0u64))
+    println(highestBit64(0u64))
+    println(maskLow64(0))
+    println(maskLow64(64))
+    println(sizeOfI8())
+    println(alignUp(0, 8))
+    println(isAligned(16, 8))
+    require(1 == 1, "ok")
+    println("asserts ok")
+}

@@ -1,0 +1,22 @@
+module case_std_collections_skiplist
+import std
+import std.collections.skiplist
+
+fun main(): void {
+    val s = SkipList<i64, str>()
+    s.put(2, "b")
+    s.put(1, "a")
+    s.put(3, "c")
+    s.put(2, "bb")
+    println(s.size())
+    println(s.get(2))
+    println(s.firstKey())
+    println(s.lastKey())
+    println(s.keys().toString())
+    println(s.contains(3))
+    println(s.remove(2))
+    println(s.size())
+    println(s.contains(2))
+    s.clear()
+    println(s.isEmpty())
+}

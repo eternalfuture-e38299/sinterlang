@@ -2,12 +2,9 @@
 name = "std-lite"
 version = "0.1.0"
 entry = "src/std/lite/core.sinter"
-description = "Embedded/ROM-constrained Sinter layer. Reuses std::core source; // @lite modules are checked for heap/thread/filesystem/float use."
+description = "Standalone embedded/ROM-constrained Sinter layer: fixed storage, status codes, no std imports, // @lite checked."
 authors = ["sinter"]
 license = "MIT"
 
 artifact = "static"
 target = "std_lite_sinter"
-
-[dependencies]
-std = { version = "1.8.0", source = "path:../std" }

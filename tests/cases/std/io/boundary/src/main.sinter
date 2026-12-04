@@ -1,0 +1,17 @@
+module main
+import std
+import std.io.pipe
+import std.io.mmap
+import std.io.poll
+fun main(): void {
+    val p = Pipe()
+    p.closeWrite()
+    println(p.readAll())
+    p.close()
+    val m = MappedFile()
+    println(m.open("/tmp/definitely_missing_sinter_file", false))
+    val poller = Poller()
+    println(poller.wait(0))
+    poller.free()
+    println(readFd(-1, 4))
+}

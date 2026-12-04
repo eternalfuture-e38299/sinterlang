@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: scalar numeric kernels + SIMD dispatch point
+// (algo.simd)
+//
+// The public functions below are the stable scalar contract.  `simdAvailable`
+// and `simdBackendName` report what the CPU/toolchain exposes, and
+// `dotI64Dispatched` / `sumI64Dispatched` are the single place a future
+// `std.simd` implementation can be wired in.  This module never imports
+// `std.simd`, so the two can land independently.
+//
+//     import std.algo.simd
+//
+//     val a = intArrayOf(1, 2, 3)
+//     val b = intArrayOf(4, 5, 6)
+//     println(dotI64(a, b))          // 32
+module std.algo.simd
+
+import std
+import std.arrays
+
+embed C {
+    #include <stdint.h>
+
+    int64_t sinter_algo_simd_dot(int64_t* a, int64_t* b, int64_t n) {
+        int64_t acc = 0;
+        for (int64_t i = 0; i < n; ++i) acc += a[i] * b[i];
+        return acc;
+    }
+
+    int64_t sinter_algo_simd_sum(int64_t* a, int64_t n) {
+        int64_t acc = 0;
+        for (int64_t i = 0; i < n; ++i) acc += a[i];
+        return acc;
+    }
+
+    void sinter_algo_simd_axpy(int64_t k, int64_t* x, int64_t* y, int64_t n) {
+        for (int64_t i = 0; i < n; ++i) y[i] += k * x[i];
+    }
+
+    int64_t sinter_algo_simd_count_gt(int64_t* a, int64_t n, int64_t threshold) {
+        int64_t c = 0;
+        for (int64_t i = 0; i < n; ++i) if (a[i] > threshold) ++c;
+        return c;
+    }
+
+    int64_t sinter_algo_simd_avx2(void) {
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+        __builtin_cpu_init();
+        return __builtin_cpu_supports("avx2") ? 1 : 0;
+#else
+        return 0;
+#endif
+    }
+
+    int64_t sinter_algo_simd_sse2(void) {
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+        __builtin_cpu_init();
+        return __builtin_cpu_supports("sse2") ? 1 : 0;
+#else
+        return 0;
+#endif
+    }
+}
+
+bind C fun sinter_algo_simd_dot(a: *i64, b: *i64, n: i64): i64
+bind C fun sinter_algo_simd_sum(a: *i64, n: i64): i64
+bind C fun sinter_algo_simd_axpy(k: i64, x: *i64, y: *i64, n: i64): void
+bind C fun sinter_algo_simd_count_gt(a: *i64, n: i64, threshold: i64): i64
+bind C fun sinter_algo_simd_avx2(): i64
+bind C fun sinter_algo_simd_sse2(): i64
+
+/// Scalar dot product.
+pub fun dotI64(a: Array<i64>, b: Array<i64>): i64 {
+    val n = a.size < b.size ? a.size : b.size
+    ret sinter_algo_simd_dot(a.data, b.data, n)
+}
+
+/// Scalar sum.
+pub fun sumI64(a: Array<i64>): i64 => sinter_algo_simd_sum(a.data, a.size)
+
+/// `y[i] += k * x[i]` for the common prefix length.
+pub fun axpyI64(k: i64, x: Array<i64>, y: Array<i64>): void {
+    val n = x.size < y.size ? x.size : y.size
+    sinter_algo_simd_axpy(k, x.data, y.data, n)
+}
+
+pub fun countGreaterI64(a: Array<i64>, threshold: i64): i64 =>
+    sinter_algo_simd_count_gt(a.data, a.size, threshold)
+
+pub fun simdAvailable(): bool => sinter_algo_simd_avx2() != 0 || sinter_algo_simd_sse2() != 0
+
+pub fun hasAvx2(): bool => sinter_algo_simd_avx2() != 0
+
+/// Human-readable dispatch decision.  The current build always runs the scalar
+/// kernels above; the name still reports the detected hardware capability.
+pub fun simdBackendName(): str {
+    if hasAvx2() { ret "scalar (avx2 detected; std.simd hook available)" }
+    if simdAvailable() { ret "scalar (sse2 detected; std.simd hook available)" }
+    ret "scalar"
+}
+
+/// Dispatch point for a future vectorized implementation.
+pub fun dotI64Dispatched(a: Array<i64>, b: Array<i64>): i64 => dotI64(a, b)
+
+/// Dispatch point for a future vectorized implementation.
+pub fun sumI64Dispatched(a: Array<i64>): i64 => sumI64(a)

@@ -1,0 +1,7 @@
+module main
+import std
+import std.ffi.libc
+fun main(): void {
+    val p = libcMalloc(1)
+    println(p.noSuchMember())
+}

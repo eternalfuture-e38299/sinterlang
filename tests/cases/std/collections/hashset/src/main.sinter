@@ -1,0 +1,23 @@
+module case_std_collections_hashset
+import std
+import std.collections.hashset
+
+fun main(): void {
+    val s = HashSet<i64>()
+    s.add(1)
+    s.add(1)
+    s.add(2)
+    println(s.size())
+    println(s.contains(2))
+    s.remove(1)
+    println(s.size())
+    val t = HashSet<i64>()
+    t.add(3)
+    t.add(4)
+    s.addAll(t)
+    println(s.size())
+    s.retainAll(t)
+    println(s.size())
+    println(s.contains(3))
+    println(s.toList().size())
+}

@@ -1,0 +1,7 @@
+module main
+import std
+import std.net.event
+fun main(): void {
+    val e = EventLoop()
+    println(e.noSuchMember())
+}

@@ -1,0 +1,31 @@
+module main
+import std
+import std.io.stdio
+import std.io.pipe
+import std.io.mmap
+import std.io.lock
+import std.io.dir
+import std.io.poll
+fun main(): void {
+    writeText("/tmp/sinter_io_pos.txt", "one\ntwo\n")
+    val f = openFile("/tmp/sinter_io_pos.txt", "r")
+    println(f.readLine())
+    println(f.readLine())
+    f.close()
+    val p = Pipe()
+    p.write("abc")
+    p.closeWrite()
+    println(p.readAll())
+    p.close()
+    val m = MappedFile()
+    println(m.open("/tmp/sinter_io_pos.txt", false))
+    println(m.read(0, 3))
+    m.close()
+    val l = FileLock()
+    println(l.acquire("/tmp/sinter_io_pos.lock", true, false))
+    l.release()
+    println(dirList("/tmp").size() > 0)
+    val poller = Poller()
+    println(poller.count())
+    poller.free()
+}

@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// XML subset parser and serializer: elements, attributes, text, comments,
+// processing instructions and CDATA. DTD validation, namespaces resolution and
+// external entities are not implemented; entity declarations are not expanded.
+module std.codec.xml
+
+import std
+import std.list
+import std.text
+import std.text.utf8
+
+fun xmlNameChar(c: i64): bool {
+    if c >= 65 && c <= 90 { ret true }
+    if c >= 97 && c <= 122 { ret true }
+    if c >= 48 && c <= 57 { ret true }
+    ret c == 95 || c == 45 || c == 58 || c == 46
+}
+
+fun xmlEscapeText(s: str): str {
+    var out = ""
+    var i: i64 = 0
+    while i < s.length() {
+        val c = s.at(i)
+        if c == 38 { out = out + "&amp;" }
+        else if c == 60 { out = out + "&lt;" }
+        else if c == 62 { out = out + "&gt;" }
+        else { out = out + s.substring(i, i + 1) }
+        i = i + 1
+    }
+    ret out
+}
+
+fun xmlEscapeAttr(s: str): str {
+    var out = ""
+    var i: i64 = 0
+    while i < s.length() {
+        val c = s.at(i)
+        if c == 38 { out = out + "&amp;" }
+        else if c == 60 { out = out + "&lt;" }
+        else if c == 62 { out = out + "&gt;" }
+        else if c == 34 { out = out + "&quot;" }
+        else { out = out + s.substring(i, i + 1) }
+        i = i + 1
+    }
+    ret out
+}
+
+fun xmlDecodeEntities(s: str): str {
+    var out = ""
+    var i: i64 = 0
+    while i < s.length() {
+        if s.at(i) == 38 {
+            val semi = s.indexOfFrom(";", i + 1)
+            if semi > i {
+                val ent = s.substring(i + 1, semi)
+                if ent == "amp" { out = out + "&"; i = semi + 1; continue }
+                if ent == "lt" { out = out + "<"; i = semi + 1; continue }
+                if ent == "gt" { out = out + ">"; i = semi + 1; continue }
+                if ent == "quot" { out = out + "\""; i = semi + 1; continue }
+                if ent == "apos" { out = out + "'"; i = semi + 1; continue }
+                if ent.startsWith("#") {
+                    var cp: i64 = -1
+                    if ent.startsWith("#x") {
+                        cp = 0
+                        var k: i64 = 2
+                        while k < ent.length() {
+                            val c = ent.at(k)
+                            var d = -1
+                            if c >= 48 && c <= 57 { d = c - 48 }
+                            else if c >= 97 && c <= 102 { d = c - 87 }
+                            else if c >= 65 && c <= 70 { d = c - 55 }
+                            if d < 0 { cp = -1; k = ent.length() } else { cp = cp * 16 + d; k = k + 1 }
+                        }
+                    } else {
+                        cp = 0
+                        var k: i64 = 1
+                        while k < ent.length() {
+                            val c = ent.at(k)
+                            if c < 48 || c > 57 { cp = -1; k = ent.length() } else { cp = cp * 10 + (c - 48); k = k + 1 }
+                        }
+                    }
+                    if cp >= 0 && cp <= 1114111 {
+                        out = out + utf8Encode(cp)
+                        i = semi + 1
+                        continue
+                    }
+                }
+            }
+        }
+        out = out + s.substring(i, i + 1)
+        i = i + 1
+    }
+    ret out
+}
+
+pub class XmlNode {
+    var name: str
+    var text: str
+    var attrs: List<str>
+    var children: List<XmlNode>
+
+    XmlNode(name: str) {
+        self.name = name
+        self.text = ""
+        self.attrs = List<str>()
+        self.children = List<XmlNode>()
+    }
+
+    pub fun attribute(name: str): str {
+        var i: i64 = 0
+        while i < self.attrs.size() {
+            val line = self.attrs.get(i)
+            val eq = line.indexOf("=")
+            if eq > 0 && line.substring(0, eq) == name {
+                ret line.substring(eq + 1, line.length())
+            }
+            i = i + 1
+        }
+        ret ""
+    }
+
+    pub fun childCount(): i64 => self.children.size()
+
+    pub fun child(i: i64): XmlNode {
+        if i < 0 || i >= self.children.size() { ret XmlNode("") }
+        ret self.children.get(i)
+    }
+
+    /// First child with `name`, or an empty node.
+    pub fun childNamed(name: str): XmlNode {
+        var i: i64 = 0
+        while i < self.children.size() {
+            val c = self.children.get(i)
+            if c.name == name { ret c }
+            i = i + 1
+        }
+        ret XmlNode("")
+    }
+
+    pub fun childText(name: str): str => self.childNamed(name).text
+
+    pub fun toText(): str {
+        var out = "<" + self.name
+        var i: i64 = 0
+        while i < self.attrs.size() {
+            val line = self.attrs.get(i)
+            val eq = line.indexOf("=")
+            if eq > 0 {
+                out = out + " " + line.substring(0, eq) + "=\"" + xmlEscapeAttr(line.substring(eq + 1, line.length())) + "\""
+            }
+            i = i + 1
+        }
+        if self.children.size() == 0 && self.text.length() == 0 {
+            ret out + "/>"
+        }
+        out = out + ">" + xmlEscapeText(self.text)
+        i = 0
+        while i < self.children.size() {
+            out = out + self.children.get(i).toText()
+            i = i + 1
+        }
+        ret out + "</" + self.name + ">"
+    }
+}
+
+class XmlParser {
+    var src: str
+    var pos: i64
+    var error: str
+
+    XmlParser(src: str) {
+        self.src = src
+        self.pos = 0
+        self.error = ""
+    }
+
+    fun atEnd(): bool => self.pos >= self.src.length()
+
+    fun startsWith(s: str): bool {
+        if self.pos + s.length() > self.src.length() { ret false }
+        ret self.src.substring(self.pos, self.pos + s.length()) == s
+    }
+
+    fun skipSpace(): void {
+        while !self.atEnd() {
+            val c = self.src.at(self.pos)
+            if c == 32 || c == 9 || c == 10 || c == 13 { self.pos = self.pos + 1 } else { ret }
+        }
+    }
+
+    fun skipMisc(): void {
+        while true {
+            self.skipSpace()
+            if self.startsWith("<!--") {
+                val e = self.src.indexOfFrom("-->", self.pos + 4)
+                if e < 0 { self.error = "unterminated comment"; self.pos = self.src.length(); ret }
+                self.pos = e + 3
+            } else if self.startsWith("<?") {
+                val e = self.src.indexOfFrom("?>", self.pos + 2)
+                if e < 0 { self.error = "unterminated processing instruction"; self.pos = self.src.length(); ret }
+                self.pos = e + 2
+            } else if self.startsWith("<!") {
+                val e = self.src.indexOfFrom(">", self.pos + 2)
+                if e < 0 { self.error = "unterminated declaration"; self.pos = self.src.length(); ret }
+                self.pos = e + 1
+            } else {
+                ret
+            }
+        }
+    }
+
+    fun readName(): str {
+        val start = self.pos
+        while !self.atEnd() {
+            val c = self.src.at(self.pos)
+            if !xmlNameChar(c) { break }
+            self.pos = self.pos + 1
+        }
+        if self.pos == start { ret "" }
+        ret self.src.substring(start, self.pos)
+    }
+
+    fun parseElement(): XmlNode {
+        if !self.startsWith("<") { self.error = "expected '<'"; ret XmlNode("") }
+        self.pos = self.pos + 1
+        val name = self.readName()
+        if name.length() == 0 { self.error = "expected element name"; ret XmlNode("") }
+        val node = XmlNode(name)
+        while true {
+            self.skipSpace()
+            if self.atEnd() { self.error = "unexpected end of input in start tag"; ret node }
+            if self.startsWith("/>") { self.pos = self.pos + 2; ret node }
+            if self.startsWith(">") { self.pos = self.pos + 1; break }
+            val an = self.readName()
+            if an.length() == 0 { self.error = "expected attribute name"; ret node }
+            self.skipSpace()
+            if !self.startsWith("=") { self.error = "expected '=' after attribute"; ret node }
+            self.pos = self.pos + 1
+            self.skipSpace()
+            if self.atEnd() { self.error = "expected attribute value"; ret node }
+            val q = self.src.at(self.pos)
+            if q != 34 && q != 39 { self.error = "attribute value must be quoted"; ret node }
+            self.pos = self.pos + 1
+            val vs = self.pos
+            while !self.atEnd() && self.src.at(self.pos) != q { self.pos = self.pos + 1 }
+            if self.atEnd() { self.error = "unterminated attribute value"; ret node }
+            val value = xmlDecodeEntities(self.src.substring(vs, self.pos))
+            self.pos = self.pos + 1
+            node.attrs.add(an + "=" + value)
+        }
+        while true {
+            if self.atEnd() { self.error = "unexpected end of input in element"; ret node }
+            if self.startsWith("</") {
+                self.pos = self.pos + 2
+                val close = self.readName()
+                self.skipSpace()
+                if close != name { self.error = "mismatched close tag: " + close; ret node }
+                if !self.startsWith(">") { self.error = "expected '>' in close tag"; ret node }
+                self.pos = self.pos + 1
+                ret node
+            }
+            if self.startsWith("<!--") {
+                val e = self.src.indexOfFrom("-->", self.pos + 4)
+                if e < 0 { self.error = "unterminated comment"; ret node }
+                self.pos = e + 3
+                continue
+            }
+            if self.startsWith("<![CDATA[") {
+                val e = self.src.indexOfFrom("]]>", self.pos + 9)
+                if e < 0 { self.error = "unterminated CDATA"; ret node }
+                node.text = node.text + self.src.substring(self.pos + 9, e)
+                self.pos = e + 3
+                continue
+            }
+            if self.startsWith("<?") {
+                val e = self.src.indexOfFrom("?>", self.pos + 2)
+                if e < 0 { self.error = "unterminated processing instruction"; ret node }
+                self.pos = e + 2
+                continue
+            }
+            if self.startsWith("<") {
+                val child = self.parseElement()
+                if self.error.length() > 0 { ret node }
+                node.children.add(child)
+                continue
+            }
+            val start = self.pos
+            while !self.atEnd() && self.src.at(self.pos) != 60 { self.pos = self.pos + 1 }
+            node.text = node.text + xmlDecodeEntities(self.src.substring(start, self.pos))
+        }
+        ret node
+    }
+
+    fun parseRoot(): XmlNode {
+        self.skipMisc()
+        if self.atEnd() { self.error = "empty document"; ret XmlNode("") }
+        val root = self.parseElement()
+        self.skipMisc()
+        ret root
+    }
+}
+
+/// Parsed XML document. `root` is an empty node when parsing failed.
+pub class XmlDoc {
+    var root: XmlNode
+    var error: str
+
+    XmlDoc() {
+        self.root = XmlNode("")
+        self.error = ""
+    }
+
+    pub fun parse(text: str): bool {
+        val p = XmlParser(text)
+        self.root = p.parseRoot()
+        self.error = p.error
+        ret self.error.length() == 0 && self.root.name.length() > 0
+    }
+
+    pub fun isValid(): bool => self.error.length() == 0 && self.root.name.length() > 0
+    pub fun errorText(): str => self.error
+    pub fun toText(): str => self.root.toText()
+}
+
+/// Parse XML text. Check `isValid()`/`errorText()` for failures.
+pub fun xmlParse(text: str): XmlDoc {
+    val d = XmlDoc()
+    d.parse(text)
+    ret d
+}

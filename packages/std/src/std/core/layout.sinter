@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// sinter standard library: layout and alignment queries (core.layout)
+//
+// `embed C` is the only place where `sizeof` / `_Alignof` are available, so all
+// primitive sizes live here.  Generic user code can use the scalar helpers and
+// the `Layout` value type without knowing the target.
+//
+//     import std.core.layout
+//
+//     println(sizeOfI64())        // 8
+//     println(alignOfF64())       // 8
+//     println(alignUp(13, 8))     // 16
+module std.core.layout
+
+embed C {
+    #include <stddef.h>
+    #include <stdint.h>
+
+    typedef struct { int64_t size; int64_t align; } sinter_core_layout;
+
+    int64_t sinter_core_layout_size_i8(void)  { return (int64_t)sizeof(int8_t); }
+    int64_t sinter_core_layout_size_i16(void) { return (int64_t)sizeof(int16_t); }
+    int64_t sinter_core_layout_size_i32(void) { return (int64_t)sizeof(int32_t); }
+    int64_t sinter_core_layout_size_i64(void) { return (int64_t)sizeof(int64_t); }
+    int64_t sinter_core_layout_size_f32(void) { return (int64_t)sizeof(float); }
+    int64_t sinter_core_layout_size_f64(void) { return (int64_t)sizeof(double); }
+    int64_t sinter_core_layout_size_ptr(void) { return (int64_t)sizeof(void*); }
+    int64_t sinter_core_layout_size_bool(void) { return (int64_t)sizeof(_Bool); }
+
+    int64_t sinter_core_layout_align_i8(void)  { return (int64_t)__alignof__(int8_t); }
+    int64_t sinter_core_layout_align_i16(void) { return (int64_t)__alignof__(int16_t); }
+    int64_t sinter_core_layout_align_i32(void) { return (int64_t)__alignof__(int32_t); }
+    int64_t sinter_core_layout_align_i64(void) { return (int64_t)__alignof__(int64_t); }
+    int64_t sinter_core_layout_align_f32(void) { return (int64_t)__alignof__(float); }
+    int64_t sinter_core_layout_align_f64(void) { return (int64_t)__alignof__(double); }
+    int64_t sinter_core_layout_align_ptr(void) { return (int64_t)__alignof__(void*); }
+    int64_t sinter_core_layout_align_bool(void) { return (int64_t)__alignof__(_Bool); }
+
+    int64_t sinter_core_layout_round_up(int64_t v, int64_t align) {
+        if (align <= 1) return v;
+        int64_t rem = v % align;
+        if (rem == 0) return v;
+        if (rem < 0) rem += align;
+        return v + (align - rem);
+    }
+
+    int64_t sinter_core_layout_is_aligned(int64_t v, int64_t align) {
+        if (align <= 1) return 1;
+        return (v % align) == 0 ? 1 : 0;
+    }
+
+    int64_t sinter_core_layout_padding(int64_t offset, int64_t align) {
+        int64_t rem = offset % align;
+        if (rem == 0) return 0;
+        if (rem < 0) rem += align;
+        return align - rem;
+    }
+}
+
+bind C fun sinter_core_layout_size_i8(): i64
+bind C fun sinter_core_layout_size_i16(): i64
+bind C fun sinter_core_layout_size_i32(): i64
+bind C fun sinter_core_layout_size_i64(): i64
+bind C fun sinter_core_layout_size_f32(): i64
+bind C fun sinter_core_layout_size_f64(): i64
+bind C fun sinter_core_layout_size_ptr(): i64
+bind C fun sinter_core_layout_size_bool(): i64
+bind C fun sinter_core_layout_align_i8(): i64
+bind C fun sinter_core_layout_align_i16(): i64
+bind C fun sinter_core_layout_align_i32(): i64
+bind C fun sinter_core_layout_align_i64(): i64
+bind C fun sinter_core_layout_align_f32(): i64
+bind C fun sinter_core_layout_align_f64(): i64
+bind C fun sinter_core_layout_align_ptr(): i64
+bind C fun sinter_core_layout_align_bool(): i64
+bind C fun sinter_core_layout_round_up(v: i64, align: i64): i64
+bind C fun sinter_core_layout_is_aligned(v: i64, align: i64): i64
+bind C fun sinter_core_layout_padding(offset: i64, align: i64): i64
+
+/// Size and alignment of one type/layout.
+pub class Layout : Any {
+    var bytes: i64
+    var alignment: i64
+
+    Layout(bytes: i64, alignment: i64) {
+        self.bytes = bytes
+        self.alignment = alignment
+    }
+
+    pub fun size(): i64 => self.bytes
+    pub fun align(): i64 => self.alignment
+
+    /// Offset of the next field after `offset`.
+    pub fun nextOffset(offset: i64): i64 {
+        ret alignUp(offset + self.bytes, self.alignment)
+    }
+
+    pub override fun toString(): str => "${self.bytes}/${self.alignment}"
+}
+
+pub fun sizeOfI8(): i64 => sinter_core_layout_size_i8()
+pub fun sizeOfI16(): i64 => sinter_core_layout_size_i16()
+pub fun sizeOfI32(): i64 => sinter_core_layout_size_i32()
+pub fun sizeOfI64(): i64 => sinter_core_layout_size_i64()
+pub fun sizeOfF32(): i64 => sinter_core_layout_size_f32()
+pub fun sizeOfF64(): i64 => sinter_core_layout_size_f64()
+pub fun sizeOfPtr(): i64 => sinter_core_layout_size_ptr()
+pub fun sizeOfBool(): i64 => sinter_core_layout_size_bool()
+
+pub fun alignOfI8(): i64 => sinter_core_layout_align_i8()
+pub fun alignOfI16(): i64 => sinter_core_layout_align_i16()
+pub fun alignOfI32(): i64 => sinter_core_layout_align_i32()
+pub fun alignOfI64(): i64 => sinter_core_layout_align_i64()
+pub fun alignOfF32(): i64 => sinter_core_layout_align_f32()
+pub fun alignOfF64(): i64 => sinter_core_layout_align_f64()
+pub fun alignOfPtr(): i64 => sinter_core_layout_align_ptr()
+pub fun alignOfBool(): i64 => sinter_core_layout_align_bool()
+
+/// Round `v` up to the next multiple of `align` (align <= 1 is a no-op).
+pub fun alignUp(v: i64, align: i64): i64 => sinter_core_layout_round_up(v, align)
+
+/// Is `v` a multiple of `align`?
+pub fun isAligned(v: i64, align: i64): bool => sinter_core_layout_is_aligned(v, align) != 0
+
+/// Bytes needed to place a field of `align` after `offset`.
+pub fun paddingFor(offset: i64, align: i64): i64 => sinter_core_layout_padding(offset, align)
+
+pub fun layoutOfI8(): Layout => Layout(sizeOfI8(), alignOfI8())
+pub fun layoutOfI16(): Layout => Layout(sizeOfI16(), alignOfI16())
+pub fun layoutOfI32(): Layout => Layout(sizeOfI32(), alignOfI32())
+pub fun layoutOfI64(): Layout => Layout(sizeOfI64(), alignOfI64())
+pub fun layoutOfF32(): Layout => Layout(sizeOfF32(), alignOfF32())
+pub fun layoutOfF64(): Layout => Layout(sizeOfF64(), alignOfF64())
+pub fun layoutOfPtr(): Layout => Layout(sizeOfPtr(), alignOfPtr())
+pub fun layoutOfBool(): Layout => Layout(sizeOfBool(), alignOfBool())

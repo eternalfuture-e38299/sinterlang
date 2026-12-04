@@ -1,0 +1,5 @@
+fd=ok
+zero-write=0
+zero-read=0
+bad-read=rejected
+close=0

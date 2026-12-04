@@ -1,0 +1,7 @@
+module main
+import std
+import std.process.shm
+fun main(): void {
+    val s = SharedMemory()
+    println(s.noSuchMember())
+}
