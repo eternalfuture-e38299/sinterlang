@@ -3,8 +3,10 @@
 Sinter 提供 stdio LSP：`sinter-lsp`。编译安装后确保它在 `PATH` 中，或使用绝对路径
 `src/sinter-lsp/build/cmake/sinter-lsp`。
 
-本轮覆盖 Neovim、Helix、官方 VS Code 扩展（`vscode-plugin/`）与官方 Kate 插件
-（`kate-plugin/`），三者都只作为 `sinter-lsp` 前端。不提供 Zed / JetBrains 插件。
+本轮覆盖 Neovim、Helix、官方 VS Code 扩展（`vscode-plugin/`）、官方 Kate 插件
+（`kate-plugin/`）与官方 CLion 插件（`clion-plugin/`），四者都只作为 `sinter-lsp`
+前端。CLion 插件用 Gradle `buildPlugin` 构建，TextMate 语法来自仓库根
+`tmlanguage.json`，项目配置写入 `.idea/`。不提供 Zed 插件。
 
 ## Neovim 0.10+
 

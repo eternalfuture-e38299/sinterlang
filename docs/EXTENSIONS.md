@@ -56,6 +56,7 @@
 | LSP | `sh tests/check_sinter_lsp.sh` |
 | VS Code 扩展 | `vscode-plugin/`：官方前端，仅调用 `sinter-lsp`；`npm run build`、`npm test`；语法源为仓库 `tmlanguage.json` |
 | Kate 插件 | `kate-plugin/`：KF6/KF5 官方前端，仅调用 `sinter-lsp`；`cmake` + `ctest`；`syntax/sinter.xml` 构建期与 `tmlanguage.json` 校验；五套 `.kateproject` 模板 |
+| CLion 插件 | `clion-plugin/`：官方前端，仅调用 `sinter-lsp`；Gradle `buildPlugin`；TextMate 语法三源校验；`.sinter` 与 C/C++ 文件类型分离；五套 `.idea/` 模板 |
 
 ### 已生效
 
@@ -68,6 +69,13 @@
   按钮置灰并标注 unsupported。`Create Project` 生成五套模板与 `.kateproject`（不生成
   `.vscode/`），构建期校验 `syntax/sinter.xml` 与 `tmlanguage.json` 对齐；插件命令与
   服务器 `executeCommandProvider.commands` 不同名，`Reindex (LSP)` 原样透传。
+- CLion 插件：`clion-plugin/` 用 IntelliJ Platform LSP API 启动 `sinter-lsp`，不注册
+  第二套 parser/highlighter/PSI/索引；`.sinter` / `.sinterlib` 是独立 TextMate 文件类型，
+  不与 `.c/.h` 混合。构建期把仓库根 `tmlanguage.json` 复制进插件并同时校验 Kate
+  `syntax/sinter.xml`，三源关键字/类型不一致即失败；版本从 `docs/VERSION` 注入。
+  新项目生成五套共享模板和 `.idea/sinter.xml`（不生成 `.vscode/` 或 `.kateproject`），
+  生成后运行一次 `sinter check`；服务器未声明的 inlay hints / code lens 标注 unsupported，
+  插件 Action ID 与服务器命令不同名。
 - 条件糖：`if::not`、`while::not`、`if::compilation`、`if::not::compilation`、
   `when::compilation`、`while::compilation` + `emit`。
 - 控制流/表达式：`defer` / `errdefer`、标签 `break` / `continue`、`match`、

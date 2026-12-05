@@ -41,7 +41,7 @@ gcc、clang、CMake 或 Zig 完成最终构建。包管理与编译器已融合�
 | 接入现有 C/C++ 工程 | `sinter emit-cmake`，把生成的 C 与 CMake 纳入外部工程 |
 | 交叉编译 | `SINTER_TARGET=x86_64-windows-gnu sinter build -j8`，由 `zig cc -target` 完成最终构建 |
 | 库与复用 | `packages/` 放标准库与独立包；`src/libs/` 放编译器自身库 |
-| 编辑器支持 | `sinter-lsp` 提供 Sinter/C 诊断、符号、hover、跳转、补全；官方 VS Code 与 Kate 插件只做 LSP 前端；`sinter fmt` 统一格式 |
+| 编辑器支持 | `sinter-lsp` 提供 Sinter/C 诊断、符号、hover、跳转、补全；官方 VS Code、Kate 与 CLion 插件只做 LSP 前端；`sinter fmt` 统一格式 |
 | 严格 C 检查 / CMake 集成 | `sinter ccheck`、`sinter cmake-info`、`sinter cmake-import`、`build --strict` |
 
 优势可以概括为：**源码现代，产物朴素**。类型检查、泛型展开、可见性与资源生命周期尽量在编译期
@@ -221,7 +221,7 @@ deployment and interoperability stay in C.
 | Existing C/C++ project | `sinter emit-cmake` and vendor the generated C/CMake |
 | Cross build | `SINTER_TARGET=x86_64-windows-gnu sinter build -j8` via `zig cc -target` |
 | Libraries and reuse | `packages/` for std and standalone packages; `src/libs/` for compiler libraries |
-| Editor support | `sinter-lsp` for Sinter/C diagnostics, symbols, hover, navigation and completion; official VS Code and Kate plugins are LSP-only frontends; `sinter fmt` for formatting |
+| Editor support | `sinter-lsp` for Sinter/C diagnostics, symbols, hover, navigation and completion; official VS Code, Kate and CLion plugins are LSP-only frontends; `sinter fmt` for formatting |
 | Strict C checks / CMake integration | `sinter ccheck`, `sinter cmake-info`, `sinter cmake-import`, `build --strict` |
 
 In short: **modern at the source layer, plain at the artifact layer**. Type checking, generic
