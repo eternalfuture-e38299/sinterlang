@@ -29,6 +29,12 @@ Environment:
 EOF
 }
 
+# ---------- helpers ---------------------------------------------------------
+say() { printf '%s\n' "$*"; }
+fail() { echo "error: $*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
 PREFIX=${PREFIX:-}
 JOBS=${SINTER_JOBS:-}
 while [ $# -gt 0 ]; do
@@ -41,18 +47,20 @@ while [ $# -gt 0 ]; do
 done
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-PREFIX=${PREFIX:-${1:-$HOME/.sinter}}
-PREFIX=$(CDPATH= cd -- "$PREFIX" 2>/dev/null && pwd || printf '%s' "$PREFIX")
+PREFIX=${PREFIX:-$HOME/.sinter}
+# Make relative prefixes absolute before writing sinter-env.sh; otherwise the
+# generated PATH/SINTER_STD entries would be interpreted from the caller's
+# current directory.
+case "$PREFIX" in
+    /*) ;;
+    *) PREFIX=$PWD/$PREFIX ;;
+esac
+mkdir -p "$PREFIX"
+PREFIX=$(CDPATH= cd -- "$PREFIX" && pwd)
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
 CC=${CC:-cc}
 VERSION=$(cat "$ROOT/VERSION" 2>/dev/null || echo 0.0.0)
 REPO=https://github.com/eternalfuture-e38299/sinterlang
-
-# ---------- helpers ---------------------------------------------------------
-say() { printf '%s\n' "$*"; }
-fail() { echo "error: $*" >&2; exit 1; }
-have() { command -v "$1" >/dev/null 2>&1; }
-lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 release_name() {
     os=$(lower "$(uname -s)")
@@ -172,16 +180,15 @@ fi
 # ---------- install std and built-in packages -------------------------------
 STD_VERSION=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
     "$ROOT/packages/std/sinter.toml" 2>/dev/null | head -n 1)
-[ -n "$STD_VERSION" ] || STD_VERSION=1.7.0
+[ -n "$STD_VERSION" ] || fail "cannot read std version from packages/std/sinter.toml"
 
-if [ "$SOURCE_MODE" = yes ]; then
-    pkgs=""
+pkgs=""
+if [ -d "$ROOT/packages" ]; then
     for pkg in "$ROOT"/packages/*; do
         [ -f "$pkg/sinter.toml" ] && pkgs="$pkgs $pkg"
     done
-else
-    pkgs="$ROOT/packages/std"
 fi
+[ -n "$pkgs" ] || fail "no installable packages found under $ROOT/packages"
 
 for pkg in $pkgs; do
     [ -f "$pkg/sinter.toml" ] || continue
@@ -208,19 +215,31 @@ for pkg in $pkgs; do
         python3 - "$dest" <<'PY'
 import os, sys
 root = sys.argv[1]
+
+def keep_comment(line):
+    # Comments are normally minified away, but these carry semantics or
+    # licensing information and must survive installation.
+    text = line.lstrip()
+    return text.startswith(("// @", "// sinterlib ",
+                            "// SPDX-", "// Copyright", "// (c) "))
+
 for dp, _, files in os.walk(root):
     for name in files:
         if not name.endswith(".sinter"): continue
         path = os.path.join(dp, name)
         with open(path, "r", encoding="utf-8") as f:
             lines = f.read().splitlines()
-        out = [l for l in lines if l.strip() and not l.lstrip().startswith("//")]
+        out = [l for l in lines
+               if l.strip() and (not l.lstrip().startswith("//") or keep_comment(l))]
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(out) + "\n")
 PY
     fi
     say "installed $name $version"
 done
+
+[ -f "$PREFIX/packages/std/$STD_VERSION/src/std.sinter" ] || \
+    fail "std package was not installed correctly"
 
 # ---------- environment file and verification -------------------------------
 cat > "$PREFIX/sinter-env.sh" <<EOF

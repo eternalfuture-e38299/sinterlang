@@ -369,10 +369,10 @@ PREFIX="$HOME/.sinter" sh install.sh
 
 export PATH="$HOME/.sinter/bin:$PATH"
 export SINTER_HOME="$HOME/.sinter"
-export SINTER_STD="$HOME/.sinter/packages/std/1.7.0"
+export SINTER_STD="$HOME/.sinter/packages/std/1.8.0"
 ```
 
-`install.sh` builds `sinter`, `sinterd`, `sinter-lsp` with `-Oz`/`--opt=z`, strips hosted binaries, and installs every built-in package from `packages/` (`std`, `json`, `toml`, `net`, `zip`, `algo`) versioned under `$SINTER_HOME/packages/<name>/<version>`. Only `sinter.toml`, package source, and `LICENSE` are copied; generated artifacts are not. The installed package copy is minified (non-semantic comments and blank lines removed) while this checkout is left untouched.
+`install.sh` builds `sinter`, `sinterd`, `sinter-lsp` with `-Oz`/`--opt=z`, strips hosted binaries, and installs every package under `packages/` (`std`, `std-lite`) versioned under `$SINTER_HOME/packages/<name>/<version>`. Only `sinter.toml`, package source, and `LICENSE` are copied; generated artifacts are not. The installed package copy is minified (non-semantic comments and blank lines removed) while this checkout is left untouched; `// @lite`, `// sinterlib`, SPDX and copyright lines are preserved because they carry semantics or licensing information.
 
 Package resolution lives in `src/libs/pkg` and is shared by the compiler, CLI and LSP. `sinter compile --manifest <sinter.toml>` resolves the entry and all dependency include roots itself; `sinter resolve <dir>` prints the same resolution as JSON for editors. `sinter build` shares the same module graph, so analysis and builds cannot drift.
 
@@ -455,4 +455,5 @@ cd site && python3 -m http.server 8899
 ```
 
 发布包（`tool/build_release.sh` 生成的 `build/<平台>.<架构>.zip`）现在内含 `install.sh`
-与 `packages/std`，下载后离线即可 `sh install.sh --prefix ~/.local` 安装工具链和 std。
+与 `packages/std`、`packages/std-lite`，下载后离线即可 `sh install.sh --prefix ~/.local`
+安装工具链、std 与 std-lite。

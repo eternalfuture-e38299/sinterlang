@@ -123,7 +123,7 @@ EOF
     # no network and no C compiler are required.
     cp "$ROOT/install.sh" "$stage/"
     mkdir -p "$stage/packages"
-    cp -R "$ROOT/packages/std" "$stage/packages/"
+    cp -R "$ROOT/packages/." "$stage/packages/"
 
     rm -f "$OUT/$name.zip"
     (cd "$stage" && zip -q -r "$OUT/$name.zip" .)
