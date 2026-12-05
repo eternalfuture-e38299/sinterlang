@@ -11,6 +11,7 @@
 二进制路径：环境变量 `SINTER_LSP`，否则 `/tmp/shim/sinter-lsp`。
 （`/sdcard`、`/storage` 是 noexec 挂载点，必须指向 /tmp 下的可执行副本。）
 """
+
 import json
 import os
 import subprocess
@@ -58,7 +59,7 @@ def read_msgs(data):
             if line.lower().startswith("content-length:"):
                 length = int(line.split(":", 1)[1].strip())
         start = j + 4
-        body = data[start:start + length]
+        body = data[start : start + length]
         if not body:
             break
         try:
@@ -90,22 +91,52 @@ def main():
         print(f"✗ 找不到 sinter-lsp：{LSP}")
         return 1
 
-    proc = subprocess.Popen([LSP, "--stdio"], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(
+        [LSP, "--stdio"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
     uri = "file:///tmp/demo.sinter"
 
     msgs = [
-        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
-         "params": {"processId": None, "rootUri": None, "capabilities": {}}},
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"processId": None, "rootUri": None, "capabilities": {}},
+        },
         {"jsonrpc": "2.0", "method": "initialized", "params": {}},
-        {"jsonrpc": "2.0", "method": "textDocument/didOpen",
-         "params": {"textDocument": {"uri": uri, "languageId": "sinter",
-                                     "version": 1, "text": MESSY}}},
-        {"jsonrpc": "2.0", "id": 2, "method": "textDocument/formatting",
-         "params": {"textDocument": {"uri": uri},
-                    "options": {"tabSize": 4, "insertSpaces": True}}},
-        {"jsonrpc": "2.0", "id": 3, "method": "textDocument/completion",
-         "params": {"textDocument": {"uri": uri}, "position": {"line": 15, "character": 0}}},
+        {
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": "sinter",
+                    "version": 1,
+                    "text": MESSY,
+                }
+            },
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/formatting",
+            "params": {
+                "textDocument": {"uri": uri},
+                "options": {"tabSize": 4, "insertSpaces": True},
+            },
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": 15, "character": 0},
+            },
+        },
         {"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": None},
         {"jsonrpc": "2.0", "method": "exit", "params": None},
     ]
@@ -119,11 +150,16 @@ def main():
     # ---------------- capabilities ----------------
     print("=== capabilities ===")
     caps = (by_id.get(1, {}).get("result") or {}).get("capabilities", {})
-    c.check("documentFormattingProvider", caps.get("documentFormattingProvider") is True,
-            str(caps.get("documentFormattingProvider")))
-    c.check("documentRangeFormattingProvider",
-            caps.get("documentRangeFormattingProvider") is True,
-            str(caps.get("documentRangeFormattingProvider")))
+    c.check(
+        "documentFormattingProvider",
+        caps.get("documentFormattingProvider") is True,
+        str(caps.get("documentFormattingProvider")),
+    )
+    c.check(
+        "documentRangeFormattingProvider",
+        caps.get("documentRangeFormattingProvider") is True,
+        str(caps.get("documentRangeFormattingProvider")),
+    )
 
     # snippetSupport 在 completionProvider.completionItem 里，但 sinter-lsp 现在的
     # 嵌套写法多包了一层 `completionItem`，两种位置都认，别被字段位置卡住。
@@ -131,7 +167,11 @@ def main():
     item = comp_provider.get("completionItem") or {}
     inner = item.get("completionItem") or {}
     snippet_support = item.get("snippetSupport", inner.get("snippetSupport"))
-    c.check("completionProvider.snippetSupport", snippet_support is True, json.dumps(comp_provider))
+    c.check(
+        "completionProvider.snippetSupport",
+        snippet_support is True,
+        json.dumps(comp_provider),
+    )
 
     for k in ("hoverProvider", "definitionProvider", "documentSymbolProvider"):
         c.check(k, caps.get(k) is not None, str(caps.get(k)))
@@ -158,9 +198,12 @@ def main():
         c.check("`.` 后不多空格", "self. x" not in text)
         # 整文件替换
         rng = fmt[0].get("range", {})
-        c.check("range 从 0,0 开始",
-                rng.get("start", {}).get("line") == 0 and rng.get("start", {}).get("character") == 0,
-                json.dumps(rng))
+        c.check(
+            "range 从 0,0 开始",
+            rng.get("start", {}).get("line") == 0
+            and rng.get("start", {}).get("character") == 0,
+            json.dumps(rng),
+        )
 
     # ---------------- completion / snippet ----------------
     comp = by_id.get(3, {}).get("result") or []
@@ -169,17 +212,32 @@ def main():
     for s in snips[:6]:
         print(f"  {s['label']:10s} -> {s.get('insertText', '')!r}")
 
-    c.check("模板 25 条", len(snips) == 25, f"got {len(snips)}")
+    c.check("模板 27 条", len(snips) == 27, f"got {len(snips)}")
     labels = {s.get("label") for s in snips}
-    for want in ("module", "fun", "class", "struct", "interface", "enum", "main",
-                 "ifelse", "forin", "when", "embed C", "val", "todo", "doc"):
+    for want in (
+        "module",
+        "fun",
+        "class",
+        "struct",
+        "interface",
+        "enum",
+        "main",
+        "ifelse",
+        "forin",
+        "when",
+        "embed C",
+        "val",
+        "todo",
+        "doc",
+    ):
         c.check(f"模板 {want}", want in labels)
     c.check("模板带 tabstop", any("${1:" in s.get("insertText", "") for s in snips))
     c.check("模板带 $0", any("$0" in s.get("insertText", "") for s in snips))
-    c.check("模板有 documentation",
-            any(s.get("documentation") for s in snips))
-    c.check("模板排在关键字前（sortText 前缀 0_）",
-            all((s.get("sortText") or "").startswith("0_") for s in snips))
+    c.check("模板有 documentation", any(s.get("documentation") for s in snips))
+    c.check(
+        "模板排在关键字前（sortText 前缀 0_）",
+        all((s.get("sortText") or "").startswith("0_") for s in snips),
+    )
 
     # ---------------- 进程礼仪 ----------------
     c.check("exit 后进程正常结束", proc.returncode == 0, f"code={proc.returncode}")

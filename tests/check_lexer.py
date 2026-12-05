@@ -16,6 +16,7 @@
 
 退出码：0 通过，1 有差异。
 """
+
 from __future__ import annotations
 
 import re
@@ -26,7 +27,9 @@ ROOT = Path(__file__).resolve().parent.parent
 LEXER_KT = ROOT.parent / "clion-plugin/src/main/kotlin/dev/sinter/clion/SinterLexer.kt"
 
 if not LEXER_KT.exists():
-    print("SKIP: optional CLion lexer fixture not present (clion-plugin/.../SinterLexer.kt)")
+    print(
+        "SKIP: optional CLion lexer fixture not present (clion-plugin/.../SinterLexer.kt)"
+    )
     sys.exit(0)
 
 # ---------------------------------------------------------------- 抽规则表
@@ -111,23 +114,100 @@ def is_word(c: str) -> bool:
 
 
 C_KEYWORDS = {
-    "auto", "break", "case", "char", "const", "continue", "default", "do", "double",
-    "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long",
-    "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct",
-    "switch", "typedef", "union", "unsigned", "void", "volatile", "while",
-    "_Alignas", "_Alignof", "_Atomic", "_Bool", "_Complex", "_Generic", "_Imaginary",
-    "_Noreturn", "_Static_assert", "_Thread_local",
+    "auto",
+    "break",
+    "case",
+    "char",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extern",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "register",
+    "restrict",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "struct",
+    "switch",
+    "typedef",
+    "union",
+    "unsigned",
+    "void",
+    "volatile",
+    "while",
+    "_Alignas",
+    "_Alignof",
+    "_Atomic",
+    "_Bool",
+    "_Complex",
+    "_Generic",
+    "_Imaginary",
+    "_Noreturn",
+    "_Static_assert",
+    "_Thread_local",
 }
 C_TYPES = {
-    "bool", "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t",
-    "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t",
-    "uint64_t", "FILE", "va_list", "wchar_t", "time_t", "off_t", "pid_t",
-    "sinter_string", "sinter_size_t",
+    "bool",
+    "size_t",
+    "ssize_t",
+    "ptrdiff_t",
+    "intptr_t",
+    "uintptr_t",
+    "int8_t",
+    "int16_t",
+    "int32_t",
+    "int64_t",
+    "uint8_t",
+    "uint16_t",
+    "uint32_t",
+    "uint64_t",
+    "FILE",
+    "va_list",
+    "wchar_t",
+    "time_t",
+    "off_t",
+    "pid_t",
+    "sinter_string",
+    "sinter_size_t",
 }
 C_CONSTANTS = {"true", "false", "NULL", "nullptr"}
 C_MULTI_OPS = [
-    ">>=", "<<=", "...", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=",
-    "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "##",
+    ">>=",
+    "<<=",
+    "...",
+    "->",
+    "++",
+    "--",
+    "<<",
+    ">>",
+    "<=",
+    ">=",
+    "==",
+    "!=",
+    "&&",
+    "||",
+    "+=",
+    "-=",
+    "*=",
+    "/=",
+    "%=",
+    "&=",
+    "|=",
+    "^=",
+    "##",
 ]
 C_SINGLE_OPS = set("+-*/%=<>!&|^~?")
 
@@ -339,7 +419,7 @@ def tokenize(src: str) -> list[tuple[str, str]]:
                     break
                 j += 1
             if closed:
-                out.append(("BLOCK_COMMENT", src[i:j + 2]))
+                out.append(("BLOCK_COMMENT", src[i : j + 2]))
                 i = j + 2
             else:
                 out.append(("BLOCK_COMMENT", src[i:]))
@@ -389,7 +469,7 @@ def tokenize(src: str) -> list[tuple[str, str]]:
         # 数字
         if is_digit(c):
             j = i
-            if c == "0" and i + 1 < n and src[i + 1] in "xXb":
+            if c == "0" and i + 1 < n and src[i + 1] in "xXbBoO":
                 j = i + 2
                 while j < n and (src[j].isalnum() or src[j] == "_"):
                     j += 1
@@ -430,6 +510,8 @@ def tokenize(src: str) -> list[tuple[str, str]]:
                 kind = "TYPE"
             else:
                 kind = "IDENTIFIER"
+            if (w == "f" or w == "fmt") and j < n and src[j] == '"':
+                kind = "STRING_PREFIX"
             if w == "embed":
                 pending_embed_c = True
                 pending_embed_brace = False
@@ -472,9 +554,12 @@ def tokenize(src: str) -> list[tuple[str, str]]:
                 pending_embed_brace = False
                 continue
             kind = {
-                "{": "LBRACE", "}": "RBRACE",
-                "(": "LPAREN", ")": "RPAREN",
-                "[": "LBRACKET", "]": "RBRACKET",
+                "{": "LBRACE",
+                "}": "RBRACE",
+                "(": "LPAREN",
+                ")": "RPAREN",
+                "[": "LBRACKET",
+                "]": "RBRACKET",
             }.get(c, "PUNCTUATION")
             out.append((kind, c))
             i += 1
@@ -543,12 +628,23 @@ CASES: list[str] = [
     'embed C { const char* s = "}"; if (x) { y(); } }',
     # 空正文
     "embed C {}",
+    # 1.2.0 新语法
+    "typealias UserId = i64",
+    "let Point(x, y) = p",
+    "with (p) { println(x) }",
+    "for (i in n downTo 0 step 1) {}",
+    "use std.text as t",
+    "a ..= b ??= c",
+    "0o17",
+    's = f"value = 1"',
 ]
 
 
 def main() -> int:
-    print(f"规则表：关键字 {len(KEYWORDS)}，内置类型 {len(BUILTIN_TYPES)}，"
-          f"多字符运算符 {len(MULTI_OPS)}，单字符运算符 {len(SINGLE_OPS)}，标点 {len(PUNCT)}")
+    print(
+        f"规则表：关键字 {len(KEYWORDS)}，内置类型 {len(BUILTIN_TYPES)}，"
+        f"多字符运算符 {len(MULTI_OPS)}，单字符运算符 {len(SINGLE_OPS)}，标点 {len(PUNCT)}"
+    )
     print(f"用例 {len(CASES)} 条\n")
 
     failed = 0
@@ -575,7 +671,14 @@ def main() -> int:
             # 只在用例确实含注释时才做这条（`x // y` 是注释，`a / b` 不是）
             pass
         if '"' in src and "/*" in src and src.index('"') < src.index("/*"):
-            first_str = next((k for k, _ in toks if k in ("STRING", "BAD_CHARACTER") and _ and _[0] == '"'), None)
+            first_str = next(
+                (
+                    k
+                    for k, _ in toks
+                    if k in ("STRING", "BAD_CHARACTER") and _ and _[0] == '"'
+                ),
+                None,
+            )
             if first_str is None:
                 print(f"  [FAIL] #{idx:02d} 字符串被吞成注释：{src!r}")
                 failed += 1
