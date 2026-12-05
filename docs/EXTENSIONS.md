@@ -55,6 +55,7 @@
 | 自举固定点 | `CC=clang sh tests/check_sinter.sh "$BIN"` |
 | LSP | `sh tests/check_sinter_lsp.sh` |
 | VS Code 扩展 | `vscode-plugin/`：官方前端，仅调用 `sinter-lsp`；`npm run build`、`npm test`；语法源为仓库 `tmlanguage.json` |
+| Kate 插件 | `kate-plugin/`：KF6/KF5 官方前端，仅调用 `sinter-lsp`；`cmake` + `ctest`；`syntax/sinter.xml` 构建期与 `tmlanguage.json` 校验；五套 `.kateproject` 模板 |
 
 ### 已生效
 
@@ -62,6 +63,11 @@
   未由服务器声明的能力（inlay hints、code lens、completion resolve）在能力面板中标注
   为 unsupported；项目脚手架提供 hello/std_only/audio_image/embedded_std_lite/android_app
   五套模板。
+- Kate 插件：KTextEditor 插件只启动 `sinter-lsp`，诊断码原样显示；跳转、引用、符号、
+  重命名、补全、悬停、签名帮助均由服务器返回。服务器未声明的 inlay hints / code lens
+  按钮置灰并标注 unsupported。`Create Project` 生成五套模板与 `.kateproject`（不生成
+  `.vscode/`），构建期校验 `syntax/sinter.xml` 与 `tmlanguage.json` 对齐；插件命令与
+  服务器 `executeCommandProvider.commands` 不同名，`Reindex (LSP)` 原样透传。
 - 条件糖：`if::not`、`while::not`、`if::compilation`、`if::not::compilation`、
   `when::compilation`、`while::compilation` + `emit`。
 - 控制流/表达式：`defer` / `errdefer`、标签 `break` / `continue`、`match`、

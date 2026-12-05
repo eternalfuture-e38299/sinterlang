@@ -111,5 +111,5 @@
 
 - 只读分析，不修改编译器 lowering。
 - 只支持全量同步，不实现增量同步。
-- 官方 VS Code 前端位于 `vscode-plugin/`，只调用本 LSP；不提供 Zed / JetBrains 插件。
+- 官方 VS Code 前端位于 `vscode-plugin/`，官方 Kate 前端位于 `kate-plugin/`，二者都只调用本 LSP；不提供 Zed / JetBrains 插件。
 - 无法安全推断的请求返回 `null` / `[]`。

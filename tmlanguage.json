@@ -4,6 +4,9 @@
   "scopeName": "source.sinter",
   "patterns": [
     {
+      "include": "#directives"
+    },
+    {
       "include": "#comments"
     },
     {
@@ -38,6 +41,14 @@
     }
   ],
   "repository": {
+    "directives": {
+      "patterns": [
+        {
+          "name": "keyword.control.directive.sinter",
+          "match": "\\b(?:if|when|while)::(?:not::)?(?:compilation|comp)\\b"
+        }
+      ]
+    },
     "comments": {
       "patterns": [
         {

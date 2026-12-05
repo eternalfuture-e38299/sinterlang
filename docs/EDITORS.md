@@ -3,8 +3,8 @@
 Sinter 提供 stdio LSP：`sinter-lsp`。编译安装后确保它在 `PATH` 中，或使用绝对路径
 `src/sinter-lsp/build/cmake/sinter-lsp`。
 
-本轮覆盖 Neovim、Helix 与官方 VS Code 扩展（`vscode-plugin/`，仅作为 `sinter-lsp` 前端）。
-不提供 Zed / JetBrains 插件。
+本轮覆盖 Neovim、Helix、官方 VS Code 扩展（`vscode-plugin/`）与官方 Kate 插件
+（`kate-plugin/`），三者都只作为 `sinter-lsp` 前端。不提供 Zed / JetBrains 插件。
 
 ## Neovim 0.10+
 
@@ -30,6 +30,21 @@ vim.lsp.enable('sinter')
 - `<leader>rn`：重命名
 - `<leader>ca`：代码动作（删除/添加 import）
 - `:Format`：调用 `sinter fmt`，或把 LSP `textDocument/formatting` 绑定到格式化命令
+
+## Kate / KWrite
+
+```sh
+cd kate-plugin
+cmake -S . -B build
+cmake --build build -j
+(cd build && ctest --output-on-failure)
+cmake --install build --prefix "$HOME/.local"
+```
+
+插件安装到 KTextEditor 的 `kf6/ktexteditor` 目录，语法定义安装到
+`share/org.kde.syntax-highlighting/syntax`。重启 Kate 后从
+**View → Tool Views → Sinter** 打开工具视图。KF5 使用 `-DKATE_PLUGIN_KF5=ON`。
+插件只连接 `sinter-lsp`，版本从 `docs/VERSION` 注入；`.kateproject` 由项目向导生成。
 
 ## Helix 24.07+
 
