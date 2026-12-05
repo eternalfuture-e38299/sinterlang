@@ -3,7 +3,8 @@
 Sinter 提供 stdio LSP：`sinter-lsp`。编译安装后确保它在 `PATH` 中，或使用绝对路径
 `src/sinter-lsp/build/cmake/sinter-lsp`。
 
-本轮只覆盖 Neovim 与 Helix；不提供 VS Code / Zed / JetBrains 插件。
+本轮覆盖 Neovim、Helix 与官方 VS Code 扩展（`vscode-plugin/`，仅作为 `sinter-lsp` 前端）。
+不提供 Zed / JetBrains 插件。
 
 ## Neovim 0.10+
 

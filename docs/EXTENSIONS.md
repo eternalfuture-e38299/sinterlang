@@ -54,9 +54,14 @@
 | std-lite 约束 | 同上（`std_lite`、`std_lite_bad`、`lite_bad`、`lite_mix`）；独立实现、`E_LITE_VIOLATION` / `E_LITE_MIX`、ROM 报告 |
 | 自举固定点 | `CC=clang sh tests/check_sinter.sh "$BIN"` |
 | LSP | `sh tests/check_sinter_lsp.sh` |
+| VS Code 扩展 | `vscode-plugin/`：官方前端，仅调用 `sinter-lsp`；`npm run build`、`npm test`；语法源为仓库 `tmlanguage.json` |
 
 ### 已生效
 
+- VS Code 扩展：官方前端只连接 `sinter-lsp`，不包含第二套解析器或代码生成；
+  未由服务器声明的能力（inlay hints、code lens、completion resolve）在能力面板中标注
+  为 unsupported；项目脚手架提供 hello/std_only/audio_image/embedded_std_lite/android_app
+  五套模板。
 - 条件糖：`if::not`、`while::not`、`if::compilation`、`if::not::compilation`、
   `when::compilation`、`while::compilation` + `emit`。
 - 控制流/表达式：`defer` / `errdefer`、标签 `break` / `continue`、`match`、

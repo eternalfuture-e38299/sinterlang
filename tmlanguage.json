@@ -1,0 +1,219 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Sinter",
+  "scopeName": "source.sinter",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#imports"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#annotations"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#class-names"
+    },
+    {
+      "include": "#functions"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.sinter",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.sinter",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "storage.type.string.sinter",
+          "match": "\\b(?:f|fmt)(?=\")"
+        },
+        {
+          "name": "string.quoted.double.sinter",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.sinter",
+              "match": "\\\\."
+            },
+            {
+              "name": "meta.interpolation.sinter",
+              "begin": "\\$\\{",
+              "end": "\\}",
+              "patterns": [
+                {
+                  "include": "#numbers"
+                },
+                {
+                  "include": "#constants"
+                },
+                {
+                  "include": "#keywords"
+                },
+                {
+                  "include": "#functions"
+                },
+                {
+                  "include": "#operators"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.sinter",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.sinter",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "patterns": [
+        {
+          "name": "entity.name.function.decorator.sinter",
+          "match": "@[A-Za-z_][A-Za-z0-9_]*"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.sinter",
+          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.sinter",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.sinter",
+          "match": "\\b0[oO][0-7_]+\\b"
+        },
+        {
+          "name": "constant.numeric.decimal.sinter",
+          "match": "\\b\\d[\\d_]*(\\.[\\d_]+)?([eE][+-]?\\d+)?\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.sinter",
+          "match": "\\b(true|false|null|self|this)\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.sinter",
+          "match": "\\b(if|else|while|for|when|match|try|catch|finally|throw|ret|return|break|continue|defer|errdefer|let|with|import|module|use|typealias|async|await)\\b"
+        },
+        {
+          "name": "keyword.other.sinter",
+          "match": "\\b(fun|class|struct|data|enum|interface|ext|operator|specialize|inline|comptime|val|var|pub|priv|embed|bind|by|as|is|in|override|template)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.sinter",
+          "match": "\\b(i8|i16|i32|i64|u8|u16|u32|u64|i128|u128|f32|f64|bool|char|str|bytes|cstr|ptr|void|any|Image|Pcm|ImageView|PcmView|Future)\\b"
+        },
+        {
+          "name": "support.type.sinter",
+          "match": "\\b(std)(?:\\.)\\b"
+        }
+      ]
+    },
+    "class-names": {
+      "patterns": [
+        {
+          "name": "entity.name.type.class.sinter",
+          "match": "(?<=\\b(?:class|struct|enum|interface|ext)\\s+)[A-Za-z_][A-Za-z0-9_]*"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.sinter",
+          "match": "(?<=\\bfun\\s+)[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "variable.function.sinter",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.sinter",
+          "match": "::(?:not|compilation|com)\\b"
+        },
+        {
+          "name": "keyword.operator.sinter",
+          "match": "=>|->|\\?\\?=?|\\.\\.=?|\\+\\+|--|&&|\\|\\||===|!==|==|!=|<=|>=|\\|>|<<|>>"
+        },
+        {
+          "name": "keyword.operator.sinter",
+          "match": "[+\\-*/%&|^!~=<>?:]"
+        }
+      ]
+    },
+    "imports": {
+      "patterns": [
+        {
+          "name": "meta.import.sinter",
+          "match": "\\b(import|module)\\s+([A-Za-z_][A-Za-z0-9_.]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.sinter"
+            },
+            "2": {
+              "name": "entity.name.namespace.sinter"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
