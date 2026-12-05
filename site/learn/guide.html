@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Learn Sinter — the complete language guide</title>
+  <meta name="description" content="A complete, self-contained Sinter course: types, control flow, classes, generics, errors, annotations, compile-time code, C interop, shared libraries, async, the standard library and tooling.">
+  <link rel="canonical" href="https://eternalfuture-e38299.github.io/sinterlang/learn/guide.html">
+  <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&display=swap">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="learn.css">
+</head>
+<body class="learn-page">
+  <header class="app-bar">
+    <div class="app-bar-inner">
+      <a class="brand" href="../index.html" aria-label="Sinter">
+        <img src="../assets/logo.svg" alt="">
+        <span class="brand-name">Sinter</span>
+      </a>
+      <nav class="app-nav" aria-label="Primary">
+        <a class="nav-link" href="../index.html#guide">Guide</a>
+        <a class="nav-link" href="../index.html#playground">Playground</a>
+        <a class="nav-link" href="../index.html#install">Install</a>
+        <a class="nav-link" href="index.html" aria-current="page">Learn</a>
+        <a class="nav-link" href="../index.html#docs">Docs</a>
+      </nav>
+    </div>
+  </header>
+
+  <header class="learn-hero">
+    <p class="eyebrow">Sinter 1.3.0 · complete language course</p>
+    <h1>Learn the whole language, from <code>hello</code> to shared libraries.</h1>
+    <p class="lede">Twenty short chapters cover every stable feature of Sinter: syntax, types, object model,
+      generics, errors, annotations, compile-time execution, C interoperability, async, the standard
+      library and the toolchain. Every example compiles to ordinary C.</p>
+    <div class="learn-meta">
+      <span>No VM · no GC</span>
+      <span>Beginner → advanced</span>
+      <span>Examples runnable in the playground</span>
+      <span>Updated for 1.3.0</span>
+    </div>
+  </header>
+
+  <div class="learn-shell">
+    <aside class="learn-sidebar" aria-label="Course contents">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#install">Install and run</a></li>
+        <li><a href="#modules">Modules and packages</a></li>
+        <li><a href="#values">Values and types</a></li>
+        <li><a href="#bytes">Bytes and text</a></li>
+        <li><a href="#operators">Expressions and operators</a></li>
+        <li><a href="#control">Control flow</a></li>
+        <li><a href="#functions">Functions and lambdas</a></li>
+        <li><a href="#classes">Classes and objects</a></li>
+        <li><a href="#enums">Enums and payloads</a></li>
+        <li><a href="#generics">Generics and specialization</a></li>
+        <li><a href="#errors">Errors, RAII and cleanup</a></li>
+        <li><a href="#annotations">Annotations</a></li>
+        <li><a href="#compiletime">Compile-time execution</a></li>
+        <li><a href="#cinterop">C interoperability</a></li>
+        <li><a href="#shared">Shared libraries and ABI</a></li>
+        <li><a href="#async">Async and await</a></li>
+        <li><a href="#stdlib">Standard library</a></li>
+        <li><a href="#features">Features and platforms</a></li>
+        <li><a href="#tooling">Toolchain and testing</a></li>
+        <li><a href="#boundaries">Limits and reference</a></li>
+      </ol>
+      <p class="side-note">Prefer to experiment? Open the <a href="../index.html#playground">online playground</a>
+        or install the compiler with <code>sh install.sh</code>.</p>
+    </aside>
+
+    <article class="learn-article">
+      <section class="lesson" id="install">
+        <p class="chapter">Chapter 01</p>
+        <h2>Install and run</h2>
+        <p class="lede">A Sinter project is a directory with a <code>sinter.toml</code> manifest and a
+          <code>src/main.sinter</code> entry file. The build emits C and asks your C toolchain to compile it.</p>
+
+        <pre data-file="Terminal"><code>git clone https://github.com/eternalfuture-e38299/sinterlang.git
+cd sinterlang
+sh install.sh
+
+# add the toolchain to the current shell
+export PATH="$HOME/.sinter/bin:$PATH"
+export SINTER_HOME="$HOME/.sinter"
+export SINTER_STD="$HOME/.sinter/packages/std/1.8.0"</code></pre>
+
+        <p>Create and run a project:</p>
+        <pre data-file="Terminal"><code>sinter init hello
+cd hello
+sinter build --run</code></pre>
+
+        <p>The smallest program needs a module, the standard prelude and a <code>main</code> function:</p>
+        <pre data-file="src/main.sinter"><code>module hello
+
+import std
+
+fun main(): void {
+    println("hello, sinter")
+}</code></pre>
+
+        <div class="callout tip">
+          <strong>What the compiler produces</strong>
+          <p><code>sinter build</code> writes ordinary C99 files into <code>build/cmake/gen</code>. You can inspect
+            them, ship them, or compile them with any C compiler. There is no bytecode and no runtime VM.</p>
+        </div>
+
+        <h3>Manifest essentials</h3>
+        <pre data-file="sinter.toml"><code>[package]
+name = "hello"
+version = "0.1.0"
+entry = "src/main.sinter"
+artifact = "exe"          # exe | static | shared
+
+[dependencies]
+std = { version = "1.8.0", source = "path:../../../packages/std" }
+
+[build]
+opt = "2"
+cstd = "c17"
+features = ["full"]</code></pre>
+        <ul>
+          <li><code>artifact = "exe"</code> builds an executable, <code>"static"</code> an archive.</li>
+          <li><code>artifact = "shared"</code> also emits a declaration-only <code>.sinterlib</code> and a stable
+            C ABI header for consumers.</li>
+          <li>Dependencies use <code>path:</code> for local packages; the standard library ships as a normal package.</li>
+        </ul>
+      </section>
+
+      <section class="lesson" id="modules">
+        <p class="chapter">Chapter 02</p>
+        <h2>Modules and packages</h2>
+        <p><code>module</code> names the compilation unit. A file without it is placed in the synthetic
+          module <code>program</code>. Imports are resolved from the package graph and the include paths.</p>
+
+        <pre data-file="src/main.sinter"><code>module app
+
+import std
+import std.string
+import std.collections.list
+import std.codec.json
+
+fun main(): void {
+    val xs = List&lt;i64&gt;()
+    xs.add(40)
+    xs.add(2)
+    println(xs.get(0) + xs.get(1))
+}</code></pre>
+
+        <ul>
+          <li><code>import std</code> loads the prelude: basic types, <code>println</code>, <code>print</code>,
+            <code>panic</code>, assertions and common math helpers.</li>
+          <li>Everything else is explicit. Importing a module makes its public declarations visible.</li>
+          <li><code>pub</code> exports a declaration from its module; a non-<code>pub</code> function or global is
+            emitted as <code>static</code> and never appears in the generated module header.</li>
+          <li><code>pub { ... }</code> and <code>priv { ... }</code> set the default visibility of a block.
+            <code>priv module</code> restricts a module to its own package.</li>
+        </ul>
+
+        <div class="callout">
+          <strong>Module names are stable</strong>
+          <p>Generated C uses the module name as a prefix. Renaming a published module changes its C symbols, so
+            treat it as part of the API. Types exported through <code>.sinterlib</code> use short names inside the
+            library and the consumer re-qualifies them.</p>
+        </div>
+      </section>
+
+      <section class="lesson" id="values">
+        <p class="chapter">Chapter 03</p>
+        <h2>Values and types</h2>
+        <p><code>val</code> creates an immutable binding; <code>var</code> creates a mutable one. Type inference is
+          local and optional.</p>
+
+        <pre><code>val answer = 42
+var counter: i64 = 0
+counter = counter + 1
+
+val a: i8 = 127
+val b: i16 = -1000
+val c: i32 = 2_000_000
+val d: i64 = 9_000_000_000
+val e: u8 = 255
+val f: u64 = 18_000_000_000
+val pi: f64 = 3.14159
+val half: f32 = 0.5
+val flag: bool = true
+val letter: char = 'A'
+val name: str = "Ada"
+val raw: ptr = null</code></pre>
+
+        <h3>Scalar types</h3>
+        <table class="num-table">
+          <tr><th>Family</th><th>Types</th><th>Notes</th></tr>
+          <tr><td>Integers</td><td><code>i8 i16 i32 i64 i128</code>, <code>u8 u16 u32 u64 u128</code></td><td>Two's complement; <code>i128</code> maps to <code>__int128</code>.</td></tr>
+          <tr><td>Floats</td><td><code>f32 f64</code></td><td>IEEE-754 via the C compiler.</td></tr>
+          <tr><td>Other scalars</td><td><code>bool char str cstr ptr</code></td><td><code>str</code> is a length-carrying string; <code>cstr</code> is NUL-terminated C text.</td></tr>
+          <tr><td>Binary</td><td><code>bytes</code></td><td>Owned byte buffer; see chapter 04.</td></tr>
+        </table>
+
+        <h3>Arrays, pointers and nullability</h3>
+        <pre><code>var nums: i64[3]
+nums[0] = 7
+nums[1] = 8
+nums[2] = 9
+
+val p: *i64 = &amp;nums[0]
+println(*p)                 // 7
+*p = 10
+
+val addr: ptr = p
+val back: *i64 = addr as *i64
+
+fun maybe(flag: bool): i64? {
+    if (flag) { ret 42 }
+    ret null
+}</code></pre>
+        <ul>
+          <li><code>T[N]</code> is a fixed-length array stored inline.</li>
+          <li><code>*T</code> is a typed pointer, <code>ptr</code> is an untyped pointer.</li>
+          <li><code>T?</code> is a nullable value; use <code>?.</code> for short-circuit member access and
+            <code>!!</code> to assert non-null.</li>
+          <li>Integer literals accept <code>0x</code>, <code>0b</code>, <code>0o</code>, <code>_</code> separators
+            and type suffixes such as <code>42i64</code>.</li>
+        </ul>
+
+        <h3>Type aliases</h3>
+        <pre><code>typealias UserId = i64
+
+fun load(id: UserId): str => "user-" + id</code></pre>
+      </section>
+
+      <section class="lesson" id="bytes">
+        <p class="chapter">Chapter 04</p>
+        <h2>Bytes and text</h2>
+        <p><code>bytes</code> is the built-in binary buffer. It is not a string: it has no NUL terminator and does
+          no UTF-8 validation. Conversions are always explicit.</p>
+
+        <pre><code>val b = bytes(4)              // four zero bytes
+b.data[0] = 65 as u8
+b.data[1] = 66 as u8
+println(b.len)                 // 4
+
+val raw = "hello".toBytes()    // copy the raw bytes
+val text = raw.toString("utf8") // validate, decode and copy
+val part = raw.slice(1, 4)     // [1, 4), copied
+
+println(bytes.from("abc").toString("utf-8"))
+del b                          // idempotent</code></pre>
+
+        <h3>Ownership rules</h3>
+        <ul>
+          <li><code>bytes(len)</code>, <code>bytes.from(...)</code>, <code>toBytes()</code>, <code>slice()</code>,
+            <code>clone()</code> and returned byte values own their storage.</li>
+          <li>Function parameters are borrowed: the callee must not free them.</li>
+          <li>Returning a borrowed parameter, field or local makes a deep copy; returning a temporary transfers
+            ownership.</li>
+          <li><code>sinter_bytes_free</code> zeroes the struct, so freeing twice is safe.</li>
+          <li>Out-of-range slices throw <code>E_BYTES_RANGE</code>; invalid UTF-8 throws
+            <code>E_BYTES_UTF8</code>. Nothing is silently replaced or clamped.</li>
+        </ul>
+
+        <div class="callout warn">
+          <strong>Do not mix text and binary</strong>
+          <p><code>str</code> and <code>bytes</code> never convert implicitly. Binary data does not belong in
+            string interpolation, <code>+</code> or <code>StringBuilder</code>. For pixels and PCM use the
+            <code>Image</code>/<code>Pcm</code> views from <code>std.core.media</code>.</p>
+        </div>
+      </section>
+
+      <section class="lesson" id="operators">
+        <p class="chapter">Chapter 05</p>
+        <h2>Expressions and operators</h2>
+        <pre><code>val a = 10
+val b = 3
+
+println(a + b)      // 13
+println(a - b)      // 7
+println(a * b)      // 30
+println(a / b)      // 3
+println(a % b)      // 1
+println(a &lt;&lt; 1)     // 20
+println(a &amp; 2)      // 2
+
+val ok = a &gt; b &amp;&amp; b != 0
+val label = ok ? "yes" : "no"
+
+val text = "value = ${a}"
+val formatted = f"pi = ${3.14159:8.2f}"
+println("${label}: ${text}; ${formatted}")</code></pre>
+        <ul>
+          <li>Arithmetic <code>+ - * / %</code>, comparison <code>== != &lt; &lt;= &gt; &gt;=</code>, logic
+            <code>&amp;&amp; || !</code>, bitwise <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code>.</li>
+          <li>Compound assignment: <code>+= -= *= /= %= &amp;= |= ^= &lt;&lt;= &gt;&gt;=</code>.</li>
+          <li><code>++</code> and <code>--</code> increment and decrement.</li>
+          <li><code>a..b</code> is an inclusive range; <code>a..&lt;b</code> is half-open;
+            <code>a..=b</code> is an alias for the inclusive form.</li>
+          <li><code>?:</code> and <code>??</code> are the Elvis/null-coalescing operators; <code>??=</code>
+            assigns when the left side is null.</li>
+          <li>The pipe operator <code>value |&gt; f</code> passes the value as the last argument of <code>f</code>.</li>
+          <li><code>is</code> tests a type; <code>in</code> tests membership.</li>
+        </ul>
+
+        <h3>String interpolation</h3>
+        <pre><code>val name = "Ada"
+val age = 36
+println("${name} is ${age}")
+
+// f-string specs are checked at compile time
+println(f"${age:04d}")
+println(f"${1.5:8.3f}")</code></pre>
+        <p>Invalid format characters report <code>E_FMT_SPEC</code>; a valid but inapplicable spec reports
+          <code>W_FMT_SPEC_IGNORED</code> and falls back to the default format.</p>
+      </section>
+
+      <section class="lesson" id="control">
+        <p class="chapter">Chapter 06</p>
+        <h2>Control flow</h2>
+        <pre><code>if (n % 2 == 0) {
+    println("even")
+} else if (n &gt; 5) {
+    println("odd and big")
+} else {
+    println("odd and small")
+}
+
+while (i &lt; 5) {
+    total = total + i
+    i = i + 1
+}
+
+for (x in 0..5) {          // inclusive: 0, 1, 2, 3, 4, 5
+    sum = sum + x
+}
+
+when (value) {
+    0 =&gt; { println("zero") }
+    1 =&gt; { println("one") }
+    else =&gt; { println("many") }
+}</code></pre>
+
+        <h3>Expressions, not just statements</h3>
+        <pre><code>val size = if (n &gt; 10) "big" else "small"
+
+val name = when (code) {
+    0 =&gt; "zero"
+    1 =&gt; "one"
+    else =&gt; "other"
+}
+
+val parsed = try {
+    toI64(text)
+} catch (e: str) {
+    -1
+}</code></pre>
+
+        <h3>when, match and exhaustive enums</h3>
+        <pre><code>enum Color { Red, Green, Blue }
+
+when (color) {
+    Color.Red =&gt; { println("red") }
+    Color.Green =&gt; { println("green") }
+    Color.Blue =&gt; { println("blue") }
+}
+
+match (p) {
+    Point(x, y) if x &gt; 0 =&gt; { println("${x}/${y}") }
+    0..=4 =&gt; { println("small") }
+    _ =&gt; { println("other") }
+}</code></pre>
+        <p><code>match</code> adds ranges, multi-patterns, guards and class destructuring to <code>when</code>.
+          <code>when</code> checks enum coverage.</p>
+
+        <h3>Labels</h3>
+        <pre><code>outer: for (i in 0..n) {
+    for (j in 0..m) {
+        if (grid[i][j] == target) { break outer }
+        if (grid[i][j] &lt; 0) { continue outer }
+    }
+}</code></pre>
+      </section>
+
+      <section class="lesson" id="functions">
+        <p class="chapter">Chapter 07</p>
+        <h2>Functions and lambdas</h2>
+        <pre><code>fun add(a: i64, b: i64): i64 {
+    ret a + b
+}
+
+fun square(x: i64): i64 =&gt; x * x
+
+fun intro(name: str, age: i64 = 18, city: str = "unknown"): str {
+    ret "${name}/${age}/${city}"
+}
+
+fun sumAll(xs: i64...): i64 {
+    var total = 0
+    var i = 0
+    while (i &lt; xs__n) {
+        total = total + xs[i]
+        i = i + 1
+    }
+    ret total
+}</code></pre>
+        <ul>
+          <li><code>=&gt;</code> introduces an expression body; <code>ret</code> and <code>return</code> are equivalent.</li>
+          <li>Default and named arguments: <code>intro("Ada", city = "London")</code>.</li>
+          <li>Variadic parameters use <code>xs: T...</code> and expose the count as <code>xs__n</code>.</li>
+          <li>Overloads need distinct link names: <code>fun twice[twice_i64](...)</code>.</li>
+        </ul>
+
+        <h3>Lambdas and function types</h3>
+        <pre><code>fun apply(f: (i64) -&gt; i64, x: i64): i64 => f(x)
+
+val plusOne = fun (n: i64): i64 => n + 1
+println(apply(plusOne, 41))
+
+println(apply(fun (n: i64): i64 => n * 2, 21))</code></pre>
+        <p>Lambdas capture free variables by value into a generated context. Function pointers are first-class,
+          so callbacks and higher-order code work without a VM.</p>
+
+        <h3>Extension functions</h3>
+        <pre><code>ext fun i64.double[double_i64](): i64 => self * 2
+ext fun str.shout(): str => self + "!"
+
+println(5.double())       // 10
+println("hi".shout())     // hi!</code></pre>
+
+        <h3>Operator overloading</h3>
+        <pre><code>class Vec(val x: i64, val y: i64) {
+    operator fun plus(o: Vec): Vec => Vec(self.x + o.x, self.y + o.y)
+    operator fun get(i: i64): i64 => if (i == 0) self.x else self.y
+    operator fun set(i: i64, v: i64): void { println(v) }
+}
+
+println((Vec(1, 2) + Vec(3, 4)).x)</code></pre>
+        <p>Supported names include <code>plus</code>, <code>minus</code>, <code>times</code>, <code>div</code>,
+          <code>rem</code>, <code>equals</code>, comparisons, bitwise operators, <code>get</code>/<code>set</code>
+          and unary forms. They work on members and <code>ext fun</code>.</p>
+      </section>
+
+      <section class="lesson" id="classes">
+        <p class="chapter">Chapter 08</p>
+        <h2>Classes and objects</h2>
+        <p><code>class</code> has reference semantics: instances are heap allocated and destroyed by RAII.
+          <code>struct</code> has value semantics; <code>data class</code> adds generated value operations.</p>
+
+        <pre><code>class Counter(start: i64 = 0) {
+    var value: i64
+
+    Counter(start: i64) {
+        self.value = start
+    }
+
+    pub fun inc(): void {
+        self.value = self.value + 1
+    }
+
+    pub fun get(): i64 => self.value
+
+    ~Counter() {
+        println("bye ${self.value}")
+    }
+}
+
+val c = Counter(41)
+c.inc()
+println(c.get())    // 42</code></pre>
+
+        <h3>data class</h3>
+        <pre><code>data class Point(val x: i64, val y: i64)
+
+val p = Point(3, 4)
+println(p)                 // Point(x=3, y=4)
+val q = p.copyWith(10, p.y)
+println(p == q)            // false
+println(q.component2())    // 4</code></pre>
+        <p><code>data class</code> generates <code>toString</code>, <code>equals</code>, <code>copy</code>,
+          <code>copyWith</code> and <code>componentN</code>. <code>@derive(Eq, Clone, Debug, Hash, Ord)</code>
+          selects the same family explicitly.</p>
+
+        <h3>struct</h3>
+        <pre><code>struct Pair(val first: i64, val second: i64) {
+    fun sum(): i64 => self.first + self.second
+}
+
+val pair = Pair(20, 22)
+println(pair.sum())</code></pre>
+        <p>Structs are stored by value, assigned by value and do not use RAII deletion. The current backend
+          treats them as classes for code generation but preserves value semantics at use sites.</p>
+
+        <h3>Accessors</h3>
+        <pre><code>class Temperature {
+    var stored: i64
+
+    get() = field + 1
+    set(value) { field = value * 2 }
+}
+
+val t = Temperature()
+t.stored = 20
+println(t.stored)    // 41</code></pre>
+        <p>Accessors become private generated methods and are not part of the module header. <code>field</code>
+          names the real storage inside the accessor.</p>
+
+        <h3>Interfaces</h3>
+        <pre><code>interface Shape {
+    pub fun area(): f64
+}
+
+class Square(val side: f64) : Shape {
+    pub override fun area(): f64 => self.side * self.side
+}</code></pre>
+        <p>Interfaces generate a vtable; calls through an interface use a stable slot. Classes may also inherit
+          from a base class with <code>:</code>, <code>extends</code> or <code>implements</code>.</p>
+
+        <div class="callout">
+          <strong>Visibility</strong>
+          <p>Only <code>pub</code> methods appear in module headers and shared-library export tables. Private
+            methods remain usable inside the module but are not callable from another package.</p>
+        </div>
+      </section>
+
+      <section class="lesson" id="enums">
+        <p class="chapter">Chapter 09</p>
+        <h2>Enums and payloads</h2>
+        <pre><code>enum Color { Red, Green, Blue }
+
+enum Shape(val sides: i64) {
+    Triangle(3),
+    Square(4),
+    Hexagon(6)
+}
+
+fun name(shape: Shape): str {
+    ret when (shape) {
+        Shape.Triangle =&gt; "triangle"
+        Shape.Square =&gt; "square"
+        Shape.Hexagon =&gt; "hexagon"
+    }
+}</code></pre>
+        <p>A payload enum declares fields at enum level; every case shares the same payload shape and supplies
+          its values in parentheses. Cases may also have member functions:</p>
+        <pre><code>enum Money(val cents: i64) {
+    Zero(0),
+    Coffee(350),
+    Lunch(1200)
+
+    pub fun format(): str => "${self.cents / 100}.${self.cents % 100}"
+}
+
+println(Money.Lunch.format())</code></pre>
+        <p>Enums work with <code>when</code> exhaustive checking, print as their case name and expose a generated
+          case-name table. In a shared library, tag values follow declaration order and new cases must be appended.</p>
+      </section>
+
+      <section class="lesson" id="generics">
+        <p class="chapter">Chapter 10</p>
+        <h2>Generics and specialization</h2>
+        <p>Generics are monomorphized before semantic analysis. There is no boxing, type erasure or runtime
+          dictionary.</p>
+
+        <pre><code>fun id&lt;T&gt;(v: T): T => v
+
+class Box&lt;T&gt;(val value: T) {
+    fun get(): T => self.value
+}
+
+println(id&lt;i64&gt;(7))
+val box = Box&lt;i64&gt;(42)
+println(box.get())</code></pre>
+
+        <h3>Explicit specialization</h3>
+        <pre><code>class Box&lt;T&gt;(val value: T) {
+    fun label(): str => "generic"
+}
+
+specialize class Box&lt;i64&gt;(val value: i64) {
+    fun label(): str => "i64-specialized"
+}
+
+println(Box&lt;i64&gt;(7).label())   // i64-specialized
+println(Box&lt;str&gt;("hi").label()) // generic</code></pre>
+
+        <h3>Reflection</h3>
+        <pre><code>data class Point(val x: i64, val y: i64)
+enum Color { Red, Green }
+
+println(Point(3, 4))             // Point(x=3, y=4)
+println(Color.Green)             // Green
+println(typeName(Point(3, 4)))   // Point
+println(describe(Point(3, 4)))</code></pre>
+
+        <div class="callout warn">
+          <strong>Generics do not cross the shared ABI</strong>
+          <p>A <code>.sinterlib</code> export may not declare type parameters or mention a generic instance such
+            as <code>Box&lt;i32&gt;</code>. The exporter reports <code>E_EXPORT_GENERIC</code>. Use a concrete type or
+            define a named monomorphic alias inside the library. Generic instances remain fully usable inside the
+            library and in executables/static packages.</p>
+        </div>
+      </section>
+
+      <section class="lesson" id="errors">
+        <p class="chapter">Chapter 11</p>
+        <h2>Errors, RAII and cleanup</h2>
+        <pre><code>class Resource(val name: str) {
+    ~Resource() { println("close ${self.name}") }
+}
+
+fun run(): void {
+    val r = Resource("db")
+    defer println("defer runs first")
+    errdefer println("only on the error path")
+
+    try {
+        throw RuntimeException("boom")
+    } catch (e: RuntimeException) {
+        println(e.message)
+    } finally {
+        println("finally")
+    }
+}</code></pre>
+        <ul>
+          <li><code>try</code>/<code>catch</code>/<code>finally</code>/<code>throw</code> lower to C control flow.</li>
+          <li><code>~Name()</code> runs at scope exit. <code>del x</code> releases early and is idempotent thanks to
+            the <code>__destroyed</code> guard.</li>
+          <li>Owned fields are destroyed automatically; <code>@borrow</code> fields are aliases and are not freed.</li>
+          <li><code>defer</code> runs on normal exit and before <code>ret</code>, LIFO, before RAII destruction.
+            <code>errdefer</code> runs only during error unwinding.</li>
+          <li><code>try</code>, <code>if</code> and <code>when</code> can produce values.</li>
+        </ul>
+
+        <h3>Contracts</h3>
+        <pre><code>@pre(b != 0)
+@post(result: i64 =&gt; result * b &lt;= a)
+fun div(a: i64, b: i64): i64 => a / b
+
+class Buffer {
+    var size: i64
+    Buffer(n: i64) { self.size = n }
+
+    @invariant(self.size &gt;= 0)
+    fun grow(n: i64): void { self.size = self.size + n }
+}</code></pre>
+        <p>Contract failures raise <code>E_PRE</code>, <code>E_POST</code> or <code>E_INVARIANT</code> through the
+          normal unwinding path.</p>
+      </section>
+
+      <section class="lesson" id="annotations">
+        <p class="chapter">Chapter 12</p>
+        <h2>Annotations</h2>
+        <p>Annotations attach compile-time behaviour to a declaration or block: <code>@name</code> or
+          <code>@name(args)</code>.</p>
+
+        <table class="ref-table">
+          <tr><th>Annotation</th><th>Where</th><th>Effect</th></tr>
+          <tr><td><code>@inline</code> / <code>@noinline</code></td><td>function</td><td>C inlining hint.</td></tr>
+          <tr><td><code>@must_use</code></td><td>function</td><td>Ignoring the result warns <code>W_MUST_USE</code>.</td></tr>
+          <tr><td><code>@deprecated("msg")</code></td><td>declaration</td><td>Use warns <code>W_DEPRECATED</code>; <code>@allow_deprecated</code> suppresses it in a block.</td></tr>
+          <tr><td><code>@packed</code>, <code>@align(N)</code></td><td>type / field</td><td>C layout control.</td></tr>
+          <tr><td><code>@atomic</code>, <code>@threadlocal</code></td><td>field / global</td><td>Atomic or thread-local storage.</td></tr>
+          <tr><td><code>@export("name")</code>, <code>@link_name("name")</code></td><td>function</td><td>Fix the generated C symbol.</td></tr>
+          <tr><td><code>@section</code>, <code>@used</code>, <code>@weak</code>, <code>@constructor</code>, <code>@destructor</code></td><td>function</td><td>C attributes.</td></tr>
+          <tr><td><code>@derive(Eq, Clone, Debug, Hash, Ord)</code></td><td>type</td><td>Generate value operations.</td></tr>
+          <tr><td><code>@unroll(N)</code>, <code>@simd</code></td><td>loop</td><td>Unroll or vectorization pragma.</td></tr>
+          <tr><td><code>@reverse</code></td><td>block/function</td><td>Reverse top-level statement order.</td></tr>
+          <tr><td><code>@tailcall</code></td><td>function</td><td>Self-recursive tail calls reuse the frame via <code>goto</code>.</td></tr>
+          <tr><td><code>@stack</code></td><td>local</td><td>Allocate a class object with <code>alloca</code>; escapes are rejected.</td></tr>
+          <tr><td><code>@arena(name)</code></td><td>block/function</td><td>Bump-allocate inside a region and release it at the end.</td></tr>
+          <tr><td><code>@sync</code></td><td>class/field/local</td><td>Mutex around methods; atomic storage for fields/locals.</td></tr>
+          <tr><td><code>@simd_require</code>, <code>@require_uring</code></td><td>declaration</td><td>Reject unsupported targets with <code>E_SIMD_UNAVAILABLE</code> / <code>E_URING_UNAVAILABLE</code>.</td></tr>
+          <tr><td><code>@borrow</code>, <code>@no_raii</code></td><td>field/type/function</td><td>Disable ownership or automatic destruction.</td></tr>
+        </table>
+
+        <h3>Tail calls</h3>
+        <pre><code>@tailcall
+fun sumTo(n: i64, acc: i64): i64 {
+    if (n == 0) { ret acc }
+    ret sumTo(n - 1, acc + n)
+}
+
+println(sumTo(1_000_000, 0))</code></pre>
+        <p>Only self-calls in tail position qualify; other uses report <code>E_TAILCALL_SITE</code>. Async,
+          generic, variadic, extern and bodyless functions cannot use it.</p>
+
+        <h3>Stack and arena allocation</h3>
+        <pre><code>fun render(): void {
+    @stack val scratch = Buffer(256)
+    defer flush()
+
+    @arena("frame") {
+        val a = Buffer(256)
+        val b = Buffer(64)
+        // destructors run here, then the whole arena is released
+    }
+}</code></pre>
+        <p><code>@stack</code> is limited to class-reference locals, has an 8 KiB default budget
+          (<code>SINTER_STACK_LIMIT</code>) and rejects escaping values. <code>@arena</code> rejects manual
+          <code>del</code> and escaping values; its runtime file is emitted only when used.</p>
+
+        <h3>Synchronization</h3>
+        <pre><code>@sync class Counter {
+    var value: i64
+
+    Counter() { self.value = 0 }
+    pub fun add(n: i64): void { self.value = self.value + n }
+    pub fun get(): i64 => self.value
+}</code></pre>
+        <p>Methods lock on entry and unlock on every return path. Reentrant calls and <code>await</code> inside a
+          synchronized method are rejected.</p>
+      </section>
+
+      <section class="lesson" id="compiletime">
+        <p class="chapter">Chapter 13</p>
+        <h2>Compile-time execution</h2>
+        <p>Sinter has conditional compilation, a small CTFE evaluator and explicit compile-time loops. Dead
+          branches do not enter code generation — including imports and embedded C.</p>
+
+        <pre><code>if::compilation (os() == "linux") {
+    println("linux")
+}
+
+if::not::compilation (arch() == "aarch64") {
+    println("not arm64")
+}
+
+when::compilation (arch()) {
+    "x86_64" =&gt; { println("x86") }
+    "aarch64" =&gt; { println("arm64") }
+    else =&gt; { @compile_error("unsupported architecture") }
+}</code></pre>
+
+        <h3>Compile-time loops and emit</h3>
+        <pre><code>comptime var i = 0
+while::compilation (i &lt; 3) {
+    emit("printf(\"lane_${i}\\n\");")
+    i = i + 1
+}</code></pre>
+        <p><code>emit</code> inserts raw C after expanding <code>${...}</code>. The default iteration limit is
+          65536 (<code>E_CT_LIMIT</code>).</p>
+
+        <h3>Static assertions</h3>
+        <pre><code>@static_assert(1 + 1 == 2, "arithmetic is broken")
+@compile_error("this configuration is not supported")</code></pre>
+        <p>These fail the build with <code>E_STATIC_ASSERT</code> or <code>E_COMPILE_ERROR</code> and work at
+          top level and in statement position.</p>
+
+        <div class="callout">
+          <strong>hasFeature and target predicates</strong>
+          <p>CTFE understands <code>hasFeature("name")</code>, <code>os()</code>, <code>arch()</code>,
+            <code>target()</code>, <code>SINTER_TARGET</code>, scalar arithmetic, comparisons, boolean logic and
+            string equality.</p>
+        </div>
+      </section>
+
+      <section class="lesson" id="cinterop">
+        <p class="chapter">Chapter 14</p>
+        <h2>C interoperability</h2>
+        <p>There are three tools: embed C, bind C and implement C functions in Sinter.</p>
+
+        <pre><code>embed C header {
+    #include &lt;math.h&gt;
+    #include &lt;stdint.h&gt;
+}
+
+embed C {
+    static double sinter_sqrt(double x) { return sqrt(x); }
+    int64_t sinter_twice(int64_t x) { return x * 2; }
+}
+
+bind C fun sinter_sqrt(x: f64): f64
+bind C fun sinter_twice(x: i64): i64
+
+// Implement a C-linkage function in Sinter:
+bind C fun sinter_c_add(a: i64, b: i64): i64 =&gt; a + b
+
+fun main(): void {
+    println(sinter_sqrt(81.0))
+    println(sinter_twice(21))
+    println(sinter_c_add(20, 22))
+}</code></pre>
+
+        <h3>bind C struct</h3>
+        <pre><code>bind C struct CPoint {
+    x: i32
+    y: i32
+}
+
+bind C fun point_length(p: CPoint): f64</code></pre>
+        <p><code>bind C struct</code> declares a by-value C layout with field access, literal construction and
+          by-value passing.</p>
+
+        <h3>Link names and attributes</h3>
+        <pre><code>@export("my_public_name")
+fun internal(): void { }
+
+fun fast[fast_impl](x: i64): i64 =&gt; x * 2
+
+@link_name("legacy_symbol")
+bind C fun legacy(x: i64): i64</code></pre>
+      </section>
+
+      <section class="lesson" id="shared">
+        <p class="chapter">Chapter 15</p>
+        <h2>Shared libraries and stable ABI</h2>
+        <p>A package with <code>artifact = "shared"</code> publishes a declaration-only
+          <code>&lt;package&gt;.sinterlib</code> plus a self-contained C ABI header/source. Consumers import the
+          library like a Sinter package or include the header from C.</p>
+
+        <pre data-file="lib/sinter.toml"><code>[package]
+name = "geom"
+version = "1.0.0"
+entry = "src/main.sinter"
+artifact = "shared"
+
+[dependencies]
+std = { version = "1.8.0", source = "path:../../../../packages/std" }</code></pre>
+
+        <pre data-file="lib/src/main.sinter"><code>module geom
+
+import std
+
+pub class Point(val x: i32, val y: i32) {
+    pub fun sum(): i32 => self.x + self.y
+}
+
+pub enum Color(val r: u8, val g: u8, val b: u8) {
+    Red(255, 0, 0),
+    Green(0, 255, 0),
+    Blue(0, 0, 255)
+}
+
+pub fun make_point(x: i32, y: i32): Point => Point(x, y)
+pub fun describe(p: Point): str => "point"</code></pre>
+
+        <h3>What is stable</h3>
+        <ul>
+          <li>Field order: constructor parameters, then remaining fields in declaration order, then
+            <code>uint8_t __destroyed</code>.</li>
+          <li>Method ordinals follow public declaration order; new methods are appended.</li>
+          <li>Payload enum layout is <code>int32_t tag</code> plus the enum payload fields; tags follow case order
+            and new cases are appended.</li>
+          <li><code>str</code> crosses the boundary as a by-value <code>sinter_string</code> fat pointer;
+            <code>cstr</code> is a borrowed NUL-terminated pointer.</li>
+          <li><code>bytes</code> crosses as <code>sinter_bytes { uint8_t* data; size_t len; size_t cap; }</code>;
+            the <code>sinter_bytes_*</code> symbol set is append-only.</li>
+          <li><code>Image</code> / <code>Pcm</code> from <code>std.core.media</code> are non-generic structured
+            views and can cross the ABI; their field order is fixed.</li>
+        </ul>
+
+        <div class="callout warn">
+          <strong>ABI rules</strong>
+          <p>Never reorder fields, change types, delete exported functions, insert enum cases or reorder methods.
+            Destroy objects with the generated <code>_del</code> function, which is idempotent; never call
+            <code>free</code> directly. Generic and async declarations cannot be exported
+            (<code>E_EXPORT_GENERIC</code>).</p>
+        </div>
+
+        <p>The header lives in the generated directory as <code>sinter_&lt;module&gt;_abi.h</code>. It is
+          self-contained and exposes tag constants, constructors, <code>is_</code>/<code>as_</code> helpers,
+          case-name tables and method tables.</p>
+      </section>
+
+      <section class="lesson" id="async">
+        <p class="chapter">Chapter 16</p>
+        <h2>Async and await</h2>
+        <p><code>async fun</code> returns a built-in <code>Future&lt;T&gt;</code>. <code>await</code> yields the
+          value and is only legal inside async code.</p>
+
+        <pre><code>async fun fetch(id: i64): i64 {
+    ret id * 2
+}
+
+async fun main(): void {
+    val a = fetch(3)
+    val b = fetch(4)
+    println((await a) + (await b))
+
+    async { println("inline scope") }
+    async for i in 0..2 {
+        println(await fetch(i))
+    }
+}</code></pre>
+
+        <ul>
+          <li>The default backend is a cooperative CPS scheduler: futures use a run queue and stacks, not one OS
+            thread per task. A thousand concurrent tasks do not create a thousand threads.</li>
+          <li><code>await</code> outside async code reports <code>E_AWAIT_OUTSIDE_ASYNC</code>; awaiting a non-future
+            reports <code>E_AWAIT_NOT_FUTURE</code>.</li>
+          <li><code>async { ... }</code> runs inline and returns an already-completed future.</li>
+          <li><code>--async-backend=thread</code> selects the pthread backend for debugging/comparison; Android
+            uses the thread backend because bionic does not provide ucontext switching.</li>
+          <li>Async exports are rejected across the shared ABI; export a synchronous wrapper instead.</li>
+        </ul>
+
+        <h3>Control operations</h3>
+        <pre><code>import std.async
+
+async fun slow(): void {
+    var i = 0
+    while (i &lt; 1_000_000) { i = i + 1 }
+}
+
+async fun main(): void {
+    val s = slow()
+    println(waitTimeout(s as ptr, 0) == null)
+
+    val c = slow()
+    cancel(c as ptr)
+    println(isCancelled(c as ptr))
+    await c
+}</code></pre>
+        <p><code>std.async</code> exposes <code>cancel</code>, <code>isReady</code>, <code>isCancelled</code>,
+          <code>waitTimeout</code>, <code>select</code>, <code>release</code> and thread-pool executors
+          (<code>Executor</code>, <code>newSingleThreadExecutor</code>, <code>spawnBlocking</code>).</p>
+      </section>
+
+      <section class="lesson" id="stdlib">
+        <p class="chapter">Chapter 17</p>
+        <h2>Standard library</h2>
+        <p><code>std</code> is a package with layered modules. Importing the prelude does not import everything;
+          pull in what you use.</p>
+
+        <table class="ref-table">
+          <tr><th>Area</th><th>Modules</th></tr>
+          <tr><td>Core</td><td><code>std.core</code>, <code>std.core.option</code>, <code>result</code>, <code>media</code>, <code>std.bytes</code></td></tr>
+          <tr><td>Text</td><td><code>std.string</code>, <code>std.text</code>, <code>std.text.*</code></td></tr>
+          <tr><td>Collections</td><td><code>std.collections.{vec,deque,hashmap,hashset,btreemap,binaryheap,bitset,smallvec,linkedlist,skiplist,persistentvector}</code>, plus legacy <code>std.list</code>, <code>std.map</code>, <code>std.vector</code></td></tr>
+          <tr><td>Algorithms</td><td><code>std.algo.{sort,search,graph,numeric,random}</code>, <code>std.iter.*</code></td></tr>
+          <tr><td>IO / FS</td><td><code>std.io</code>, <code>std.file</code>, <code>std.fs</code>, <code>std.path</code>, <code>std.stream</code></td></tr>
+          <tr><td>Data</td><td><code>std.codec.{json,yaml,toml,csv,xml,msgpack,protobuf,uuid}</code>, <code>std.archive.{zip,gzip,zlib,tar,lz4,zstd}</code></td></tr>
+          <tr><td>Crypto</td><td><code>std.crypto.{sha,md5,aes,chacha20,rng,pki}</code>; PKI uses static mbedTLS</td></tr>
+          <tr><td>Network</td><td><code>std.net</code>, <code>std.net.tls</code>, <code>std.net.dns</code>, <code>std.net.unix</code></td></tr>
+          <tr><td>System</td><td><code>std.sys</code>, <code>std.env</code>, <code>std.process</code>, <code>std.path</code>, <code>std.time</code>, <code>std.platform</code></td></tr>
+          <tr><td>Concurrency</td><td><code>std.task.thread</code>, <code>std.sync</code>, <code>std.async</code></td></tr>
+          <tr><td>Media</td><td><code>std.audio.*</code>, <code>std.image.*</code>, <code>std.simd</code></td></tr>
+          <tr><td>Platform</td><td><code>std.dl</code>, <code>std.ffi</code>, <code>std.libc</code>, <code>std.sys.uring</code>, <code>std.plat.android.*</code></td></tr>
+          <tr><td>Quality</td><td><code>std.log</code>, <code>std.debug</code>, <code>std.test</code>, <code>std.diag</code></td></tr>
+        </table>
+
+        <h3>Collections example</h3>
+        <pre><code>import std
+import std.collections.hashmap
+import std.collections.vec
+
+fun main(): void {
+    val names = HashMap&lt;str, i64&gt;()
+    names.put("ada", 36)
+    names.put("grace", 45)
+    println(names.get("ada"))
+
+    val xs = Vec&lt;i64&gt;()
+    xs.push(20)
+    xs.push(22)
+    println(xs.get(0) + xs.get(1))
+}</code></pre>
+
+        <h3>JSON example</h3>
+        <pre><code>import std
+import std.codec.json
+
+fun main(): void {
+    val text = "{\"name\":\"sinter\",\"ok\":true}"
+    println(jsonIsValid(text))   // true
+    println(jsonCompact(text))   // {"name":"sinter","ok":true}
+}</code></pre>
+
+        <h3>Files and paths</h3>
+        <pre><code>import std
+import std.fs
+import std.io
+import std.path
+
+fun main(): void {
+    writeText("out.txt", "hello\n")
+    println(readText("out.txt"))
+    println(join("a", "b.txt"))
+}</code></pre>
+
+        <h3>Media</h3>
+        <pre><code>import std
+import std.image
+
+fun main(): void {
+    val img = imageLoad("photo.png")
+    println("${img.w}x${img.h} channels=${img.channels}")
+    val small = imageResize(img, 128, 128)
+    val png = encodePng(small)
+    println("encoded ${png.len} bytes")
+}</code></pre>
+        <p>Audio and image libraries are vendored header-only implementations compiled into the target. They are
+          never loaded as <code>.so</code> files. Audio supports WAV/MP3/FLAC; Ogg Vorbis reports
+          <code>E_AUDIO</code> because the locked stb set does not include <code>stb_vorbis.c</code>.</p>
+      </section>
+
+      <section class="lesson" id="features">
+        <p class="chapter">Chapter 18</p>
+        <h2>Features and platforms</h2>
+        <p><code>features</code> in <code>sinter.toml</code> controls optional modules and user code through CTFE.</p>
+
+        <pre data-file="sinter.toml"><code>[package]
+name = "app"
+features = ["json", "net", "image"]</code></pre>
+
+        <pre><code>if::compilation (hasFeature("net")) {
+    import std.net
+}
+
+@cfg(feature="json")
+pub fun parseConfig(text: str): str => "json"</code></pre>
+        <ul>
+          <li>Missing <code>features</code> means <code>["full"]</code> for backward compatibility.</li>
+          <li>An explicit empty list disables optional features; <code>std</code>, <code>simd</code> and
+            <code>threads</code> remain built-in names.</li>
+          <li>Disabled branches and imports are pruned before code generation.</li>
+          <li><code>std.audio</code> uses <code>audio</code>, <code>audio_full</code> or <code>audio_mini</code>;
+            <code>std.image</code> uses <code>image</code>.</li>
+          <li><code>std-lite</code> is a separate package for constrained targets. Its modules do not import
+            <code>std</code>, forbid heap/threads/filesystem/floats and report <code>E_LITE_VIOLATION</code>;
+            mixing <code>std.lite.*</code> and <code>std.*</code> in one module reports <code>E_LITE_MIX</code>.</li>
+        </ul>
+
+        <h3>Target predicates</h3>
+        <pre><code>println(os())       // linux | macos | windows | android | freebsd
+println(arch())     // x86_64 | aarch64 | x86 | arm
+println(target())   // cross-compile target, or an empty string
+println(name())     // e.g. linux/x86_64</code></pre>
+        <p><code>std.platform</code> also offers <code>isWindows()</code>, <code>isLinux()</code>,
+          <code>isMacOS()</code>, <code>isAndroid()</code>, <code>isX86_64()</code> and
+          <code>isAArch64()</code>. The compiler sets <code>SINTER_TARGET</code> for cross builds.</p>
+      </section>
+
+      <section class="lesson" id="tooling">
+        <p class="chapter">Chapter 19</p>
+        <h2>Toolchain and testing</h2>
+        <p>The <code>sinter</code> executable is the package manager, build frontend and in-process compiler.</p>
+
+        <pre data-file="Terminal"><code>sinter build                 # generate C, configure and compile
+sinter build --run           # build, then run
+sinter check src/main.sinter # parse/analyse without linking
+sinter emit-c src/main.sinter -o out
+sinter compile src/main.sinter -o out
+sinter resolve               # print the module/package graph
+sinter fmt                   # format sources
+sinter ccheck                # check the generated C with the C compiler
+sinter --print-link          # audit the linker command
+sinter --version</code></pre>
+
+        <h3>Project layout</h3>
+        <pre data-file="Package"><code>myapp/
+  sinter.toml
+  src/
+    main.sinter
+  tests/
+  lib/                 # another package, e.g. artifact = "shared"
+  build/               # generated C and CMake files (ignored)</code></pre>
+
+        <h3>Cross-compilation</h3>
+        <p>The release toolchain supports 13 targets: Linux x86_64/x86/arm64/arm, Windows x86_64/x86/arm64,
+          macOS x86_64/arm64 and Android arm64/arm/x86_64/x86. Android uses NDK toolchains and the prebuilt
+          static mbedTLS/LZ4 archives; the Android async backend is the thread backend.</p>
+
+        <h3>Testing</h3>
+        <pre data-file="Terminal"><code>CC=clang sh tests/check.sh src/sinter/build/cmake/sinter
+CC=clang sh tests/check_sinter.sh src/sinter/build/cmake/sinter</code></pre>
+        <p><code>check.sh</code> runs positive, boundary and expected-error cases. <code>check_sinter.sh</code>
+          builds the compiler stage0→stage1→stage2→stage3 and verifies that stage2 and stage3 generate
+          byte-identical C. The fixed point is serial by design; the test driver parallelizes independent cases
+          and caches by source tree, compiler hash, VERSION and CC.</p>
+
+        <h3>Editor support</h3>
+        <p><code>sinter-lsp</code> provides diagnostics, completion, navigation, rename, formatting and build/run
+          actions over JSON-RPC/stdio. Configure it from <code>docs/EDITORS.md</code>. The project does not ship
+          a VS Code extension.</p>
+      </section>
+
+      <section class="lesson" id="boundaries">
+        <p class="chapter">Chapter 20</p>
+        <h2>Limits and quick reference</h2>
+        <h3>Current boundaries</h3>
+        <ul>
+          <li>Borrow checking is intentionally conservative: local pointer escape and double deletion are
+            diagnosed, but full lifetime inference is not implemented.</li>
+          <li>Generics and async do not appear in shared-library export tables.</li>
+          <li><code>@nosync</code>, <code>@bounds</code>, <code>@check</code> and <code>@reflect</code> are advisory and
+            still report <code>W_IGNORED</code>.</li>
+          <li>Unknown annotations are ignored today; <code>@allow_unknown</code> is reserved.</li>
+          <li>Audio Ogg Vorbis is unavailable. LZ4, LZ4HC and Zstandard are vendored and compiled into the
+            target, so they do not depend on system archives or shared objects.</li>
+          <li>Android assets/SAF/eventfd/timerfd/liblog/system CA and sandboxed process launch are implemented;
+            cloud SAF providers and Android system TLS are not.</li>
+        </ul>
+
+        <h3>Diagnostic families</h3>
+        <table class="ref-table">
+          <tr><th>Prefix</th><th>Meaning</th></tr>
+          <tr><td><code>E_PRE</code>, <code>E_POST</code>, <code>E_INVARIANT</code></td><td>Contract failure.</td></tr>
+          <tr><td><code>E_BYTES_*</code></td><td>Range, encoding or UTF-8 failure.</td></tr>
+          <tr><td><code>E_AWAIT_*</code></td><td>Await context or non-future value.</td></tr>
+          <tr><td><code>E_EXPORT_GENERIC</code></td><td>Generic/async symbol in a shared export.</td></tr>
+          <tr><td><code>E_SIMD_UNAVAILABLE</code>, <code>E_URING_UNAVAILABLE</code></td><td>Required CPU/kernel capability absent.</td></tr>
+          <tr><td><code>E_LITE_VIOLATION</code>, <code>E_LITE_MIX</code></td><td>std-lite constraint or mixed runtimes.</td></tr>
+          <tr><td><code>E_TAILCALL_SITE</code>, <code>E_STACK_ESCAPE</code>, <code>E_ARENA_ESCAPE</code></td><td>Misuse of allocation/annotation boundaries.</td></tr>
+          <tr><td><code>W_DEPRECATED</code>, <code>W_MUST_USE</code>, <code>W_IGNORED</code></td><td>Non-fatal warnings.</td></tr>
+        </table>
+
+        <h3>Reference documents</h3>
+        <p>The <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/LANGUAGE.md">language
+          guide</a>, <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/EXTENSIONS.md">syntax
+          extensions</a>, <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/STD.md">standard
+          library inventory</a> and <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/SELFHOST_PACKAGES.md">package
+          and ABI manual</a> are the authoritative deep references behind this course.</p>
+
+        <div class="next-grid">
+          <div class="next-card">
+            <h3>Try the playground</h3>
+            <p>Run the real compiler in your browser, inspect the generated C and diagnostics.</p>
+            <a href="../index.html#playground">Open playground →</a>
+          </div>
+          <div class="next-card">
+            <h3>Build a shared library</h3>
+            <p>Export classes, payload enums, bytes and media views across a stable C ABI.</p>
+            <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/SELFHOST_PACKAGES.md">Package manual →</a>
+          </div>
+          <div class="next-card">
+            <h3>Read the release notes</h3>
+            <p>What changed in 1.3.0, including the media stack and faster bootstrap tests.</p>
+            <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/RELEASE_1.3.0.md">Release 1.3.0 →</a>
+          </div>
+        </div>
+      </section>
+    </article>
+  </div>
+
+  <footer class="learn-footer">
+    <p>Sinter is open source under the MIT license. This course is part of the Sinter 1.3.0 site.</p>
+  </footer>
+
+  <script>
+    (() => {
+      const links = [...document.querySelectorAll('.learn-sidebar a[href^="#"]')];
+      const byId = new Map(links.map(a => [a.getAttribute('href').slice(1), a]));
+      const sections = links.map(a => document.getElementById(a.getAttribute('href').slice(1))).filter(Boolean);
+      const setActive = () => {
+        let current = sections[0];
+        for (const s of sections) {
+          if (s.getBoundingClientRect().top <= 120) current = s;
+        }
+        links.forEach(a => a.classList.toggle('active', current && a === byId.get(current.id)));
+      };
+      addEventListener('scroll', setActive, { passive: true });
+      setActive();
+
+      for (const pre of document.querySelectorAll('.lesson pre')) {
+        const btn = document.createElement('button');
+        btn.className = 'copy';
+        btn.type = 'button';
+        btn.textContent = 'Copy';
+        btn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(pre.querySelector('code')?.textContent || pre.textContent);
+            btn.textContent = 'Copied';
+            setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+          } catch (_) { btn.textContent = 'Select'; }
+        });
+        pre.appendChild(btn);
+      }
+    })();
+  </script>
+</body>
+</html>

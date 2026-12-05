@@ -16,7 +16,7 @@ const LANG_NAMES = {
 
 const EN = {
   'install.releases': "Prebuilt packages (13 platforms)",
-  'docs.release': "Release notes 1.1.0",
+  'docs.release': "Release notes 1.3.0",
   'action.close': "Close",
   'meta.title': "Sinter — a modern language that compiles to plain C",
   'nav.guide': 'Guide', 'nav.playground': 'Playground', 'nav.install': 'Install', 'nav.docs': 'Docs',
@@ -27,7 +27,7 @@ const EN = {
   'color.pink': 'Pink', 'color.orange': 'Orange', 'color.red': 'Red',
   'hero.tag': 'A modern language that compiles to plain C',
   'hero.desc': 'Static types, classes, RAII, generics and C interoperability — with no proprietary VM and no garbage collector. The output is ordinary C you can build anywhere.',
-  'hero.start': 'Get started', 'hero.try': 'Try online', 'hero.version': 'Version 1.1.0',
+  'hero.start': 'Get started', 'hero.try': 'Try online', 'hero.version': 'Version 1.3.0',
   'feat.title': 'Why Sinter',
   'f1.t': 'Real native output', 'f1.d': 'Generates C99 and per-module headers. The C toolchain does the optimization.',
   'f2.t': 'Full-featured libraries', 'f2.d': 'Shared libraries export classes, structs, enums and methods through a declaration-only .sinterlib.',
@@ -56,7 +56,7 @@ const EN = {
 
 const ZH = {
   'install.releases': "预编译包（13 个平台）",
-  'docs.release': "1.1.0 发布说明",
+  'docs.release': "1.3.0 发布说明",
   'action.close': "关闭",
   'meta.title': "Sinter — 生成普通 C 的现代语言",
   'nav.guide': '语言导览', 'nav.playground': '在线体验', 'nav.install': '安装', 'nav.docs': '文档',
@@ -67,7 +67,7 @@ const ZH = {
   'color.pink': '粉色', 'color.orange': '橙色', 'color.red': '红色',
   'hero.tag': '生成普通 C 的现代语言',
   'hero.desc': '静态类型、类、RAII、泛型与 C 互操作；没有专有虚拟机，也没有垃圾回收器。产物是普通 C，任何平台都能编译。',
-  'hero.start': '快速开始', 'hero.try': '在线体验', 'hero.version': '版本 1.1.0',
+  'hero.start': '快速开始', 'hero.try': '在线体验', 'hero.version': '版本 1.3.0',
   'feat.title': '为什么选择 Sinter',
   'f1.t': '真正的原生输出', 'f1.d': '生成 C99 与逐模块头文件，优化交给 C 工具链。',
   'f2.t': '功能完整的库', 'f2.d': '动态库通过仅含声明的 .sinterlib 导出类、结构体、枚举与方法。',
@@ -96,7 +96,7 @@ const ZH = {
 
 const JA = {
   'install.releases': "ビルド済みパッケージ（13 プラットフォーム）",
-  'docs.release': "1.1.0 リリースノート",
+  'docs.release': "1.3.0 リリースノート",
   'action.close': "閉じる",
   'meta.title': "Sinter — プレーンな C にコンパイルするモダン言語",
   'nav.guide': 'ガイド', 'nav.playground': 'プレイグラウンド', 'nav.install': 'インストール', 'nav.docs': 'ドキュメント',
@@ -107,7 +107,7 @@ const JA = {
   'color.pink': 'ピンク', 'color.orange': 'オレンジ', 'color.red': 'レッド',
   'hero.tag': 'プレーンな C にコンパイルするモダン言語',
   'hero.desc': '静的型付け、クラス、RAII、ジェネリクス、C 相互運用。独自 VM も GC もありません。出力はどこでもビルドできる普通の C です。',
-  'hero.start': 'はじめる', 'hero.try': 'オンラインで試す', 'hero.version': 'バージョン 1.1.0',
+  'hero.start': 'はじめる', 'hero.try': 'オンラインで試す', 'hero.version': 'バージョン 1.3.0',
   'feat.title': 'Sinter を選ぶ理由',
   'f1.t': '本物のネイティブ出力', 'f1.d': 'C99 とモジュール単位のヘッダーを生成。最適化は C ツールチェーンに任せます。',
   'f2.t': '本格的なライブラリ', 'f2.d': '共有ライブラリは宣言のみの .sinterlib でクラス、構造体、列挙、メソッドを公開します。',
@@ -136,7 +136,7 @@ const JA = {
 
 const KO = {
   'install.releases': "사전 빌드 패키지(13개 플랫폼)",
-  'docs.release': "1.1.0 릴리스 노트",
+  'docs.release': "1.3.0 릴리스 노트",
   'action.close': "닫기",
   'meta.title': "Sinter — 평범한 C로 컴파일되는 현대적 언어",
   'nav.guide': '가이드', 'nav.playground': '플레이그라운드', 'nav.install': '설치', 'nav.docs': '문서',
@@ -147,7 +147,7 @@ const KO = {
   'color.pink': '분홍', 'color.orange': '주황', 'color.red': '빨강',
   'hero.tag': '평범한 C로 컴파일되는 현대적 언어',
   'hero.desc': '정적 타입, 클래스, RAII, 제네릭, C 상호 운용. 전용 VM도, 가비지 컬렉터도 없습니다. 결과물은 어디서나 빌드할 수 있는 평범한 C입니다.',
-  'hero.start': '시작하기', 'hero.try': '온라인에서 사용', 'hero.version': '버전 1.1.0',
+  'hero.start': '시작하기', 'hero.try': '온라인에서 사용', 'hero.version': '버전 1.3.0',
   'feat.title': 'Sinter를 선택하는 이유',
   'f1.t': '진짜 네이티브 출력', 'f1.d': 'C99와 모듈별 헤더를 생성합니다. 최적화는 C 툴체인이 담당합니다.',
   'f2.t': '완전한 기능의 라이브러리', 'f2.d': '공유 라이브러리는 선언만 담은 .sinterlib로 클래스, 구조체, 열거형, 메서드를 내보냅니다.',
@@ -176,7 +176,7 @@ const KO = {
 
 const DE = {
   'install.releases': "Vorgefertigte Pakete (13 Plattformen)",
-  'docs.release': "Versionshinweise 1.1.0",
+  'docs.release': "Versionshinweise 1.3.0",
   'action.close': "Schließen",
   'meta.title': "Sinter — eine moderne Sprache, die zu reinem C kompiliert",
   'nav.guide': 'Anleitung', 'nav.playground': 'Playground', 'nav.install': 'Installation', 'nav.docs': 'Dokumentation',
@@ -187,7 +187,7 @@ const DE = {
   'color.pink': 'Rosa', 'color.orange': 'Orange', 'color.red': 'Rot',
   'hero.tag': 'Eine moderne Sprache, die zu reinem C kompiliert',
   'hero.desc': 'Statische Typen, Klassen, RAII, Generics und C-Interoperabilität – ohne eigene VM und ohne Garbage Collector. Die Ausgabe ist gewöhnliches C, das überall baut.',
-  'hero.start': 'Loslegen', 'hero.try': 'Online testen', 'hero.version': 'Version 1.1.0',
+  'hero.start': 'Loslegen', 'hero.try': 'Online testen', 'hero.version': 'Version 1.3.0',
   'feat.title': 'Warum Sinter',
   'f1.t': 'Echte native Ausgabe', 'f1.d': 'Erzeugt C99 und Header pro Modul. Die Optimierung übernimmt die C-Toolchain.',
   'f2.t': 'Vollwertige Bibliotheken', 'f2.d': 'Shared Libraries exportieren Klassen, Structs, Enums und Methoden über eine reine Deklarations-.sinterlib.',
@@ -216,7 +216,7 @@ const DE = {
 
 const FR = {
   'install.releases': "Paquets précompilés (13 plateformes)",
-  'docs.release': "Notes de version 1.1.0",
+  'docs.release': "Notes de version 1.3.0",
   'action.close': "Fermer",
   'meta.title': "Sinter — un langage moderne qui compile en C pur",
   'nav.guide': 'Guide', 'nav.playground': 'Bac à sable', 'nav.install': 'Installation', 'nav.docs': 'Docs',
@@ -227,7 +227,7 @@ const FR = {
   'color.pink': 'Rose', 'color.orange': 'Orange', 'color.red': 'Rouge',
   'hero.tag': 'Un langage moderne qui compile en C pur',
   'hero.desc': 'Types statiques, classes, RAII, génériques et interopérabilité C — sans VM propriétaire ni ramasse-miettes. La sortie est du C ordinaire, compilable partout.',
-  'hero.start': 'Commencer', 'hero.try': 'Essayer en ligne', 'hero.version': 'Version 1.1.0',
+  'hero.start': 'Commencer', 'hero.try': 'Essayer en ligne', 'hero.version': 'Version 1.3.0',
   'feat.title': 'Pourquoi Sinter',
   'f1.t': 'Une vraie sortie native', 'f1.d': 'Génère du C99 et des en-têtes par module. L’optimisation revient à la chaîne C.',
   'f2.t': 'Des bibliothèques complètes', 'f2.d': 'Les bibliothèques partagées exportent classes, structures, énumérations et méthodes via un .sinterlib de déclarations.',
@@ -256,7 +256,7 @@ const FR = {
 
 const ES = {
   'install.releases': "Paquetes precompilados (13 plataformas)",
-  'docs.release': "Notas de la versión 1.1.0",
+  'docs.release': "Notas de la versión 1.3.0",
   'action.close': "Cerrar",
   'meta.title': "Sinter — un lenguaje moderno que compila a C puro",
   'nav.guide': 'Guía', 'nav.playground': 'Zona de pruebas', 'nav.install': 'Instalación', 'nav.docs': 'Documentación',
@@ -267,7 +267,7 @@ const ES = {
   'color.pink': 'Rosa', 'color.orange': 'Naranja', 'color.red': 'Rojo',
   'hero.tag': 'Un lenguaje moderno que compila a C puro',
   'hero.desc': 'Tipos estáticos, clases, RAII, genéricos e interoperabilidad con C — sin VM propietaria ni recolector de basura. La salida es C normal que se compila en cualquier parte.',
-  'hero.start': 'Empezar', 'hero.try': 'Probar en línea', 'hero.version': 'Versión 1.1.0',
+  'hero.start': 'Empezar', 'hero.try': 'Probar en línea', 'hero.version': 'Versión 1.3.0',
   'feat.title': 'Por qué Sinter',
   'f1.t': 'Salida nativa real', 'f1.d': 'Genera C99 y cabeceras por módulo. La optimización la hace la cadena de C.',
   'f2.t': 'Bibliotecas completas', 'f2.d': 'Las bibliotecas compartidas exportan clases, structs, enums y métodos mediante un .sinterlib solo de declaraciones.',

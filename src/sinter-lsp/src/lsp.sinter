@@ -749,7 +749,7 @@ pub class Server {
         csb.append("\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},")
         csb.append("\"workspace\":{\"workspaceFolders\":{\"supported\":true,\"changeNotifications\":true},\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":true}},")
         csb.append("\"executeCommandProvider\":{\"commands\":[\"sinter.reindex\",\"sinter.stats\"]}")
-        csb.append("},\"serverInfo\":{\"name\":\"sinter-lsp\",\"version\":\"1.2.0\"}}")
+        csb.append("},\"serverInfo\":{\"name\":\"sinter-lsp\",\"version\":\"1.3.0\"}}")
         val caps = csb.toString()
         if idn >= 0 { sendResult(req, idn, caps) }
     }

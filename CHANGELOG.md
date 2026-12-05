@@ -5,6 +5,40 @@
 
 ## 中文
 
+### [1.3.0] - 2026-12-05
+
+#### Added
+
+- **媒体能力**：新增 `std.audio`（miniaudio 0.11.26）与 `std.image`（stb 五件套），
+  源码内 vendored，header-only 实现编入静态目标，不依赖 `.a` 或 `.so`。
+  音频覆盖 WAV/MP3/FLAC 解码、WAV 编码、DSP、录音与可选 `ma_engine`；
+  图像覆盖 PNG/JPG/BMP/TGA/GIF/PSD/HDR 解码、编码、缩放、字体栅格化与图集打包。
+- **结构化媒体视图**：`std.core.media` 新增 `Image` / `Pcm` 及借用视图，
+  以 `bytes` + 尺寸元数据跨 `.sinterlib` 稳定 ABI。
+- **内置归档编解码**：`std.archive.lz4` / `std.archive.zstd` 改为 vendored C
+  源码集成（LZ4 1.10.0 + LZ4HC、Zstandard 1.5.7 单文件实现），不再依赖系统
+  `.a` 或运行时 `.so`，并新增 `lz4CompressHC`。
+- **完整语言课程**：`site/learn/` 改为 20 章可独立学习的 Sinter 课程，
+  覆盖类型、控制流、类、泛型、错误、注解、CTFE、C 互操作、共享库 ABI、
+  async、标准库、features 与工具链。
+
+#### Changed
+
+- **测试提速**：`check_sinter.sh` 增加 stage 产物缓存、生成 C 并行编译、
+  stage2 复用、并行工具链构建与全量生成 C/H 对比；冷启动相对 1.2.0
+  降低 36.5%，WARM 降低 76.2%。
+- **版本号**：1.2.0 → 1.3.0；标准库 `std` 1.7.0 → 1.8.0；站点与 WASM 同步更新。
+
+#### Fixed
+
+- 安装脚本安装全部 packages，并保留 `// @lite`、SPDX 与版权注释。
+
+#### Known limits
+
+- miniaudio 的 Ogg Vorbis 后端需要 `stb_vorbis.c`，不在锁定的 stb 五件套内，
+  因此返回 `error[E_AUDIO]`。
+- Android 本轮未改动，构建与真机验证结果保持 1.2.0 基线。
+
 ### [1.2.0] - 2026-12-04
 
 #### Added
@@ -316,6 +350,45 @@
 ---
 
 ## English
+
+### [1.3.0] - 2026-12-05
+
+#### Added
+
+- **Media stack**: `std.audio` (miniaudio 0.11.26) and `std.image` (the five stb
+  headers), vendored as source and compiled into the static target. No `.a` or
+  `.so` is downloaded. Audio covers WAV/MP3/FLAC decode, WAV encode, DSP,
+  capture and optional `ma_engine`; images cover PNG/JPG/BMP/TGA/GIF/PSD/HDR
+  decode, encode, resize, font rasterization and rect packing.
+- **Structured media views**: `std.core.media` adds `Image` / `Pcm` and
+  borrowed views, carried across `.sinterlib` as a stable `bytes` + metadata
+  ABI.
+- **Bundled archive codecs**: `std.archive.lz4` / `std.archive.zstd` compile
+  vendored C sources (LZ4 1.10.0 + LZ4HC, Zstandard 1.5.7 single-file) instead
+  of probing a system `.a` or loading a runtime `.so`; adds `lz4CompressHC`.
+- **Complete language course**: `site/learn/` is now a 20-chapter,
+  self-contained Sinter course covering types, control flow, classes,
+  generics, errors, annotations, CTFE, C interop, shared-library ABI, async,
+  the standard library, features and tooling.
+
+#### Changed
+
+- **Faster bootstrap tests**: `check_sinter.sh` now caches stage products,
+  compiles generated C in parallel, reuses stage2 and parallelizes toolchain
+  builds. Cold wall time is 36.5% lower than 1.2.0; warm is 76.2% lower.
+- **Versions**: 1.2.0 → 1.3.0; `std` 1.7.0 → 1.8.0; site and WASM rebuilt.
+
+#### Fixed
+
+- The installer installs every package and preserves `// @lite`, SPDX and
+  copyright comments.
+
+#### Known limits
+
+- Ogg Vorbis is unavailable because miniaudio's backend needs
+  `stb_vorbis.c`, outside the locked stb set; it reports `error[E_AUDIO]`.
+- Android is unchanged in this release; build and device verification remain
+  at the 1.2.0 baseline.
 
 ### [1.2.0] - 2026-12-04
 

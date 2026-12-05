@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sinter contributors
 
-// LZ4 block compression through a statically linked `liblz4`.
+// LZ4 block compression using the vendored sources in `archive/vendor/lz4`.
 //
-// The 4-byte little-endian original size is prepended so `lz4Decompress` needs
-// no second argument.  The build frontend defines `SINTER_LZ4_STATIC` and adds
-// `-llz4` only when a `liblz4.a` archive is present (see `lz4LinkText` in
-// `src/sinter/src/main.sinter`).  Without the archive `lz4Available()` is a
-// compile-time false and the operations throw `error[E_NOT_IMPLEMENTED]`.
-//
-// No direct dynamic loading is used here; `std.dl` is the only std module
-// allowed to load libraries at runtime.
+// `src/sinter/src/main.sinter` adds `lz4.c` and `lz4hc.c` to the generated
+// CMake target whenever this module is used. No system liblz4 is probed and no
+// dynamic library is loaded.
 module std.archive.lz4
 
 import std
@@ -19,73 +14,104 @@ embed C {
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifdef SINTER_LZ4_STATIC
-#include <lz4.h>
+#include <limits.h>
+#include "lz4.h"
+#include "lz4hc.h"
 
     int64_t sinter_lz4_available(void) { return 1; }
 
-    sinter_bytes sinter_lz4_compress(sinter_bytes data) {
-        int bound = LZ4_compressBound((int)data.len);
-        if (bound <= 0) return sinter_bytes_new(0);
-        uint8_t* out = (uint8_t*)malloc((size_t)bound + 4);
+    /* Size of the 4-byte little-endian prefix, or -1 when it is absent. */
+    static int64_t sinter_lz4_prefix_size(sinter_bytes data) {
+        if (data.len < 4) return -1;
+        return (int64_t)((uint32_t)data.data[0] |
+                         ((uint32_t)data.data[1] << 8) |
+                         ((uint32_t)data.data[2] << 16) |
+                         ((uint32_t)data.data[3] << 24));
+    }
+
+    static sinter_bytes sinter_lz4_store(int64_t size, const char* src, int n) {
+        uint8_t* out = (uint8_t*)malloc((size_t)n + 4);
         if (!out) return sinter_bytes_new(0);
-        int n = LZ4_compress_default((const char*)data.data, (char*)out + 4, (int)data.len, bound);
-        if (n <= 0) { free(out); return sinter_bytes_new(0); }
-        out[0] = (uint8_t)(data.len);
-        out[1] = (uint8_t)(data.len >> 8);
-        out[2] = (uint8_t)(data.len >> 16);
-        out[3] = (uint8_t)(data.len >> 24);
+        memcpy(out + 4, src, (size_t)n);
+        out[0] = (uint8_t)(size);
+        out[1] = (uint8_t)(size >> 8);
+        out[2] = (uint8_t)(size >> 16);
+        out[3] = (uint8_t)(size >> 24);
         sinter_bytes r = sinter_bytes_from_data(out, (size_t)n + 4);
         free(out);
         return r;
     }
 
-    sinter_bytes sinter_lz4_decompress(sinter_bytes data) {
-        if (data.len < 4) return sinter_bytes_new(0);
-        uint32_t size = (uint8_t)data.data[0] | ((uint32_t)(uint8_t)data.data[1] << 8) |
-                        ((uint32_t)(uint8_t)data.data[2] << 16) | ((uint32_t)(uint8_t)data.data[3] << 24);
-        char* out = (char*)malloc(size > 0 ? size : 1);
+    int64_t sinter_lz4_original_size(sinter_bytes data) {
+        return sinter_lz4_prefix_size(data);
+    }
+
+    sinter_bytes sinter_lz4_compress(sinter_bytes data) {
+        if (data.len > (int64_t)INT_MAX) return sinter_bytes_new(0);
+        int bound = LZ4_compressBound((int)data.len);
+        if (bound <= 0) return sinter_bytes_new(0);
+        char* out = (char*)malloc((size_t)bound);
         if (!out) return sinter_bytes_new(0);
-        int n = LZ4_decompress_safe((const char*)data.data + 4, out, (int)(data.len - 4), (int)size);
-        if (n < 0) { free(out); return sinter_bytes_new(0); }
-        sinter_bytes r = sinter_bytes_from_data((const uint8_t*)out, (size_t)n);
+        int n = LZ4_compress_default((const char*)data.data, out, (int)data.len, bound);
+        sinter_bytes r = n <= 0 ? sinter_bytes_new(0)
+                                : sinter_lz4_store(data.len, out, n);
         free(out);
         return r;
     }
-#else
-    int64_t sinter_lz4_available(void) { return 0; }
 
-    sinter_bytes sinter_lz4_compress(sinter_bytes data) {
-        (void)data;
-        return sinter_bytes_new(0);
+    sinter_bytes sinter_lz4_compress_hc(sinter_bytes data, int64_t level) {
+        if (data.len > (int64_t)INT_MAX) return sinter_bytes_new(0);
+        int bound = LZ4_compressBound((int)data.len);
+        if (bound <= 0 || level < 1 || level > 12) return sinter_bytes_new(0);
+        char* out = (char*)malloc((size_t)bound);
+        if (!out) return sinter_bytes_new(0);
+        int n = LZ4_compress_HC((const char*)data.data, out, (int)data.len, bound, (int)level);
+        sinter_bytes r = n <= 0 ? sinter_bytes_new(0)
+                                : sinter_lz4_store(data.len, out, n);
+        free(out);
+        return r;
     }
 
     sinter_bytes sinter_lz4_decompress(sinter_bytes data) {
-        (void)data;
-        return sinter_bytes_new(0);
+        int64_t size = sinter_lz4_prefix_size(data);
+        if (size < 0 || size > (int64_t)INT_MAX) return sinter_bytes_new(0);
+        char* out = (char*)malloc(size > 0 ? (size_t)size : 1);
+        if (!out) return sinter_bytes_new(0);
+        int n = LZ4_decompress_safe((const char*)data.data + 4, out, (int)(data.len - 4), (int)size);
+        sinter_bytes r = n < 0 ? sinter_bytes_new(0)
+                               : sinter_bytes_from_data((const uint8_t*)out, (size_t)n);
+        free(out);
+        return r;
     }
-#endif
 }
 
 bind C fun sinter_lz4_available(): i64
+bind C fun sinter_lz4_original_size(data: bytes): i64
 bind C fun sinter_lz4_compress(data: bytes): bytes
+bind C fun sinter_lz4_compress_hc(data: bytes, level: i64): bytes
 bind C fun sinter_lz4_decompress(data: bytes): bytes
 
 pub fun lz4Available(): bool => sinter_lz4_available() != 0
 
 /// Compress bytes as a size-prefixed LZ4 block.
 pub fun lz4Compress(data: bytes): bytes {
-    if !lz4Available() { throw "error[E_NOT_IMPLEMENTED]: static liblz4 not linked" }
     val out = sinter_lz4_compress(data)
-    if out.len == 0 && data.len > 0 { throw "error[E_LZ4]: compression failed" }
+    if out.len == 0 { throw "error[E_LZ4]: compression failed" }
     ret out
 }
 
-/// Decompress a size-prefixed LZ4 block.
+/// Compress bytes with LZ4 high-compression levels 1..12.
+pub fun lz4CompressHC(data: bytes, level: i64 = 9): bytes {
+    val out = sinter_lz4_compress_hc(data, level)
+    if out.len == 0 { throw "error[E_LZ4]: high-compression failed" }
+    ret out
+}
+
+/// Decompress a size-prefixed LZ4 block. Truncated or invalid data throws.
 pub fun lz4Decompress(data: bytes): bytes {
-    if !lz4Available() { throw "error[E_NOT_IMPLEMENTED]: static liblz4 not linked" }
+    val expected = sinter_lz4_original_size(data)
+    if expected < 0 { throw "error[E_LZ4]: missing size prefix" }
     val out = sinter_lz4_decompress(data)
-    if out.len == 0 && data.len > 4 { throw "error[E_LZ4]: decompression failed" }
+    if out.len != expected { throw "error[E_LZ4]: decompression failed" }
     ret out
 }

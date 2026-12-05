@@ -52,12 +52,12 @@ macOS and Android.  See [PLATFORM.md](PLATFORM.md) for the capability matrix and
 |---|---|---|---|
 | `encoding.sinter` | `std.archive.encoding` | yes | Base64/hex/hex dump |
 | `gzip.sinter` | `std.archive.gzip` | yes | CRC-32 and ISIZE checked |
-| `lz4.sinter` | `std.archive.lz4` | partial | needs static `liblz4.a`; throws `E_NOT_IMPLEMENTED` without it |
+| `lz4.sinter` | `std.archive.lz4` | yes | vendored LZ4 1.10.0 (`lz4.c` + `lz4hc.c`); `lz4Compress`, `lz4CompressHC`, `lz4Decompress` |
 | `tar.sinter` | `std.archive.tar` | partial | ustar only; no PAX/GNU/sparse/devices |
 | `zip_compat.sinter` | `std.zip` | yes | legacy ZIP implementation |
 | `zip.sinter` | `std.archive.zip` | yes | list/extract/build over `std.zip`; no AES |
 | `zlib.sinter` | `std.archive.zlib` | yes | Adler-32 checked |
-| `zstd.sinter` | `std.archive.zstd` | partial | decoder fallback; compression needs static libzstd |
+| `zstd.sinter` | `std.archive.zstd` | yes | vendored Zstandard 1.5.7 single-file implementation; compress/decompress via `bytes` |
 
 ## `async/`
 
@@ -340,9 +340,10 @@ all five implementations.  It is compiled into the target only when an
 - `std.text.icu` is intentionally a capability surface, not an implementation.
 - `std.net.tls` has no Android system TLS/BoringSSL backend; see
   [ANDROID.md](ANDROID.md).  `std.crypto.pki` does load Android CA stores.
-- Optional native payloads (LZ4, ZSTD, mbedTLS) are static-only.  Their modules
-  report `E_NOT_IMPLEMENTED` or a capability flag when the archive is absent.
-  Android ships prebuilt mbedTLS/LZ4 for arm64-v8a, armeabi-v7a, x86_64 and x86.
+- Optional native payloads (LZ4, ZSTD, miniaudio, stb) are compiled from vendored
+  sources inside their std feature directory, never loaded from a shared object.
+  mbedTLS is static-only and Android ships prebuilt archives for arm64-v8a,
+  armeabi-v7a, x86_64 and x86.
 - Windows support is deliberately thinner than POSIX in `std.io.*`, `std.fs.*`,
   `std.process.*`, `std.diag.*` and `std.net.unix`/`event`.
 - `std.iter.iterator` has no shared generic interface because the backend still

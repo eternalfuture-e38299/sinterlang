@@ -4,6 +4,8 @@ import std.archive.encoding
 import std.archive.gzip
 import std.archive.zlib
 import std.archive.tar
+import std.archive.lz4
+import std.archive.zstd
 fun main(): void {
     println(hexEncodeData(""))
     println(base64EncodeData(""))
@@ -13,4 +15,37 @@ fun main(): void {
     println(r.open(""))
     println(r.next())
     println(hexDump(""))
+    archiveBoundary()
+}
+
+fun archiveBoundary(): void {
+    val empty = bytes(0)
+    println(lz4Decompress(lz4Compress(empty)).len == 0)
+    println(lz4Decompress(lz4CompressHC(empty, 9)).len == 0)
+    println(zstdDecompress(zstdCompress(empty, 3)).len == 0)
+
+    var lz4Bad = false
+    try {
+        lz4Decompress(bytes(3))
+    } catch (e: str) {
+        lz4Bad = e.indexOf("E_LZ4") >= 0
+    }
+    println(lz4Bad)
+
+    var zstdBad = false
+    try {
+        zstdDecompress(bytes(3))
+    } catch (e: str) {
+        zstdBad = e.indexOf("E_ZSTD") >= 0
+    }
+    println(zstdBad)
+
+    val truncated = lz4Compress("hello".toBytes()).slice(0, 3)
+    var truncBad = false
+    try {
+        lz4Decompress(truncated)
+    } catch (e: str) {
+        truncBad = e.indexOf("E_LZ4") >= 0
+    }
+    println(truncBad)
 }

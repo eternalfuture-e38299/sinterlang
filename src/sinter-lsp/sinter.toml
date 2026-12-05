@@ -8,12 +8,12 @@ license = "MIT"
 artifact = "exe"
 
 [dependencies]
-std = { version = "1.7.0", source = "path:../../packages/std" }
-syntax = { version = "1.0.0", source = "path:../libs/syntax" }
-sver = { version = "1.0.0", source = "path:../libs/sver" }
-sfmt = { version = "1.0.0", source = "path:../libs/sfmt" }
-cfront = { version = "1.0.0", source = "path:../libs/cfront" }
-pkg = { version = "1.0.0", source = "path:../libs/pkg" }
+std = { version = "1.8.0", source = "path:../../packages/std" }
+syntax = { version = "1.3.0", source = "path:../libs/syntax" }
+sver = { version = "1.3.0", source = "path:../libs/sver" }
+sfmt = { version = "1.3.0", source = "path:../libs/sfmt" }
+cfront = { version = "1.3.0", source = "path:../libs/cfront" }
+pkg = { version = "1.3.0", source = "path:../libs/pkg" }
 
 [build]
 opt = "2"

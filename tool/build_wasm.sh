@@ -14,7 +14,7 @@
 #   2. compiles that C with `zig cc -target wasm32-wasi`,
 #   3. copies the module to site/wasm/sinter_wasm.wasm.
 #
-# Requirements: a working `sinter` (>= 1.1.0) and Zig (>= 0.13).
+# Requirements: a working `sinter` (>= 1.3.0) and Zig (>= 0.13).
 #
 # Usage:
 #   tool/build_wasm.sh

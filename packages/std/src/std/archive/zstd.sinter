@@ -1,171 +1,89 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sinter contributors
 
-// Zstandard: compression through a runtime-loaded `libzstd`, decompression
-// through `std.binary`'s in-tree decoder. When libzstd is absent,
-// `zstdAvailable` is false and compression throws `E_NOT_IMPLEMENTED`.
-// Library loading goes through `std.dl`; this module contains no direct
-// dynamic loader calls.
+// Zstandard using the vendored single-file implementation in
+// `archive/vendor/zstd`. `src/sinter/src/main.sinter` compiles `zstd.c` into
+// the target whenever this module is used; there is no `libzstd.so` probing
+// and no runtime loader.
 module std.archive.zstd
 
 import std
-import std.binary
-import std.dl
 
 embed C {
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "zstd.h"
 
-    /* Provided by std.dl (non-static C entry points). */
-    extern void* sinter_dl_open(sinter_string path);
-    extern void* sinter_dl_sym(void* handle, sinter_string name);
-    extern int sinter_dl_close(void* handle);
+    int64_t sinter_zstd_available(void) { return 1; }
 
-    static sinter_string sinter_zstd_name(const char* s) {
-        size_t n = strlen(s);
-        return sinter_string_from_literal(s, (int64_t)n);
-    }
-
-    static void* sinter_zstd_load(void) {
-        const char* names[] = {
-#ifdef _WIN32
-            "zstd.dll", "libzstd.dll"
-#else
-            "libzstd.so.1", "libzstd.so", "libzstd.1.dylib", "libzstd.dylib"
-#endif
-        };
-        int count = (int)(sizeof(names) / sizeof(names[0]));
-        for (int i = 0; i < count; ++i) {
-            void* h = sinter_dl_open(sinter_zstd_name(names[i]));
-            if (h) return h;
-        }
-        return NULL;
-    }
-
-    static void* sinter_zstd_sym(void* m, const char* n) {
-        return sinter_dl_sym(m, sinter_zstd_name(n));
-    }
-
-    static void sinter_zstd_close(void* m) {
-        if (m) sinter_dl_close(m);
-    }
-
-    typedef size_t (*sinter_zstd_bound_fn)(size_t);
-    typedef size_t (*sinter_zstd_compress_fn)(void*, size_t, const void*, size_t, int);
-    typedef size_t (*sinter_zstd_decompress_fn)(void*, size_t, const void*, size_t);
-    typedef unsigned long long (*sinter_zstd_frame_size_fn)(const void*, size_t);
-    typedef unsigned (*sinter_zstd_is_error_fn)(size_t);
-
-    int64_t sinter_zstd_available(void) {
-        void* m = sinter_zstd_load();
-        if (!m) return 0;
-        sinter_zstd_close(m);
-        return 1;
-    }
-
-    sinter_bytes sinter_zstd_decompress(sinter_bytes data) {
-        void* m = sinter_zstd_load();
-        if (!m) return sinter_bytes_new(0);
-        union { void* p; sinter_zstd_decompress_fn f; } u0;
-        union { void* p; sinter_zstd_frame_size_fn f; } u1;
-        union { void* p; sinter_zstd_is_error_fn f; } u2;
-        u0.p = sinter_zstd_sym(m, "ZSTD_decompress");
-        u1.p = sinter_zstd_sym(m, "ZSTD_getFrameContentSize");
-        u2.p = sinter_zstd_sym(m, "ZSTD_isError");
-        sinter_zstd_decompress_fn decompress = u0.f;
-        sinter_zstd_frame_size_fn frame_size = u1.f;
-        sinter_zstd_is_error_fn is_error = u2.f;
-        if (!decompress) {
-            sinter_zstd_close(m);
-            return sinter_bytes_new(0);
-        }
-        size_t cap = 0;
-        if (frame_size) cap = (size_t)frame_size(data.data, (size_t)data.len);
-        if (cap == 0 || cap > ((size_t)1 << 40)) cap = (size_t)data.len * 64 + 1024;
-        if (cap < 4096) cap = 4096;
-        char* out = (char*)malloc(cap);
-        if (!out) {
-            sinter_zstd_close(m);
-            return sinter_bytes_new(0);
-        }
-        size_t n = decompress(out, cap, data.data, (size_t)data.len);
-        if (is_error && is_error(n)) n = (size_t)-1;
-        sinter_bytes r = (n == (size_t)-1) ? sinter_bytes_new(0) : sinter_bytes_from_data((const uint8_t*)out, n);
-        free(out);
-        sinter_zstd_close(m);
-        return r;
+    int64_t sinter_zstd_compress_bound(sinter_bytes data) {
+        size_t b = ZSTD_compressBound((size_t)data.len);
+        if (ZSTD_isError(b)) return -1;
+        if (b > (size_t)INT64_MAX) return -1;
+        return (int64_t)b;
     }
 
     sinter_bytes sinter_zstd_compress(sinter_bytes data, int64_t level) {
-        void* m = sinter_zstd_load();
-        if (!m) return sinter_bytes_new(0);
-        union { void* p; sinter_zstd_bound_fn f; } u0;
-        union { void* p; sinter_zstd_compress_fn f; } u1;
-        u0.p = sinter_zstd_sym(m, "ZSTD_compressBound");
-        u1.p = sinter_zstd_sym(m, "ZSTD_compress");
-        sinter_zstd_bound_fn bound = u0.f;
-        sinter_zstd_compress_fn compress = u1.f;
-        if (!bound || !compress) {
-            sinter_zstd_close(m);
-            return sinter_bytes_new(0);
-        }
-        size_t cap = bound((size_t)data.len);
+        size_t cap = ZSTD_compressBound((size_t)data.len);
+        if (ZSTD_isError(cap)) return sinter_bytes_new(0);
         char* out = (char*)malloc(cap > 0 ? cap : 1);
-        if (!out) {
-            sinter_zstd_close(m);
+        if (!out) return sinter_bytes_new(0);
+        size_t n = ZSTD_compress(out, cap, data.data, (size_t)data.len, (int)level);
+        if (ZSTD_isError(n)) {
+            free(out);
             return sinter_bytes_new(0);
         }
-        size_t n = compress(out, cap, data.data, (size_t)data.len, (int)level);
-        if (n >= ((size_t)1 << 63)) n = 0;
         sinter_bytes r = sinter_bytes_from_data((const uint8_t*)out, n);
         free(out);
-        sinter_zstd_close(m);
         return r;
     }
 
-    /* Bridge to std.binary's ByteArray for the in-tree fallback decoder. */
-    uint8_t* sinter_zstd_dup(sinter_bytes b) {
-        if (b.len == 0) return NULL;
-        uint8_t* p = (uint8_t*)malloc((size_t)b.len);
-        if (!p) return NULL;
-        memcpy(p, b.data, (size_t)b.len);
-        return p;
+    /* Declared decompressed size, or -1 for an invalid/unknown frame. */
+    int64_t sinter_zstd_frame_size(sinter_bytes data) {
+        unsigned long long n = ZSTD_getFrameContentSize(data.data, (size_t)data.len);
+        if (n == ZSTD_CONTENTSIZE_ERROR || n == ZSTD_CONTENTSIZE_UNKNOWN) return -1;
+        if (n > (unsigned long long)INT64_MAX) return -1;
+        return (int64_t)n;
     }
 
-    sinter_bytes sinter_zstd_from_ba(uint8_t* p, int64_t n) {
-        if (!p || n <= 0) return sinter_bytes_new(0);
-        return sinter_bytes_from_data(p, (size_t)n);
+    sinter_bytes sinter_zstd_decompress(sinter_bytes data) {
+        int64_t expected = sinter_zstd_frame_size(data);
+        if (expected < 0) return sinter_bytes_new(0);
+        char* out = (char*)malloc(expected > 0 ? (size_t)expected : 1);
+        if (!out) return sinter_bytes_new(0);
+        size_t n = ZSTD_decompress(out, (size_t)expected, data.data, (size_t)data.len);
+        if (ZSTD_isError(n)) {
+            free(out);
+            return sinter_bytes_new(0);
+        }
+        sinter_bytes r = sinter_bytes_from_data((const uint8_t*)out, n);
+        free(out);
+        return r;
     }
 }
 
 bind C fun sinter_zstd_available(): i64
+bind C fun sinter_zstd_compress_bound(data: bytes): i64
 bind C fun sinter_zstd_compress(data: bytes, level: i64): bytes
+bind C fun sinter_zstd_frame_size(data: bytes): i64
 bind C fun sinter_zstd_decompress(data: bytes): bytes
-bind C fun sinter_zstd_dup(data: bytes): *u8
-bind C fun sinter_zstd_from_ba(p: *u8, n: i64): bytes
 
 pub fun zstdAvailable(): bool => sinter_zstd_available() != 0
 
 /// Compress with a zstd level (default 3).
-pub fun zstdCompress(data: bytes, level: i64): bytes {
-    if !zstdAvailable() { throw "error[E_NOT_IMPLEMENTED]: libzstd not available" }
+pub fun zstdCompress(data: bytes, level: i64 = 3): bytes {
+    if sinter_zstd_compress_bound(data) < 0 { throw "error[E_ZSTD]: input too large" }
     val out = sinter_zstd_compress(data, level)
-    if out.len == 0 && data.len > 0 { throw "error[E_ZSTD]: compression failed" }
+    if out.len == 0 { throw "error[E_ZSTD]: compression failed" }
     ret out
 }
 
-/// Decompress a zstd frame. Uses libzstd when loaded, otherwise the in-tree
-/// decoder (`std.binary.unzstd`), which supports a smaller frame subset.
+/// Decompress a zstd frame. Unknown/truncated frames throw `E_ZSTD`.
 pub fun zstdDecompress(data: bytes): bytes {
-    if !zstdAvailable() {
-        val ba = ByteArray(sinter_zstd_dup(data), data.len, true)
-        val un = unzstd(ba)
-        val out = sinter_zstd_from_ba(un.data, un.size)
-        if out.len == 0 && data.len > 0 { throw "error[E_ZSTD]: decompression failed" }
-        ret out
-    }
+    val expected = sinter_zstd_frame_size(data)
+    if expected < 0 { throw "error[E_ZSTD]: invalid or unsupported frame" }
     val out = sinter_zstd_decompress(data)
-    if out.len == 0 && data.len > 0 { throw "error[E_ZSTD]: decompression failed" }
+    if out.len != expected { throw "error[E_ZSTD]: decompression failed" }
     ret out
 }

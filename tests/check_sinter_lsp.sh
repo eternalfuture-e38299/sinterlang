@@ -77,7 +77,7 @@ def pos(uri, line, char):
 c = Client()
 caps = c.request("initialize", {"processId": None, "rootUri": None, "capabilities": {}})
 assert caps["capabilities"]["documentSymbolProvider"] is True
-assert caps.get("serverInfo", {}).get("version") == "1.2.0", caps.get("serverInfo")
+assert caps.get("serverInfo", {}).get("version") == "1.3.0", caps.get("serverInfo")
 uri = "file:///tmp/sinter-lsp-test.sinter"
 good = "module demo\n\nfun add(a: i64, b: i64): i64 {\n    ret a + b\n}\n"
 assert open_doc(c, uri, good)["params"]["diagnostics"] == []

@@ -1415,16 +1415,14 @@ fun printLink(): i64 {
             i = i + 1
         }
     }
-    // Mirror writeCMake(): crypto and lz4 are archives, never shared objects.
+    // Mirror writeCMake(): crypto is an archive, never a shared object.
     val gd = genDir(root)
     val srcs = generatedSources(gd)
     var hasCrypto = false
-    var hasLz4 = false
     i = 0
     while i < srcs.size() {
         val b = baseOfPath(srcs.get(i))
         if b == "sinter_std_crypto_pki.c" { hasCrypto = true }
-        if b == "sinter_std_archive_lz4.c" { hasLz4 = true }
         i = i + 1
     }
     if hasCrypto {
@@ -1432,11 +1430,6 @@ fun printLink(): i64 {
         entries.add("-lmbedtls")
         entries.add("-lmbedx509")
         entries.add("-lmbedcrypto")
-        entries.add("-Wl,-Bdynamic")
-    }
-    if hasLz4 {
-        entries.add("-Wl,-Bstatic")
-        entries.add("-llz4")
         entries.add("-Wl,-Bdynamic")
     }
     var line = "cc -o " + joinPath(buildDir(root), artifactName(m.name))
@@ -2216,36 +2209,6 @@ fun androidStdLinkText(name: str, srcs: List<str>): str {
     ret "if(ANDROID)\n    target_link_libraries(" + name + " PRIVATE" + libs + ")\nendif()\n"
 }
 
-/// Static link settings for the optional `std.archive.lz4` module.
-fun lz4LinkText(name: str, srcs: List<str>): str {
-    if !generatedSourceActive(srcs, "sinter_std_archive_lz4.c") { ret "" }
-    val headers = List<str>()
-    headers.add("/usr/include/lz4.h")
-    headers.add("/usr/local/include/lz4.h")
-    val header = firstExistingPath(headers)
-    if header.length() == 0 { ret "" }
-    val dirs = List<str>()
-    dirs.add("/usr/lib/x86_64-linux-gnu")
-    dirs.add("/usr/lib")
-    dirs.add("/usr/lib64")
-    dirs.add("/usr/local/lib")
-    var di: i64 = 0
-    while di < dirs.size() {
-        val d = dirs.get(di)
-        if std.file.exists(joinPath(d, "liblz4.a")) {
-            var out = "target_compile_definitions(" + name + " PRIVATE SINTER_LZ4_STATIC=1)\n"
-            if header != "/usr/include/lz4.h" {
-                out = out + "target_include_directories(" + name + " PRIVATE \"" + parentDir(header) + "\")\n"
-            }
-            out = out + "target_link_directories(" + name + " PRIVATE \"" + d + "\")\n"
-            out = out + "target_link_libraries(" + name + " PRIVATE -Wl,-Bstatic lz4 -Wl,-Bdynamic)\n"
-            ret out
-        }
-        di = di + 1
-    }
-    ret ""
-}
-
 /// Vendored header-only dependencies live inside the std package, next to the
 /// feature that uses them:
 ///   packages/std/src/std/audio/{miniaudio.h,miniaudio_impl.c}
@@ -2325,6 +2288,29 @@ fun vendorLinkText(name: str, srcs: List<str>, incs: List<str>, root: str): str 
     ret out
 }
 
+/// Vendored archive codecs live in `archive/vendor`. They are ordinary C
+/// translation units, never shared objects or runtime-loaded libraries.
+fun archiveVendorLinkText(name: str, srcs: List<str>, incs: List<str>, root: str): str {
+    val lz4 = vendorSourceActive(srcs, "sinter_std_archive_lz4.c")
+    val zstd = vendorSourceActive(srcs, "sinter_std_archive_zstd.c")
+    if !lz4 && !zstd { ret "" }
+    val ad = findVendorDir(incs, root, "archive", "vendor/lz4/lz4.h")
+    if ad.length() == 0 {
+        ret "message(FATAL_ERROR \"std.archive: vendored lz4/zstd sources not found in the std package\")\n"
+    }
+    var out = ""
+    if lz4 {
+        out = out + "target_include_directories(" + name + " PRIVATE \"" + ad + "/vendor/lz4\")\n"
+        out = out + "target_sources(" + name + " PRIVATE \"" + ad + "/vendor/lz4/lz4.c\")\n"
+        out = out + "target_sources(" + name + " PRIVATE \"" + ad + "/vendor/lz4/lz4hc.c\")\n"
+    }
+    if zstd {
+        out = out + "target_include_directories(" + name + " PRIVATE \"" + ad + "/vendor/zstd\")\n"
+        out = out + "target_sources(" + name + " PRIVATE \"" + ad + "/vendor/zstd/zstd.c\")\n"
+    }
+    ret out
+}
+
 fun writeCMake(bd: str, name: str, srcs: List<str>, stdName: str, opt: str, m: Manifest, root: str, sinterlibs: List<str>, incs: List<str>): void {
     var cm = "cmake_minimum_required(VERSION 3.20)\n"
     cm = cm + "project(" + name + " VERSION " + m.version + " LANGUAGES C)\n"
@@ -2352,7 +2338,7 @@ fun writeCMake(bd: str, name: str, srcs: List<str>, stdName: str, opt: str, m: M
     cm = cm + ")\n"
 
     cm = cm + cryptoLinkText(name, srcs)
-    cm = cm + lz4LinkText(name, srcs)
+    cm = cm + archiveVendorLinkText(name, srcs, incs, root)
     cm = cm + vendorLinkText(name, srcs, incs, root)
     cm = cm + androidStdLinkText(name, srcs)
     cm = cm + sinterlibLinkText(name, sinterlibs)
@@ -2604,7 +2590,8 @@ fun emitCMake(outDir: str, stdName: str, opt: str, incs: List<str>): i64 {
         cm = cm + "add_executable(" + m.name + " " + "$" + "{SINTER_GENERATED_SOURCES})\n"
     }
     cm = cm + cryptoLinkText(m.name, srcs)
-    cm = cm + lz4LinkText(m.name, srcs)
+    cm = cm + archiveVendorLinkText(m.name, srcs, incs, root)
+    cm = cm + vendorLinkText(m.name, srcs, incs, root)
     cm = cm + androidStdLinkText(m.name, srcs)
     cm = cm + linkSpecText(m.name, m.subdirs, m.libs, m.includes, m.defs, m.options, root, d, "link")
     var ei: i64 = 0

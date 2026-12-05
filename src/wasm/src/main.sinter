@@ -52,5 +52,6 @@ fun main(argc: i32, argv: **u8): i32 {
         ret 1
     }
     // -O 2 mirrors the default `sinter build` optimization used by the site.
-    ret compiler.emitDir(entry, outDir, incs, "", "", 2, false) as i32
+    // No manifest is involved, so an empty feature list keeps the full prelude.
+    ret compiler.emitDir(entry, outDir, incs, "", "", 2, false, List<str>()) as i32
 }

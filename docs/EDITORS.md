@@ -58,6 +58,6 @@ Helix 中 `gd` 跳转定义、`space+k` 显示 hover、`space+r` 引用、
 ## 验证
 
 ```sh
-"$BIN/sinter-lsp" --version   # 1.2.0
+"$BIN/sinter-lsp" --version   # 1.3.0
 sh tests/check_sinter_lsp.sh "$BIN"
 ```

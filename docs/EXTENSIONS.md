@@ -36,6 +36,7 @@
 | 内建 `bytes` 二进制类型 | 同上（`bytes`、`bytes_bad`）；`shared_abi` 覆盖 C ABI 往返 |
 | std.audio | `std/audio` 正例/边界/预期错误、`std/audio_mini`、`std/audio_disabled`；feature `audio[_mini|_full]`，miniaudio 静态编入 |
 | std.image | `std/image` 正例/边界/预期错误、`std/image_disabled`；feature `image`，stb 五件套静态编入 |
+| std.archive | `std/archive` 正例/边界/预期错误；LZ4 1.10.0 (`lz4.c`+`lz4hc.c`) 与 Zstandard 1.5.7 单文件源码内置，无 `.so`/系统 `.a` |
 | `Image` / `Pcm` ABI | `std.core.media`；`shared_abi_media` 直接导出标准视图，C 侧读取字段并双重 `_del` |
 | std.simd | `std/simd`、`std/simd_boundary`、`std/simd_unavailable`（`E_SIMD_UNAVAILABLE`） |
 | std.sys.uring | `std/uring`、`std/uring_boundary`、`std/uring_unavailable`（`E_URING_UNAVAILABLE`） |
@@ -117,16 +118,20 @@
 - `std.dl`：`dlopen` / `dlsym` / `dlclose`、`RTLD_*` 标志、带版本符号
   (`dlSymVersion`) 与可热重载的 `Plugin`；失败抛 `E_DL_OPEN` / `E_DL_SYMBOL` /
   `E_DL_VERSION` / `E_DL_RELOAD`。它是 std 中唯一允许运行时加载动态库的模块；
-  `std.archive.zstd` / `std.net.tls` 的库加载也复用它。
+  `std.net.tls` 的库加载也复用它。
 - `std.crypto.pki`：RSA / ECDSA 密钥生成、SHA-256 签名与验签、X.509 解析与
   （链 + 主机名 + 有效期）校验，后端为**静态链接的 mbedTLS 3.x**，
   `pkiBackend()` 返回 `"mbedtls"`。构建前端只在项目 import 该模块时加入
   `-Wl,-Bstatic mbedtls mbedx509 mbedcrypto`，未使用 crypto 的工程不受影响。
   私钥/签名使用 PEM / 原始签名字节，证书解析返回 subject/issuer/serial/有效期；
   非法密钥或证书抛 `error[E_PKI]`。
-- `std.archive.lz4`：仅在系统存在 `liblz4.a` 时静态链接并定义
-  `SINTER_LZ4_STATIC`；否则 `lz4Available()` 为编译期 false 并抛
-  `error[E_NOT_IMPLEMENTED]`。模块内不再直接使用 `dlopen` / `LoadLibrary`。
+- `std.archive.lz4` / `std.archive.zstd`：与音频/图像相同的内置源码集成。
+  LZ4 1.10.0（`lz4.c`、`lz4hc.c`）和 Zstandard 1.5.7 单文件实现位于
+  `std/archive/vendor/`，构建前端仅在模块被 import 时把对应 `.c` 加入目标，
+  不查找系统 `.a`、不加载 `.so`。`lz4Available()` / `zstdAvailable()` 为 true，
+  提供 `lz4Compress` / `lz4CompressHC` / `lz4Decompress` 与
+  `zstdCompress` / `zstdDecompress`，输入输出均为 `bytes`；损坏或截断数据抛
+  `error[E_LZ4]` / `error[E_ZSTD]`。
 - `std.simd`：`i32` / `f32` 的 4/8 车道 `vector_size` 实现，运行时按
   SSE2 / AVX2 / NEON / scalar 分发；`cpuSupportsSse2` / `cpuSupportsAvx2` /
   `cpuSupportsNeon` 等能力查询。`@simd_require("avx2")` 在构建期校验目标架构
@@ -749,6 +754,8 @@ RGBA/stride、缩放、PNG/JPG/BMP/TGA 回读、TrueType 字形、矩形图集�
 `image/boundary/`、`image/expected_error/` 与 `image_disabled/` 覆盖。
 两个 disabled 用例在 `features = []` 下断言生成 C 与 CMake 不引用
 `sinter_audio_*` / `sinter_image_*`、`miniaudio_impl.c` / `stb_impl.c`。
+`std/archive/` 与 `archive/boundary/` 用含 `0x00`/`0xFF` 的二进制夹具验证
+LZ4、LZ4HC 与 Zstandard 往返，并覆盖空缓冲与截断帧的 `E_LZ4` / `E_ZSTD`。
 `shared_abi/` 另外验证本地 `Image` / `Pcm` 镜像的字段布局与双重 `_del`；
 `shared_abi_media/` 直接从 `std.core.media` 导出 `Image` / `Pcm`，生成的
 `.sinterlib` 自动带上 `import std.core.media`，C 客户端读取字段、调用方法、

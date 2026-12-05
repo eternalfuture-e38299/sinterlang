@@ -21,4 +21,34 @@ fun main(): void {
     println(tarExtract(tarBuild(names, contents, 0), "a.txt"))
     if lz4Available() { println(lz4Decompress(lz4Compress("x".toBytes())).toString("utf8") == "x") } else { println(true) }
     if zstdAvailable() { println(zstdDecompress(zstdCompress("x".toBytes(), 3)).toString("utf8") == "x") } else { println(true) }
+    mainArchiveBinary()
+}
+
+fun binaryFixture(): bytes {
+    val b = bytes(5)
+    b.data[0] = 0 as u8
+    b.data[1] = 255 as u8
+    b.data[2] = 128 as u8
+    b.data[3] = 0 as u8
+    b.data[4] = 255 as u8
+    ret b
+}
+
+fun sameBinary(b: bytes): bool {
+    if b.len != 5 { ret false }
+    if b.data[0] != (0 as u8) { ret false }
+    if b.data[1] != (255 as u8) { ret false }
+    if b.data[2] != (128 as u8) { ret false }
+    if b.data[3] != (0 as u8) { ret false }
+    if b.data[4] != (255 as u8) { ret false }
+    ret true
+}
+
+fun mainArchiveBinary(): void {
+    val bin = binaryFixture()
+    println(sameBinary(lz4Decompress(lz4Compress(bin))))
+    println(sameBinary(lz4Decompress(lz4CompressHC(bin, 9))))
+    println(sameBinary(zstdDecompress(zstdCompress(bin, 3))))
+    println(lz4Compress(bin).len > 5)
+    println(zstdCompress(bin, 3).len > 5)
 }
