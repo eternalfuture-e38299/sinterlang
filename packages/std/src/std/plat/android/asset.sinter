@@ -1,0 +1,746 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Android APK assets and Storage Access Framework (SAF) documents.
+//
+// The host process owns the Android `Context`; native code cannot discover it.
+// Call `setContext(JavaVM*, jobject)` once from a JNI entry point, then use
+// `readAsset` / `listAssets` for APK assets and the `saf*` helpers for content
+// URIs.  On every non-Android target the module is present but reports
+// `error[E_ANDROID_UNSUPPORTED]` instead of pretending to have assets.
+//
+// Android asset reads intentionally have no stdio fallback: an APK asset is
+// only reachable through `AAssetManager`, so a missing asset is an
+// `error[E_ANDROID_ASSET]`, never an empty successful read.
+module std.plat.android.asset
+
+import std
+import std.list
+import std.string
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <errno.h>
+
+#ifdef __ANDROID__
+#include <jni.h>
+#include <android/asset_manager.h>
+#include <android/asset_manager_jni.h>
+#endif
+
+    static char sinter_android_asset_error[512];
+
+    static void sinter_android_asset_clear_error(void) {
+        sinter_android_asset_error[0] = '\0';
+    }
+
+    static void sinter_android_asset_errorf(const char* fmt, ...) {
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(sinter_android_asset_error, sizeof(sinter_android_asset_error), fmt, ap);
+        va_end(ap);
+    }
+
+    static sinter_string sinter_android_asset_error_text(void) {
+        return sinter_string_from_cstr(sinter_android_asset_error);
+    }
+
+#ifdef __ANDROID__
+    static JavaVM* sinter_android_vm = NULL;
+    static jobject sinter_android_context = NULL;
+    static AAssetManager* sinter_android_manager = NULL;
+
+    static JNIEnv* sinter_android_get_env(int* attached) {
+        JNIEnv* env = NULL;
+        if (attached) *attached = 0;
+        if (!sinter_android_vm) {
+            sinter_android_asset_errorf("error[E_ANDROID_UNSUPPORTED]: no JavaVM; call setContext(JavaVM*, jobject) from JNI");
+            return NULL;
+        }
+        jint rc = (*sinter_android_vm)->GetEnv(sinter_android_vm, (void**)&env, JNI_VERSION_1_6);
+        if (rc == JNI_EDETACHED) {
+            if ((*sinter_android_vm)->AttachCurrentThreadAsDaemon(sinter_android_vm, (JNIEnv**)&env, NULL) != JNI_OK) {
+                env = NULL;
+            } else if (attached) {
+                *attached = 1;
+            }
+        }
+        if (!env) {
+            sinter_android_asset_errorf("error[E_ANDROID_UNSUPPORTED]: unable to attach the current thread to the JavaVM");
+        }
+        return env;
+    }
+
+    static void sinter_android_release_env(int attached) {
+        if (attached && sinter_android_vm) {
+            (*sinter_android_vm)->DetachCurrentThread(sinter_android_vm);
+        }
+    }
+
+    static void sinter_android_clear_exception(JNIEnv* env, const char* what) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: %s (Java exception)", what);
+        }
+    }
+
+    static jobject sinter_android_content_resolver(JNIEnv* env, jobject context) {
+        jclass cls = (*env)->GetObjectClass(env, context);
+        if (!cls) return NULL;
+        jmethodID mid = (*env)->GetMethodID(env, cls, "getContentResolver",
+                                            "()Landroid/content/ContentResolver;");
+        jobject resolver = mid ? (*env)->CallObjectMethod(env, context, mid) : NULL;
+        (*env)->DeleteLocalRef(env, cls);
+        if (!resolver) sinter_android_clear_exception(env, "Context.getContentResolver failed");
+        return resolver;
+    }
+
+    static jobject sinter_android_uri(JNIEnv* env, sinter_string uri) {
+        jclass cls = (*env)->FindClass(env, "android/net/Uri");
+        if (!cls) { sinter_android_clear_exception(env, "android.net.Uri not found"); return NULL; }
+        jmethodID mid = (*env)->GetStaticMethodID(env, cls, "parse",
+                                                  "(Ljava/lang/String;)Landroid/net/Uri;");
+        if (!mid) { (*env)->DeleteLocalRef(env, cls); sinter_android_clear_exception(env, "Uri.parse not found"); return NULL; }
+        char* text = (char*)malloc((size_t)uri.len + 1);
+        if (!text) { (*env)->DeleteLocalRef(env, cls); sinter_android_asset_errorf("error[E_ANDROID_ASSET]: out of memory"); return NULL; }
+        if (uri.len > 0) memcpy(text, uri.data, (size_t)uri.len);
+        text[uri.len] = '\0';
+        jstring js = (*env)->NewStringUTF(env, text);
+        free(text);
+        jobject obj = js ? (*env)->CallStaticObjectMethod(env, cls, mid, js) : NULL;
+        if (js) (*env)->DeleteLocalRef(env, js);
+        (*env)->DeleteLocalRef(env, cls);
+        if (!obj) sinter_android_clear_exception(env, "Uri.parse failed");
+        return obj;
+    }
+
+    static sinter_string sinter_android_jstring(JNIEnv* env, jstring js) {
+        if (!js) return sinter_string_from_literal("", 0);
+        const char* utf = (*env)->GetStringUTFChars(env, js, NULL);
+        if (!utf) return sinter_string_from_literal("", 0);
+        sinter_string out = sinter_string_from_cstr(utf);
+        (*env)->ReleaseStringUTFChars(env, js, utf);
+        return out;
+    }
+#endif /* __ANDROID__ */
+
+    int64_t sinter_android_asset_set_context(void* vm, void* context) {
+#ifdef __ANDROID__
+        sinter_android_asset_clear_error();
+        if (!vm || !context) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: setContext requires a non-null JavaVM and Context");
+            return 0;
+        }
+        int attached = 0;
+        JNIEnv* env = sinter_android_get_env(&attached);
+        if (!env) return 0;
+        AAssetManager* manager = AAssetManager_fromJava(env, (jobject)context);
+        if (!manager) {
+            sinter_android_clear_exception(env, "AAssetManager_fromJava failed");
+            if (sinter_android_asset_error[0] == '\0') {
+                sinter_android_asset_errorf("error[E_ANDROID_ASSET]: AAssetManager is unavailable for this Context");
+            }
+            sinter_android_release_env(attached);
+            return 0;
+        }
+        jobject global = (*env)->NewGlobalRef(env, (jobject)context);
+        if (!global) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: NewGlobalRef(Context) failed");
+            sinter_android_release_env(attached);
+            return 0;
+        }
+        if (sinter_android_context) (*env)->DeleteGlobalRef(env, sinter_android_context);
+        sinter_android_vm = (JavaVM*)vm;
+        sinter_android_context = global;
+        sinter_android_manager = manager;
+        sinter_android_release_env(attached);
+        return 1;
+#else
+        (void)vm;
+        (void)context;
+        sinter_android_asset_errorf("error[E_ANDROID_UNSUPPORTED]: std.plat.android.asset requires an Android target and a JNI Context; this build is not Android");
+        return 0;
+#endif
+    }
+
+    int64_t sinter_android_asset_has_context(void) {
+#ifdef __ANDROID__
+        return sinter_android_manager ? 1 : 0;
+#else
+        return 0;
+#endif
+    }
+
+    sinter_string sinter_android_asset_backend(void) {
+#ifdef __ANDROID__
+        if (sinter_android_manager) return sinter_string_from_cstr("aasset");
+        return sinter_string_from_cstr("android-no-context");
+#else
+        return sinter_string_from_cstr("unavailable");
+#endif
+    }
+
+    sinter_bytes sinter_android_asset_read(sinter_string name) {
+#ifdef __ANDROID__
+        sinter_android_asset_clear_error();
+        if (!sinter_android_manager) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: no Context; call setContext(JavaVM*, jobject) first");
+            return sinter_bytes_new(0);
+        }
+        char* path = (char*)malloc((size_t)name.len + 1);
+        if (!path) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: out of memory");
+            return sinter_bytes_new(0);
+        }
+        if (name.len > 0) memcpy(path, name.data, (size_t)name.len);
+        path[name.len] = '\0';
+        AAsset* asset = AAssetManager_open(sinter_android_manager, path, AASSET_MODE_STREAMING);
+        if (!asset) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: asset not found: %s", path);
+            free(path);
+            return sinter_bytes_new(0);
+        }
+        free(path);
+        off64_t length = AAsset_getLength64(asset);
+        if (length < 0 || length > (off64_t)INT64_MAX) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: invalid asset length");
+            AAsset_close(asset);
+            return sinter_bytes_new(0);
+        }
+        uint8_t* buf = (uint8_t*)malloc((size_t)(length > 0 ? length : 1));
+        if (!buf) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: out of memory for %lld-byte asset", (long long)length);
+            AAsset_close(asset);
+            return sinter_bytes_new(0);
+        }
+        int64_t total = 0;
+        while (total < (int64_t)length) {
+            int got = AAsset_read(asset, buf + total, (size_t)((int64_t)length - total));
+            if (got < 0) {
+                if (errno == EINTR) continue;
+                sinter_android_asset_errorf("error[E_ANDROID_ASSET]: AAsset_read failed: %s", strerror(errno));
+                free(buf);
+                AAsset_close(asset);
+                return sinter_bytes_new(0);
+            }
+            if (got == 0) break;
+            total += got;
+        }
+        AAsset_close(asset);
+        if (total != (int64_t)length) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: truncated asset read (%lld of %lld bytes)",
+                                        (long long)total, (long long)length);
+            free(buf);
+            return sinter_bytes_new(0);
+        }
+        sinter_bytes out = sinter_bytes_from_data(buf, (size_t)length);
+        free(buf);
+        return out;
+#else
+        (void)name;
+        sinter_android_asset_errorf("error[E_ANDROID_UNSUPPORTED]: APK assets require an Android target; this build is not Android");
+        return sinter_bytes_new(0);
+#endif
+    }
+
+    /* Newline-separated asset names (relative to the asset root). */
+    sinter_string sinter_android_asset_list(sinter_string prefix) {
+#ifdef __ANDROID__
+        sinter_android_asset_clear_error();
+        if (!sinter_android_manager) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: no Context; call setContext(JavaVM*, jobject) first");
+            return sinter_string_from_literal("", 0);
+        }
+        char pbuf[1024];
+        int64_t plen = prefix.len;
+        if (plen >= (int64_t)sizeof(pbuf)) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: asset prefix is too long");
+            return sinter_string_from_literal("", 0);
+        }
+        if (plen > 0) memcpy(pbuf, prefix.data, (size_t)plen);
+        pbuf[plen] = '\0';
+
+        char dirbuf[1024];
+        const char* dirpath = "";
+        if (plen > 0) {
+            AAssetDir* probe = AAssetManager_openDir(sinter_android_manager, pbuf);
+            if (probe) {
+                AAssetDir_close(probe);
+                dirpath = pbuf;
+            } else {
+                const char* slash = strrchr(pbuf, '/');
+                if (slash) {
+                    size_t n = (size_t)(slash - pbuf);
+                    if (n >= sizeof(dirbuf)) n = sizeof(dirbuf) - 1;
+                    memcpy(dirbuf, pbuf, n);
+                    dirbuf[n] = '\0';
+                    dirpath = dirbuf;
+                }
+            }
+        }
+        AAssetDir* dir = AAssetManager_openDir(sinter_android_manager, dirpath);
+        if (!dir) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: cannot list asset directory '%s'", dirpath);
+            return sinter_string_from_literal("", 0);
+        }
+        size_t cap = 1024;
+        size_t used = 0;
+        char* out = (char*)malloc(cap);
+        if (!out) {
+            AAssetDir_close(dir);
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: out of memory");
+            return sinter_string_from_literal("", 0);
+        }
+        const char* entry;
+        while ((entry = AAssetDir_getNextFileName(dir)) != NULL) {
+            char full[2048];
+            int n;
+            if (dirpath[0] != '\0') n = snprintf(full, sizeof(full), "%s/%s", dirpath, entry);
+            else n = snprintf(full, sizeof(full), "%s", entry);
+            if (n < 0) continue;
+            if ((size_t)n >= sizeof(full)) continue;
+            if (plen > 0 && strncmp(full, pbuf, (size_t)plen) != 0) continue;
+            size_t need = used + (size_t)n + 2;
+            if (need > cap) {
+                while (cap < need) cap *= 2;
+                char* grown = (char*)realloc(out, cap);
+                if (!grown) break;
+                out = grown;
+            }
+            if (used > 0) out[used++] = '\n';
+            memcpy(out + used, full, (size_t)n);
+            used += (size_t)n;
+        }
+        AAssetDir_close(dir);
+        sinter_string result = sinter_string_from_buf(out, (int64_t)used);
+        free(out);
+        return result;
+#else
+        (void)prefix;
+        sinter_android_asset_errorf("error[E_ANDROID_UNSUPPORTED]: APK asset listing requires an Android target; this build is not Android");
+        return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    sinter_string sinter_android_asset_last_error(void) {
+        return sinter_android_asset_error_text();
+    }
+
+    int64_t sinter_android_saf_read(sinter_string uri, sinter_bytes* out) {
+#ifdef __ANDROID__
+        sinter_android_asset_clear_error();
+        if (out) out->data = NULL, out->len = 0;
+        if (!sinter_android_context) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: no Context; call setContext(JavaVM*, jobject) first");
+            return 0;
+        }
+        int attached = 0;
+        JNIEnv* env = sinter_android_get_env(&attached);
+        if (!env) return 0;
+        jobject resolver = sinter_android_content_resolver(env, sinter_android_context);
+        jobject uri_obj = sinter_android_uri(env, uri);
+        if (!resolver || !uri_obj) {
+            if (resolver) (*env)->DeleteLocalRef(env, resolver);
+            if (uri_obj) (*env)->DeleteLocalRef(env, uri_obj);
+            sinter_android_release_env(attached);
+            return 0;
+        }
+        jclass rc = (*env)->GetObjectClass(env, resolver);
+        jmethodID open = (*env)->GetMethodID(env, rc, "openInputStream",
+                                             "(Landroid/net/Uri;)Ljava/io/InputStream;");
+        jobject stream = open ? (*env)->CallObjectMethod(env, resolver, open, uri_obj) : NULL;
+        (*env)->DeleteLocalRef(env, rc);
+        if (!stream) {
+            sinter_android_clear_exception(env, "ContentResolver.openInputStream failed");
+            (*env)->DeleteLocalRef(env, resolver);
+            (*env)->DeleteLocalRef(env, uri_obj);
+            sinter_android_release_env(attached);
+            return 0;
+        }
+        jclass sc = (*env)->GetObjectClass(env, stream);
+        jmethodID read = (*env)->GetMethodID(env, sc, "read", "([B)I");
+        jmethodID close = (*env)->GetMethodID(env, sc, "close", "()V");
+        jbyteArray chunk = (*env)->NewByteArray(env, 8192);
+        size_t cap = 8192, used = 0;
+        uint8_t* buf = (uint8_t*)malloc(cap);
+        int ok = (read && chunk && buf) ? 1 : 0;
+        if (!ok) sinter_android_asset_errorf("error[E_ANDROID_ASSET]: cannot allocate SAF read buffer");
+        while (ok) {
+            jint got = (*env)->CallIntMethod(env, stream, read, chunk);
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+                sinter_android_asset_errorf("error[E_ANDROID_ASSET]: InputStream.read failed for %.*s",
+                                            (int)uri.len, uri.data ? uri.data : "");
+                ok = 0;
+                break;
+            }
+            if (got <= 0) break;
+            if (used + (size_t)got > cap) {
+                while (cap < used + (size_t)got) cap *= 2;
+                uint8_t* grown = (uint8_t*)realloc(buf, cap);
+                if (!grown) { ok = 0; sinter_android_asset_errorf("error[E_ANDROID_ASSET]: out of memory while reading SAF document"); break; }
+                buf = grown;
+            }
+            (*env)->GetByteArrayRegion(env, chunk, 0, got, (jbyte*)(buf + used));
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+                sinter_android_asset_errorf("error[E_ANDROID_ASSET]: cannot copy SAF document bytes");
+                ok = 0;
+                break;
+            }
+            used += (size_t)got;
+        }
+        if (close) (*env)->CallVoidMethod(env, stream, close);
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+        if (chunk) (*env)->DeleteLocalRef(env, chunk);
+        (*env)->DeleteLocalRef(env, sc);
+        (*env)->DeleteLocalRef(env, stream);
+        (*env)->DeleteLocalRef(env, resolver);
+        (*env)->DeleteLocalRef(env, uri_obj);
+        sinter_android_release_env(attached);
+        if (ok && out) {
+            *out = sinter_bytes_from_data(buf, used);
+            free(buf);
+            return 1;
+        }
+        free(buf);
+        return 0;
+#else
+        (void)uri;
+        if (out) out->data = NULL, out->len = 0;
+        sinter_android_asset_errorf("error[E_ANDROID_UNSUPPORTED]: SAF documents require an Android target; this build is not Android");
+        return 0;
+#endif
+    }
+
+    int64_t sinter_android_saf_write(sinter_string uri, sinter_bytes data) {
+#ifdef __ANDROID__
+        sinter_android_asset_clear_error();
+        if (!sinter_android_context) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: no Context; call setContext(JavaVM*, jobject) first");
+            return 0;
+        }
+        int attached = 0;
+        JNIEnv* env = sinter_android_get_env(&attached);
+        if (!env) return 0;
+        jobject resolver = sinter_android_content_resolver(env, sinter_android_context);
+        jobject uri_obj = sinter_android_uri(env, uri);
+        if (!resolver || !uri_obj) {
+            if (resolver) (*env)->DeleteLocalRef(env, resolver);
+            if (uri_obj) (*env)->DeleteLocalRef(env, uri_obj);
+            sinter_android_release_env(attached);
+            return 0;
+        }
+        jclass rc = (*env)->GetObjectClass(env, resolver);
+        jmethodID open = (*env)->GetMethodID(env, rc, "openOutputStream",
+                                             "(Landroid/net/Uri;)Ljava/io/OutputStream;");
+        jobject stream = open ? (*env)->CallObjectMethod(env, resolver, open, uri_obj) : NULL;
+        (*env)->DeleteLocalRef(env, rc);
+        if (!stream) {
+            sinter_android_clear_exception(env, "ContentResolver.openOutputStream failed");
+            (*env)->DeleteLocalRef(env, resolver);
+            (*env)->DeleteLocalRef(env, uri_obj);
+            sinter_android_release_env(attached);
+            return 0;
+        }
+        jclass sc = (*env)->GetObjectClass(env, stream);
+        jmethodID write = (*env)->GetMethodID(env, sc, "write", "([BII)V");
+        jmethodID flush = (*env)->GetMethodID(env, sc, "flush", "()V");
+        jmethodID close = (*env)->GetMethodID(env, sc, "close", "()V");
+        jbyteArray chunk = (*env)->NewByteArray(env, 8192);
+        int ok = (write && chunk) ? 1 : 0;
+        if (!ok) sinter_android_asset_errorf("error[E_ANDROID_ASSET]: cannot allocate SAF write buffer");
+        int64_t off = 0;
+        while (ok && off < (int64_t)data.len) {
+            int take = (int)((data.len - off) > 8192 ? 8192 : (data.len - off));
+            (*env)->SetByteArrayRegion(env, chunk, 0, take, (const jbyte*)(data.data + off));
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+                sinter_android_asset_errorf("error[E_ANDROID_ASSET]: cannot copy SAF write bytes");
+                ok = 0;
+                break;
+            }
+            (*env)->CallVoidMethod(env, stream, write, chunk, 0, take);
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+                sinter_android_asset_errorf("error[E_ANDROID_ASSET]: OutputStream.write failed");
+                ok = 0;
+                break;
+            }
+            off += take;
+        }
+        if (ok && flush) (*env)->CallVoidMethod(env, stream, flush);
+        if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); ok = 0; }
+        if (close) (*env)->CallVoidMethod(env, stream, close);
+        if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); ok = 0; }
+        if (chunk) (*env)->DeleteLocalRef(env, chunk);
+        (*env)->DeleteLocalRef(env, sc);
+        (*env)->DeleteLocalRef(env, stream);
+        (*env)->DeleteLocalRef(env, resolver);
+        (*env)->DeleteLocalRef(env, uri_obj);
+        sinter_android_release_env(attached);
+        return ok ? 1 : 0;
+#else
+        (void)uri;
+        (void)data;
+        sinter_android_asset_errorf("error[E_ANDROID_UNSUPPORTED]: SAF documents require an Android target; this build is not Android");
+        return 0;
+#endif
+    }
+
+    int64_t sinter_android_saf_open_input(sinter_string uri) {
+#ifdef __ANDROID__
+        sinter_android_asset_clear_error();
+        if (!sinter_android_context) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: no Context; call setContext(JavaVM*, jobject) first");
+            return -1;
+        }
+        int attached = 0;
+        JNIEnv* env = sinter_android_get_env(&attached);
+        if (!env) return -1;
+        jobject resolver = sinter_android_content_resolver(env, sinter_android_context);
+        jobject uri_obj = sinter_android_uri(env, uri);
+        if (!resolver || !uri_obj) {
+            if (resolver) (*env)->DeleteLocalRef(env, resolver);
+            if (uri_obj) (*env)->DeleteLocalRef(env, uri_obj);
+            sinter_android_release_env(attached);
+            return -1;
+        }
+        jclass rc = (*env)->GetObjectClass(env, resolver);
+        jmethodID open = (*env)->GetMethodID(env, rc, "openInputStream",
+                                             "(Landroid/net/Uri;)Ljava/io/InputStream;");
+        jobject stream = open ? (*env)->CallObjectMethod(env, resolver, open, uri_obj) : NULL;
+        (*env)->DeleteLocalRef(env, rc);
+        if (!stream) {
+            sinter_android_clear_exception(env, "ContentResolver.openInputStream failed");
+            (*env)->DeleteLocalRef(env, resolver);
+            (*env)->DeleteLocalRef(env, uri_obj);
+            sinter_android_release_env(attached);
+            return -1;
+        }
+        jclass fcls = (*env)->FindClass(env, "java/io/FileInputStream");
+        jboolean is_file = fcls ? (*env)->IsInstanceOf(env, stream, fcls) : JNI_FALSE;
+        int64_t fd = -1;
+        if (is_file) {
+            jmethodID getfd = (*env)->GetMethodID(env, fcls, "getFD", "()Ljava/io/FileDescriptor;");
+            jobject jfd = getfd ? (*env)->CallObjectMethod(env, stream, getfd) : NULL;
+            jclass pfd_cls = (*env)->FindClass(env, "android/os/ParcelFileDescriptor");
+            jmethodID dup = pfd_cls ? (*env)->GetStaticMethodID(env, pfd_cls, "dup",
+                "(Ljava/io/FileDescriptor;)Landroid/os/ParcelFileDescriptor;") : NULL;
+            jobject pfd = (jfd && dup) ? (*env)->CallStaticObjectMethod(env, pfd_cls, dup, jfd) : NULL;
+            jmethodID detach = pfd_cls ? (*env)->GetMethodID(env, pfd_cls, "detachFd", "()I") : NULL;
+            if (pfd && detach) fd = (int64_t)(*env)->CallIntMethod(env, pfd, detach);
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+                fd = -1;
+            }
+            if (pfd) (*env)->DeleteLocalRef(env, pfd);
+            if (jfd) (*env)->DeleteLocalRef(env, jfd);
+            if (pfd_cls) (*env)->DeleteLocalRef(env, pfd_cls);
+        }
+        if (fcls) (*env)->DeleteLocalRef(env, fcls);
+        if (!is_file) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: SAF URI is not a file-backed stream; use safReadBytes");
+        } else if (fd < 0) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: cannot detach a file descriptor from the SAF stream");
+        }
+        jclass sc = (*env)->GetObjectClass(env, stream);
+        jmethodID close = (*env)->GetMethodID(env, sc, "close", "()V");
+        if (close) (*env)->CallVoidMethod(env, stream, close);
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+        (*env)->DeleteLocalRef(env, sc);
+        (*env)->DeleteLocalRef(env, stream);
+        (*env)->DeleteLocalRef(env, resolver);
+        (*env)->DeleteLocalRef(env, uri_obj);
+        sinter_android_release_env(attached);
+        return fd;
+#else
+        (void)uri;
+        sinter_android_asset_errorf("error[E_ANDROID_UNSUPPORTED]: SAF documents require an Android target; this build is not Android");
+        return -1;
+#endif
+    }
+
+    sinter_string sinter_android_saf_display_name(sinter_string uri) {
+#ifdef __ANDROID__
+        sinter_android_asset_clear_error();
+        if (!sinter_android_context) {
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: no Context; call setContext(JavaVM*, jobject) first");
+            return sinter_string_from_literal("", 0);
+        }
+        int attached = 0;
+        JNIEnv* env = sinter_android_get_env(&attached);
+        if (!env) return sinter_string_from_literal("", 0);
+        jobject resolver = sinter_android_content_resolver(env, sinter_android_context);
+        jobject uri_obj = sinter_android_uri(env, uri);
+        if (!resolver || !uri_obj) {
+            if (resolver) (*env)->DeleteLocalRef(env, resolver);
+            if (uri_obj) (*env)->DeleteLocalRef(env, uri_obj);
+            sinter_android_release_env(attached);
+            return sinter_string_from_literal("", 0);
+        }
+        jclass rc = (*env)->GetObjectClass(env, resolver);
+        jmethodID query = (*env)->GetMethodID(env, rc, "query",
+            "(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;");
+        jclass str_cls = (*env)->FindClass(env, "java/lang/String");
+        jobjectArray projection = (*env)->NewObjectArray(env, 1, str_cls, NULL);
+        jstring col = (*env)->NewStringUTF(env, "_display_name");
+        if (projection && col) (*env)->SetObjectArrayElement(env, projection, 0, col);
+        jobject cursor = (query && projection) ? (*env)->CallObjectMethod(env, resolver, query,
+            uri_obj, projection, NULL, NULL, NULL) : NULL;
+        sinter_string result = sinter_string_from_literal("", 0);
+        if (!cursor) {
+            sinter_android_clear_exception(env, "ContentResolver.query failed");
+            if (sinter_android_asset_error[0] == '\0') {
+                sinter_android_asset_errorf("error[E_ANDROID_ASSET]: no cursor for SAF display name");
+            }
+        } else {
+            jclass cc = (*env)->GetObjectClass(env, cursor);
+            jmethodID move = (*env)->GetMethodID(env, cc, "moveToFirst", "()Z");
+            jmethodID get_idx = (*env)->GetMethodID(env, cc, "getColumnIndex", "(Ljava/lang/String;)I");
+            jmethodID get_str = (*env)->GetMethodID(env, cc, "getString", "(I)Ljava/lang/String;");
+            jmethodID close = (*env)->GetMethodID(env, cc, "close", "()V");
+            if (move && (*env)->CallBooleanMethod(env, cursor, move) == JNI_TRUE && get_str) {
+                int idx = get_idx ? (int)(*env)->CallIntMethod(env, cursor, get_idx, col) : 0;
+                if (idx < 0) idx = 0;
+                jstring val = (jstring)(*env)->CallObjectMethod(env, cursor, get_str, idx);
+                if (val) {
+                    result = sinter_android_jstring(env, val);
+                    (*env)->DeleteLocalRef(env, val);
+                }
+            }
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+                sinter_android_asset_errorf("error[E_ANDROID_ASSET]: Cursor could not read the display name");
+            }
+            if (close) (*env)->CallVoidMethod(env, cursor, close);
+            (*env)->DeleteLocalRef(env, cc);
+            (*env)->DeleteLocalRef(env, cursor);
+        }
+        if (col) (*env)->DeleteLocalRef(env, col);
+        if (projection) (*env)->DeleteLocalRef(env, projection);
+        if (str_cls) (*env)->DeleteLocalRef(env, str_cls);
+        (*env)->DeleteLocalRef(env, rc);
+        (*env)->DeleteLocalRef(env, resolver);
+        (*env)->DeleteLocalRef(env, uri_obj);
+        sinter_android_release_env(attached);
+        return result;
+#else
+        (void)uri;
+        sinter_android_asset_errorf("error[E_ANDROID_UNSUPPORTED]: SAF documents require an Android target; this build is not Android");
+        return sinter_string_from_literal("", 0);
+#endif
+    }
+}
+
+bind C fun sinter_android_asset_set_context(vm: ptr, context: ptr): i64
+bind C fun sinter_android_asset_has_context(): i64
+bind C fun sinter_android_asset_backend(): str
+bind C fun sinter_android_asset_read(name: str): bytes
+bind C fun sinter_android_asset_list(prefix: str): str
+bind C fun sinter_android_asset_last_error(): str
+bind C fun sinter_android_saf_read(uri: str, out: *bytes): i64
+bind C fun sinter_android_saf_write(uri: str, data: bytes): i64
+bind C fun sinter_android_saf_open_input(uri: str): i64
+bind C fun sinter_android_saf_display_name(uri: str): str
+
+/// Bind the host app's `JavaVM*` and `Context`/`Activity` jobject.
+///
+/// Must be called from a JNI entry point (or any thread that can attach to the
+/// VM).  The context is stored as a JNI global reference; calling again
+/// replaces it.  Returns false and records a diagnostic on failure or on a
+/// non-Android build.
+pub fun setContext(vm: ptr, context: ptr): bool =>
+    sinter_android_asset_set_context(vm, context) != 0
+
+/// True when an Android `Context` has been bound and an `AAssetManager` is available.
+pub fun hasContext(): bool => sinter_android_asset_has_context() != 0
+
+/// `"aasset"` on Android with a context, `"android-no-context"` on Android
+/// without one, `"unavailable"` on other targets.
+pub fun assetBackend(): str => sinter_android_asset_backend()
+
+/// Last asset/SAF failure, including the stable `error[E_ANDROID_*]` prefix.
+pub fun lastAssetError(): str => sinter_android_asset_last_error()
+
+/// Read one APK asset into an owned byte buffer.
+///
+/// There is deliberately no filesystem fallback: on Android this uses
+/// `AAssetManager_fromJava` + `AAsset_read`; on other targets it throws
+/// `error[E_ANDROID_UNSUPPORTED]`.  A missing asset throws
+/// `error[E_ANDROID_ASSET]`.
+pub fun readAsset(name: str): bytes {
+    val out = sinter_android_asset_read(name)
+    if out.len == 0 {
+        val err = sinter_android_asset_last_error()
+        if err.length() > 0 { throw err }
+    }
+    ret out
+}
+
+/// List asset names under `prefix` (newline-separated C result split into a
+/// `List<str>`).  A non-empty `prefix` may name a directory (`"images"`,
+/// `"images/"`) or a name prefix (`"images/lo"`).
+pub fun listAssets(prefix: str): List<str> {
+    val text = sinter_android_asset_list(prefix)
+    val err = sinter_android_asset_last_error()
+    val out = List<str>()
+    if err.length() > 0 { throw err }
+    if text.length() == 0 { ret out }
+    var start: i64 = 0
+    while start <= text.length() {
+        var end = text.indexOfFrom("\n", start)
+        if end < 0 { end = text.length() }
+        if end > start {
+            out.add(text.substring(start, end))
+        }
+        if end >= text.length() { break }
+        start = end + 1
+    }
+    ret out
+}
+
+/// Read a SAF document URI with `ContentResolver.openInputStream`.
+pub fun safReadBytes(uri: str): bytes {
+    var out: bytes = bytes(0)
+    if sinter_android_saf_read(uri, &out) == 0 {
+        val err = sinter_android_asset_last_error()
+        throw err.length() > 0 ? err : "error[E_ANDROID_ASSET]: cannot read SAF document"
+    }
+    ret out
+}
+
+/// Replace a SAF document URI with `ContentResolver.openOutputStream`.
+pub fun safWriteBytes(uri: str, data: bytes): bool {
+    if sinter_android_saf_write(uri, data) == 0 {
+        val err = sinter_android_asset_last_error()
+        throw err.length() > 0 ? err : "error[E_ANDROID_ASSET]: cannot write SAF document"
+    }
+    ret true
+}
+
+/// Open a SAF document as a file descriptor (duplicated through
+/// `ParcelFileDescriptor.dup`).  Only file-backed providers expose a descriptor;
+/// use `safReadBytes` for arbitrary cloud providers.
+pub fun safOpenInputStream(uri: str): i64 {
+    val fd = sinter_android_saf_open_input(uri)
+    if fd < 0 {
+        val err = sinter_android_asset_last_error()
+        throw err.length() > 0 ? err : "error[E_ANDROID_ASSET]: cannot open SAF document"
+    }
+    ret fd
+}
+
+/// Query `OpenableColumns.DISPLAY_NAME` for a SAF URI.
+pub fun safDisplayName(uri: str): str {
+    val name = sinter_android_saf_display_name(uri)
+    if name.length() == 0 {
+        val err = sinter_android_asset_last_error()
+        if err.length() > 0 { throw err }
+    }
+    ret name
+}

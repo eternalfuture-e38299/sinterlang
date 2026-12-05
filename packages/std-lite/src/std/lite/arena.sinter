@@ -103,10 +103,18 @@ bind C fun lite_arena_read_status(offset: i64): i64
 bind C fun lite_arena_read_i64(offset: i64): i64
 
 /// Result of an allocation: `status == LITE_OK` means `offset` is valid.
-pub struct ArenaAlloc(val status: i32, val offset: i64)
+/// A C struct keeps the layout explicit and avoids a reflective text helper
+/// that would otherwise dominate the 4 KiB per-module Android ROM budget.
+bind C struct ArenaAlloc {
+    status: i32
+    offset: i64
+}
 
 /// Result of a read: `status == LITE_OK` means `value` is valid.
-pub struct ArenaValue(val status: i32, val value: i64)
+bind C struct ArenaValue {
+    status: i32
+    value: i64
+}
 
 pub fun arenaMax(): i64 => lite_arena_max()
 

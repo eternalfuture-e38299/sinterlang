@@ -1,0 +1,11 @@
+module main
+import std
+import std.log.logger
+
+fun main(): void {
+    println(logBackend())
+    val lg = loggerNew("android-test")
+    lg.setLevel(LOG_ERROR)
+    println(lg.enabled(LOG_INFO))
+    println(lg.enabled(LOG_ERROR))
+}

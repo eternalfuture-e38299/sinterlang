@@ -2,7 +2,7 @@
 name = "std-lite"
 version = "0.1.0"
 entry = "src/std/lite/core.sinter"
-description = "Standalone embedded/ROM-constrained Sinter layer: fixed storage, status codes, no std imports, // @lite checked."
+description = "Standalone embedded/ROM-constrained Sinter layer: fixed storage, status codes, no std imports, Android liblog/eventfd/timerfd tier, // @lite checked."
 authors = ["sinter"]
 license = "MIT"
 

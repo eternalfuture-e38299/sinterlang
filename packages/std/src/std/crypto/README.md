@@ -28,6 +28,20 @@ certificate. Certificate verification first tries the platform trust store and
 then the caller-supplied chain (signatures, validity and hostname are checked in
 both paths), so self-signed/offline chains work without network access.
 
+Trust-store paths:
+
+| Target | Paths |
+|---|---|
+| Android | `/apex/com.android.conscrypt/cacerts`, `/system/etc/security/cacerts` |
+| Linux/macOS | `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/cert.pem` |
+| Override (all targets) | `SINTER_ANDROID_CA` — PEM file or directory, checked before the platform paths |
+
+`certificateVerifyStrict(cert, host)` never treats the presented chain as its
+own anchor. It throws `error[E_PKI]` when no trust store can be loaded and
+`trustStoreReport()` lists the paths that were inspected, so Android apps get a
+clear diagnostic instead of a silent failure. `certificateVerify` keeps the
+permissive caller-chain fallback for offline/self-signed chains.
+
 The build frontend adds the static archives only when a project imports
 `std.crypto.pki`:
 

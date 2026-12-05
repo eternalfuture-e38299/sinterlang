@@ -1,0 +1,20 @@
+module main
+import std
+import std.process.env
+import std.crypto.pki
+
+fun main(): void {
+    // SINTER_ANDROID_CA is honoured on host builds as well, so this test also
+    // exercises the Android trust-store path without an Android device.
+    println(envSet("SINTER_ANDROID_CA", "ca.pem"))
+    println(trustStoreLoaded())
+    println(trustStoreReport().indexOf("ca.pem") >= 0)
+
+    val leaf = readText("leaf.pem").toBytes()
+    println(certificateVerifyStrict(leaf, "test.example"))
+    println(certificateVerify(leaf, "test.example"))
+    println(certificateVerifyStrict(leaf, "wrong.example"))
+
+    println(envSet("SINTER_ANDROID_CA", "missing.pem"))
+    println(trustStoreReport().indexOf("missing.pem") >= 0)
+}

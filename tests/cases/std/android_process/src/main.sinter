@@ -1,0 +1,16 @@
+module main
+import std
+import std.process.exec
+
+fun main(): void {
+    println(hasAndroidSandbox())
+    println(androidSandboxDir().length() == 0)
+    println(setAndroidSandbox("/tmp"))
+    println(hasAndroidSandbox())
+    println(androidSandboxStatus().startsWith("error[E_ANDROID_UNSUPPORTED]"))
+    println(lastSandboxError().startsWith("error[E_ANDROID_UNSUPPORTED]"))
+
+    // Non-Android behaviour is deliberately unchanged.
+    println(processId() > 0)
+    println(processCapture("echo hi").trim())
+}

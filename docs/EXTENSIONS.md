@@ -39,6 +39,9 @@
 | Android 平台事实 | `std.plat.android`：`isAndroid()` / `apiLevel()` / `abi()` 编译期求值；`@cfg(target_api = "24")` |
 | Android 链接审计 | `sinter --print-link`：只允许 libc/liblog/libandroid/libm/libdl 以 `.so` 出现，否则 `E_ANDROID_UNSUPPORTED` |
 | Android 工具链 | `tools/android/android.toolchain.cmake` + `tools/android/build.sh --probe`（NDK 28/30，ABI 四选一，API 24） |
+| Android std 分支 | `std/android_asset`、`android_fd`、`android_fd_future`、`android_log`、`android_pki`、`android_process` |
+| Android 静态第三方 | `tools/android/prebuilt/<abi>`（mbedTLS 3.6.7 + LZ4 1.10.0，三 ABI） |
+| std-lite Android | `std_lite_android`、`std_lite_android_bad`；`rom_report.sh --android` |
 | std 分层库 | `tests/cases/std/` 下 core/alloc/collections/iter/algo/text/io/fs/net/time/log/crypto/codec/archive/task/sync/process/sys/ffi/libc/test/diag，每组含正向、边界与预期错误 |
 | async / await | 同上（`async`、`async_scale`、`async_await_bad`、`async_export_bad`）；默认 CPS 后端 |
 | manifest features | 同上（`features_manifest`） |
@@ -666,10 +669,12 @@ p.reload()
 | `E_DL_OPEN` / `E_DL_SYMBOL` / `E_DL_VERSION` / `E_DL_RELOAD` | 动态库打开、取符号、版本符号、热重载失败（含加载器原文） |
 | `E_SIMD_UNAVAILABLE` | `@simd_require` 请求的 ISA 在目标架构/CPU 上不可用 |
 | `E_URING_UNAVAILABLE` | `@require_uring` 目标非 Linux（Android 也拒绝），或运行时 `io_uring_setup` 失败 |
-| `E_ANDROID_UNSUPPORTED` | Android 链接行出现非 libc/liblog/libandroid/libm/libdl 的 `.so`，或 NDK 缺失 |
+| `E_ANDROID_UNSUPPORTED` | Android 链接行出现非 libc/liblog/libandroid/libm/libdl 的 `.so`，或 NDK 缺失 / 平台 API 不可用 |
+| `E_ANDROID_ASSET` | `std.plat.android.asset` 找不到 APK 资产 |
+| `E_ANDROID_SANDBOX` | `std.process.exec` 目标越出 Android app-private 沙箱 |
 | `E_LITE_VIOLATION` | `// @lite` / std-lite 模块使用堆、线程、FS 或浮点 |
 | `E_ARENA_ESCAPE` / `E_ARENA_FREE` | `@arena` 对象逃出块 / 在块内手动 `del` |
-| `E_SYNC_AWAIT` / `E_SYNC_REENTRY` | 跨 `await` 持锁 / 非重入锁重入。`@sync` 变量一律生成 `_Atomic`，所有访问天然原子，因此当前没有非原子访问路径可报 `E_SYNC_RACE`（保留代码位） |
+| `E_SYNC_AWAIT` / `E_SYNC_REENTRY` | 跨 `await` 持锁 / 非重入锁重入 |
 | `E_TAILCALL_SITE` / `E_STACK_ESCAPE` / `E_STACK_TOO_LARGE` | 尾调用位置非法 / 栈对象逃逸 / 超过上限 |
 | `E_LITE_MIX` | 同一模块同时导入 `std.lite.*` 与 `std` / `std.*` |
 
@@ -708,6 +713,11 @@ ROM 预算报告：`packages/std-lite/rom_report.sh`（输出每模块与总计�
 G1 分层库的每模块正向/边界/预期错误用例位于 `tests/cases/std/<group>/`；
 `tests/cases/std/simd_boundary/` 与 `std/uring_boundary/` 分别覆盖零长度、
 单车道尾部以及最小 ring / 零长度 I/O / 非法 fd。
+Android 分支由 `tests/cases/std/android_asset`、`android_fd`、
+`android_fd_future`、`android_log`、`android_pki`、`android_process` 覆盖，
+其中 eventfd 用例真实跨线程唤醒 Future；std-lite Android 档由
+`std_lite_android` 与 `std_lite_android_bad` 覆盖，ROM 报表见
+`packages/std-lite/rom_report.sh --android`。
 
 `tests/check.sh` 额外支持可选的 `expect_warn.txt`：每行都必须出现在构建日志中，
 用于断言告警存在但构建仍然成功；可选 `abi_check.sh` 在构建后执行额外的
@@ -725,63 +735,83 @@ G1 分层库的每模块正向/边界/预期错误用例位于 `tests/cases/std/
 （`SINTER_TEST_CACHE` 可覆盖，空值可禁用增量）。目标文件编译走
 `tool/cc_cache.sh`（按编译器、规范化参数、源文件和头文件内容缓存 `.o`，
 `SINTER_CC_CACHE` 可覆盖），CMake 生成器在 `ninja` 可用时自动选择 Ninja，
-每个用例的 `build/` 在复制后强制清理以避免陈旧产物。`tests/check_sinter.sh`
-的 stage2 -> stage3 固定点仍严格串行。
+每个用例的 `build/` 在复制后强制清理以避免陈旧产物。整轮没有源码/编译器变化时，
+worker 会批量处理多个用例以减少进程启动开销；有变化时退回小批量以保持负载均衡。
+`tests/check_sinter.sh` 的 stage2 -> stage3 固定点仍严格串行。
+
+H6 的性能判据是**吞吐比**与**全缓存增量时间**，而不是固定的绝对秒数：
+`tests/bench_throughput.sh` 在同一组代表用例上分别以 `SINTER_TEST_JOBS=1`
+（串行）和默认并行各跑一次全新用例缓存，要求串行墙钟 / 并行墙钟 **>= 2.5x**；
+随后先跑一次全量套件填充缓存，再要求无变更的全量增量运行 **< 2s**。
+本机（16 逻辑核）实测代表子集串行 67,227 ms / 并行 8,156 ms，吞吐比 **8.24x**；222 用例全缓存增量 **1,585 ms**。绝对墙钟不再作为通过条件；报告仍打印
+串行/并行毫秒数与用例数，便于比较不同机器。
 
 未使用新语法的源码，其生成 C 与扩展前保持一致；`tests/check_sinter.sh` 的
 stage2/stage3 固定点仍然逐字节比较。
 
-## 7. Android 平台适配（Task J）
+## 7. Android 平台适配（Task J/K）
 
-三态严格按实际代码标注；没有实现的 bionic 专属路径不写成“已生效”。
+三态严格按实际代码标注；没有真机运行验证的路径会明确写为“编译/链接已验证”。
 
 ### 已生效
 
 - `std.plat.android`（`packages/std/src/std/plat/android.sinter`）：
   `isAndroid()`、`apiLevel()`、`abi()`、`describe()` 全部由
-  `if::compilation` / `when::compilation` 在编译期折叠，生成 C 只含字面量，
-  不含 `getenv` 或运行时 OS 字符串比较。
-- `@cfg(target_os = "android")` 沿用现有 target 支持；
-  `@cfg(target_api = "30")` / `@cfg(api_level = "30")` 由 `sem` 的
-  `cfgValue` 新增，值来自 `SINTER_ANDROID_API` 或 `...-android<api>` 三元组，
-  缺省 24；非 Android 目标为 0。
-- `sinter --print-link`：打印当前 manifest 的链接行。Android 目标下只有
+  `if::compilation` / `when::compilation` 在编译期折叠，生成 C 只含字面量。
+- `@cfg(target_os = "android")`、`@cfg(target_api = "30")` /
+  `@cfg(api_level = "30")`：值来自 `SINTER_ANDROID_API` 或
+  `...-android<api>` 三元组，缺省 24；非 Android 目标为 0。
+- `sinter --print-link`：Android 目标下只有
   `libc`/`liblog`/`libandroid`/`libm`/`libdl` 允许以 `.so` 出现，其他
-  `-lfoo`/`libfoo.so` 报 `error[E_ANDROID_UNSUPPORTED]` 并退出非零；
-  非 Android 目标只打印、不审计，行为不变。
-- `@require_uring` 在 Android 目标构建期报 `E_URING_UNAVAILABLE`（bionic
-  seccomp 拒绝 io_uring 系统调用），不再只按 `target_os == "linux"` 放行。
-- `tools/android/android.toolchain.cmake`：包装 NDK 官方 toolchain，
-  `ANDROID_ABI` 支持 `arm64-v8a`/`armeabi-v7a`/`x86_64`/`x86`，
-  默认 `android-24`；mbedTLS/LZ4 必须提供 `.a`，
-  用 `-Wl,-Bstatic ... -Wl,-Bdynamic` 选择，显式拒绝 `-static`。
-- `tools/android/build.sh`：自动发现 NDK（`ANDROID_NDK_HOME`、
-  `ANDROID_NDK_ROOT` 或 `$HOME/Android/Sdk/ndk` 最新版），
-  `--probe` 用 `liblog` 小程序验证 toolchain；有 `sinter.toml` 时先
-  `emit-cmake` 再配置/构建，`--print-link` 走链接审计。
+  `-lfoo`/`libfoo.so` 报 `error[E_ANDROID_UNSUPPORTED]` 并退出非零。
+- `tools/android/android.toolchain.cmake` / `build.sh`：NDK 28/30，
+  `arm64-v8a`/`armeabi-v7a`/`x86_64`（以及 `x86` 源码构建），API 24，
+  显式拒绝 `-static`。
+- 预编译静态第三方：`tools/android/prebuilt/<abi>/lib` 提供 mbedTLS 3.6.7
+  （mbedtls/mbedx509/mbedcrypto）与 LZ4 1.10.0，`-fPIC`、API 24、已 strip；
+  `build_prebuilt.sh` 固定版本与 SHA256，`verify_prebuilt.sh` 对三 ABI
+  构建真实 PKI+LZ4 工程并通过 `--print-link`。
+- `std.plat.android.asset`：`setContext(JavaVM*, Context)` 后
+  `readAsset(name): bytes` 通过 `AAssetManager_fromJava` / `AAsset_read` 读取
+  APK 资产，`listAssets(prefix)` 枚举；SAF 通过 `ContentResolver` 的
+  `openInputStream` / `openOutputStream` 提供 `safReadBytes` /
+  `safWriteBytes` / `safOpenInputStream` / `safDisplayName`。缺失资产报
+  `E_ANDROID_ASSET`，无上下文或非 Android 报 `E_ANDROID_UNSUPPORTED`。
+- `std.plat.android.fd`：`eventfdNew/Write/Read`、`timerfdNew/Set/Read`、
+  `close/closeFd`；`awaitEventFd` / `awaitTimerFd` 返回由生成运行时完成的
+  `Future`，host Linux 用例用真实 eventfd 唤醒验证。
+- `std.log.logger`：Android 使用 `__android_log_print`（tag 为 logger 名，
+  优先级映射），host 仍写 stderr；`logBackend()` 返回 `android-log` / `stderr`。
+- `std.crypto.pki`：Android 读取
+  `/apex/com.android.conscrypt/cacerts` 与 `/system/etc/security/cacerts`，
+  `SINTER_ANDROID_CA` 可覆盖文件或目录；`certificateVerifyStrict` 在缺少
+  信任库时报 `E_PKI`，`trustStoreReport` / `trustStoreLoaded` 可查询。
+- `std.process.exec` Android 沙箱：`setAndroidSandbox(root)` 后 chdir 到
+  app-private 根、`realpath` 限制在根内、清理 loader 环境变量、关闭继承 fd；
+  API 34 使用 `posix_spawn` + `POSIX_SPAWN_CLOEXEC_DEFAULT`，更早版本
+  fork/chdir/execve；越界或 shell 辅助报 `E_ANDROID_SANDBOX`。
+- `std.async` 在 Android 默认使用 thread 后端（bionic 没有 ucontext 的
+  `getcontext/makecontext/swapcontext`）；`--async-backend` 仍可显式选择。
+- 用例：`std/android_asset`、`std/android_fd`、`std/android_fd_future`、
+  `std/android_log`、`std/android_pki`、`std/android_process` 在 host 上通过；
+  asset/log/pki/process 的 Android 分支用 NDK 在 API 24/34 编译链接通过。
 
 ### 语义受限
 
-- `apiLevel()` 目前枚举 21..36；未知/更高值返回 0，不猜测。
-- `abi()` 只映射四个 NDK ABI；其他架构返回空串。
-- Android 工具链只保证静态第三方库；mbedTLS/LZ4 的 Android 预编译归档不在
-  本仓库内，缺少时对应模块保持 `E_NOT_IMPLEMENTED` 或 capability=false。
-- `std.net.tls` 仍通过 `dlopen` 找 OpenSSL；Android 没有系统
-  `libssl.so`，因此 `tlsAvailable()` 为 false，抛 `E_NOT_IMPLEMENTED`。
-- `std.crypto.pki` 的 CA 路径仍是 Linux/macOS 的 `/etc/ssl/...`；
-  Android 系统证书库未读取，验证退化为调用方提供的链。
-- `std.log` 仍写 stderr，没有 `__android_log_print` 后端；
-  `liblog.so` 虽在链接白名单内，但没有调用方。
+- `apiLevel()` 枚举 21..36；未知值返回 0。`abi()` 只映射四个 NDK ABI。
+- JNI/AAsset/SAF 路径只完成编译与链接验证，未在真机/模拟器执行；
+  `safOpenInputStream` 只保证 file-backed provider，`listAssets` 只枚举一层。
+- `std.net.tls` 仍通过 `dlopen` 找 OpenSSL；Android 没有系统 `libssl.so`，
+  因此 `tlsAvailable()` 为 false，抛 `E_NOT_IMPLEMENTED`。
+- Android CA 在每次验证时解析，未做进程内缓存；无系统 TLS 后端或随 APK
+  打包的 BoringSSL。
+- API 24–33 的 `std.process.exec` 走 fork/chdir/execve；进程组/会话/PTY
+  未实现。
+- Android 异步只有 thread 后端；1000 并发任务会创建线程，CPS 仅 host。
+- x86 只支持源码构建，不提供预编译归档；APK 打包、instrumentation、
+  backtrace 未验证。
 
-### 未实现（J2，明确不声明为 Android std 分支）
+### 未实现
 
-- `AAssetManager`（APK assets）与 APK 内资源枚举。
-- SAF / `ContentResolver` / JNI 存储桥。
-- `eventfd` / `timerfd` 的 std 封装（系统调用可用，std 无 API）。
-- `__android_log_print` 的 `std.log` 后端。
-- Android CA store（`/apex/com.android.conscrypt/cacerts`、
-  `/system/etc/security/cacerts`）解析。
-- 系统 TLS 后端或随 APK 打包的 BoringSSL。
-- 四 ABI 的静态 mbedTLS/LZ4 构建配方与产物。
-- Android 上的 `std.process.exec` 沙箱限制、进程组/会话/PTY。
-- 真机 API 21–23 与 instrumentation/backtrace 的验证。
+- 系统 TLS 后端或 BoringSSL 随包。
+- 真机 API 21–23 验证、SAF 的云盘 provider、APK 解压/资源热更新。

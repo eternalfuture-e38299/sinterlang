@@ -1558,7 +1558,10 @@ pub class CodeGen {
         while i < self.fnodes.size() {
             val fn = self.fnodes.get(i)
             if self.fnames.get(i) != "main" && !self.isGenericFn(fn) && self.staticPrefix(fn).length() == 0 {
-                val rt = self.resolveType(self.fret.get(i))
+                var rt = self.resolveType(self.fret.get(i))
+                // Async functions are exposed as `sinter_future*`; the shared
+                // forward header must use the same type as the module header.
+                if hasFlag(self.ast.flag(fn), F_ASYNC) { rt = "sinter_future*" }
                 // A plain enum cannot be forward declared in C99, so a
                 // prototype mentioning one must live in the header that
                 // defines the enum, not in this shared forward header.

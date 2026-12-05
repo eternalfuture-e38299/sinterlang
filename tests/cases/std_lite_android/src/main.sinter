@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Host coverage for std.lite.android.  On a non-Android build every supported
+// operation must report LITE_ERR_UNSUPPORTED; argument validation and the
+// fixed-capacity bytes view still run on the host.
+module std_lite_android_app
+
+import std.lite.core
+import std.lite.android
+
+embed C {
+#include <stdio.h>
+void sla_out_i(int64_t value) { printf("%lld\n", (long long)value); }
+int64_t sla_cstr_len(const char* s) {
+    int64_t n = 0;
+    while (s != 0 && s[n] != '\0') n = n + 1;
+    return n;
+}
+}
+bind C fun sla_out_i(value: i64): void
+bind C fun sla_cstr_len(s: cstr): i64
+
+fun outBool(value: bool): void {
+    if value { sla_out_i(1) } else { sla_out_i(0) }
+}
+
+fun main(): void {
+    // ---- status codes ----------------------------------------------------
+    sla_out_i(LITE_OK as i64)
+    sla_out_i(LITE_ERR_INVALID as i64)
+    sla_out_i(LITE_ERR_RANGE as i64)
+    sla_out_i(LITE_ERR_FULL as i64)
+    sla_out_i(LITE_ERR_UNAVAILABLE as i64)
+    sla_out_i(LITE_ERR_UNSUPPORTED as i64)
+    outBool(liteOk(LITE_ERR_UNSUPPORTED))
+
+    // ---- compile-time ABI / API level -----------------------------------
+    outBool(androidSupported())
+    sla_out_i(androidAbiCode() as i64)
+    sla_out_i(sla_cstr_len(androidAbiName()))
+    sla_out_i(androidCompiledApiLevel() as i64)
+    sla_out_i(androidDeviceApiLevel() as i64)
+
+    // ---- logging ---------------------------------------------------------
+    sla_out_i(androidLogWrite(ANDROID_LOG_INFO, "lite", "hello") as i64)
+    sla_out_i(androidLogWrite(99, "lite", "hello") as i64)
+    sla_out_i(androidLogWrite(ANDROID_LOG_INFO, "", "") as i64)
+
+    // ---- bytes view ------------------------------------------------------
+    var buf: u8[8]
+    buf[0] = 65 as u8
+    buf[1] = 66 as u8
+    buf[2] = 67 as u8
+    val v = bytesView(&buf[0], 3)
+    sla_out_i(bytesViewStatus(v) as i64)
+    sla_out_i(bytesViewLen(v))
+    outBool(bytesViewValid(v))
+    sla_out_i(bytesViewAt(v, 0) as i64)
+    sla_out_i(bytesViewAt(v, 2) as i64)
+    sla_out_i(bytesViewAt(v, 3) as i64)
+    sla_out_i(bytesViewAt(v, -1) as i64)
+    sla_out_i(bytesViewFill(v, 90) as i64)
+    sla_out_i(bytesViewAt(v, 1) as i64)
+    sla_out_i(bytesViewFill(v, 256) as i64)
+
+    val bad = bytesView(&buf[0], -1)
+    sla_out_i(bytesViewStatus(bad) as i64)
+    val nul = bytesView(null, 1)
+    sla_out_i(bytesViewStatus(nul) as i64)
+    val empty = bytesViewEmpty()
+    sla_out_i(bytesViewStatus(empty) as i64)
+    sla_out_i(bytesViewLen(empty))
+
+    val whole = bytesView(&buf[0], 8)
+    val slice = bytesViewSlice(whole, 2, 3)
+    sla_out_i(bytesViewStatus(slice) as i64)
+    sla_out_i(bytesViewLen(slice))
+    sla_out_i(bytesViewAt(slice, 0) as i64)
+    val sliceBad = bytesViewSlice(whole, 7, 2)
+    sla_out_i(bytesViewStatus(sliceBad) as i64)
+    val sliceNeg = bytesViewSlice(whole, -1, 1)
+    sla_out_i(bytesViewStatus(sliceNeg) as i64)
+
+    var src: u8[3]
+    src[0] = 1 as u8
+    src[1] = 2 as u8
+    src[2] = 3 as u8
+    val dst = bytesView(&buf[0], 3)
+    val from = bytesView(&src[0], 3)
+    sla_out_i(bytesViewCopy(dst, from) as i64)
+    sla_out_i(bytesViewAt(dst, 0) as i64)
+    sla_out_i(bytesViewAt(dst, 2) as i64)
+    val small = bytesView(&buf[0], 1)
+    sla_out_i(bytesViewCopy(small, from) as i64)
+    val invalidView = bytesView(null, 1)
+    sla_out_i(bytesViewStatus(invalidView) as i64)
+
+    // ---- eventfd ---------------------------------------------------------
+    sla_out_i(androidEventfd(0, 0) as i64)
+    sla_out_i(androidEventfd(-1, 0) as i64)
+    sla_out_i(androidEventfd(0, -1) as i64)
+    sla_out_i(androidEventfd(0, ANDROID_EFD_SEMAPHORE | ANDROID_EFD_NONBLOCK) as i64)
+    sla_out_i(androidEventfd(0, 0x1000000) as i64)
+    sla_out_i(androidFdClose(-1) as i64)
+    sla_out_i(androidFdClose(3) as i64)
+    var eventValue: i64 = 0
+    sla_out_i(androidEventfdRead(3, &eventValue) as i64)
+    sla_out_i(androidEventfdRead(-1, &eventValue) as i64)
+    sla_out_i(androidEventfdRead(3, null) as i64)
+    sla_out_i(androidEventfdWrite(3, 7) as i64)
+    sla_out_i(androidEventfdWrite(3, -1) as i64)
+
+    // ---- timerfd ---------------------------------------------------------
+    sla_out_i(androidTimerfdCreate(ANDROID_CLOCK_MONOTONIC, 0) as i64)
+    sla_out_i(androidTimerfdCreate(99, 0) as i64)
+    sla_out_i(androidTimerfdCreate(ANDROID_CLOCK_MONOTONIC, ANDROID_TFD_NONBLOCK) as i64)
+    sla_out_i(androidTimerfdCreate(ANDROID_CLOCK_MONOTONIC, 0x100000) as i64)
+    sla_out_i(androidTimerfdArm(3, 1000, 0, false) as i64)
+    sla_out_i(androidTimerfdArm(3, -1, 0, false) as i64)
+    sla_out_i(androidTimerfdArm(3, 0, 0, true) as i64)
+    var ticks: i64 = 0
+    sla_out_i(androidTimerfdRead(3, &ticks) as i64)
+    sla_out_i(androidTimerfdRead(3, null) as i64)
+
+    // ---- monotonic clock -------------------------------------------------
+    var mono: i64 = 0
+    sla_out_i(androidMonotonicNanos(&mono) as i64)
+    sla_out_i(androidMonotonicNanos(null) as i64)
+}

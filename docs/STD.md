@@ -136,7 +136,7 @@ macOS and Android.  See [PLATFORM.md](PLATFORM.md) for the capability matrix and
 | `chacha20.sinter` | `std.crypto.chacha20` | yes | ChaCha20, Poly1305, RFC 8439 AEAD |
 | `hash.sinter` | `std.hash` | yes | legacy hashing helpers |
 | `md5.sinter` | `std.md5` | yes | legacy MD5 |
-| `pki.sinter` | `std.crypto.pki` | partial | static mbedTLS 3.x; Android needs cross-built archives and lacks system CA store |
+| `pki.sinter` | `std.crypto.pki` | yes | static mbedTLS 3.6.7; Android prebuilts for 3 ABIs and system CA dirs (`SINTER_ANDROID_CA` override); strict verify |
 | `rng.sinter` | `std.crypto.rng` | yes | `getrandom` + `/dev/urandom`; Android API 28+ / fallback |
 | `sha.sinter` | `std.crypto.sha` | yes | SHA-1/SHA-256/HMAC, constant-time compare |
 
@@ -203,7 +203,7 @@ macOS and Android.  See [PLATFORM.md](PLATFORM.md) for the capability matrix and
 
 | File | Module | Status | Notes |
 |---|---|---|---|
-| `logger.sinter` | `std.log.logger` | yes | stderr, levels, JSON lines; no `liblog` backend on Android yet |
+| `logger.sinter` | `std.log.logger` | yes | stderr on host, `liblog` (`__android_log_print`) on Android; levels, JSON lines |
 | `trace.sinter` | `std.log.trace` | yes | in-process spans; no exporter |
 
 ## `net/`
@@ -226,7 +226,7 @@ macOS and Android.  See [PLATFORM.md](PLATFORM.md) for the capability matrix and
 | File | Module | Status | Notes |
 |---|---|---|---|
 | `env.sinter` | `std.process.env` | yes | get/set/unset/list |
-| `exec.sinter` | `std.process.exec` | partial | POSIX fork/exec; Windows and Android sandbox limits |
+| `exec.sinter` | `std.process.exec` | partial | POSIX fork/exec; Android app-private sandbox with realpath checks and sanitized env; API 34+ posix_spawn |
 | `rlimit.sinter` | `std.process.rlimit` | partial | POSIX rlimits; Windows unsupported |
 | `shm.sinter` | `std.process.shm` | partial | POSIX shared memory; Windows unsupported |
 
@@ -297,16 +297,29 @@ macOS and Android.  See [PLATFORM.md](PLATFORM.md) for the capability matrix and
 | File | Module | Status | Notes |
 |---|---|---|---|
 | `android.sinter` | `std.plat.android` | yes | compile-time `isAndroid`/`apiLevel`/`abi`; no runtime OS string checks |
+| `android/asset.sinter` | `std.plat.android.asset` | yes (Android) | AAssetManager APK assets and SAF via JNI; host throws `E_ANDROID_UNSUPPORTED`; context supplied by app |
+| `android/fd.sinter` | `std.plat.android.fd` | yes | `eventfd`/`timerfd`, `awaitEventFd`/`awaitTimerFd` Future bridge; non-Linux unavailable |
 | `platform.sinter` | `std.platform` | yes | `target()`/`os()`/`arch()`/`cpuCount()` for native and cross builds |
 
 ## Known cross-cutting gaps
 
 - `std.text.icu` is intentionally a capability surface, not an implementation.
-- `std.net.tls` has no Android backend; `std.crypto.pki` has no Android CA-store
-  reader.  Both are tracked as J2 in [ANDROID.md](ANDROID.md).
+- `std.net.tls` has no Android system TLS/BoringSSL backend; see
+  [ANDROID.md](ANDROID.md).  `std.crypto.pki` does load Android CA stores.
 - Optional native payloads (LZ4, ZSTD, mbedTLS) are static-only.  Their modules
   report `E_NOT_IMPLEMENTED` or a capability flag when the archive is absent.
+  Android ships prebuilt mbedTLS/LZ4 for arm64-v8a, armeabi-v7a and x86_64.
 - Windows support is deliberately thinner than POSIX in `std.io.*`, `std.fs.*`,
   `std.process.*`, `std.diag.*` and `std.net.unix`/`event`.
 - `std.iter.iterator` has no shared generic interface because the backend still
   miscompiles a generic interface method returning a primitive type parameter.
+
+## std-lite Android tier
+
+`packages/std-lite` has an independent Android module `std.lite.android`
+(API/ABI facts, liblog, eventfd/timerfd, monotonic clock, fixed `BytesView`).
+It imports no `std` module and obeys the lite gate: no heap, threads,
+filesystem, float, generics, dynlib or async.  `rom_report.sh --android`
+cross-compiles with the NDK and enforces 4 KiB per module / 32 KiB total;
+measured `std.lite.android` is 2475 B (arm64-v8a), 2461 B (armeabi-v7a) and
+3074 B (x86_64).

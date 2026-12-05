@@ -2203,6 +2203,19 @@ fun cryptoLinkText(name: str, srcs: List<str>): str {
     ret out
 }
 
+/// Android-only dynamic libraries needed by imported std modules.
+///
+/// `libandroid` is only added when the AAsset/SAF module is generated, and
+/// `liblog` only when the logger is generated.  Both are on the Android link
+/// whitelist; non-Android builds never see these lines.
+fun androidStdLinkText(name: str, srcs: List<str>): str {
+    var libs = ""
+    if generatedSourceActive(srcs, "sinter_std_plat_android_asset.c") { libs = libs + " android" }
+    if generatedSourceActive(srcs, "sinter_std_log_logger.c") { libs = libs + " log" }
+    if libs.length() == 0 { ret "" }
+    ret "if(ANDROID)\n    target_link_libraries(" + name + " PRIVATE" + libs + ")\nendif()\n"
+}
+
 /// Static link settings for the optional `std.archive.lz4` module.
 fun lz4LinkText(name: str, srcs: List<str>): str {
     if !generatedSourceActive(srcs, "sinter_std_archive_lz4.c") { ret "" }
@@ -2261,6 +2274,7 @@ fun writeCMake(bd: str, name: str, srcs: List<str>, stdName: str, opt: str, m: M
 
     cm = cm + cryptoLinkText(name, srcs)
     cm = cm + lz4LinkText(name, srcs)
+    cm = cm + androidStdLinkText(name, srcs)
     cm = cm + sinterlibLinkText(name, sinterlibs)
     cm = cm + linkSpecText(name, m.subdirs, m.libs, m.includes, m.defs, m.options, root, bd, "link")
     var ci: i64 = 0
@@ -2511,6 +2525,7 @@ fun emitCMake(outDir: str, stdName: str, opt: str, incs: List<str>): i64 {
     }
     cm = cm + cryptoLinkText(m.name, srcs)
     cm = cm + lz4LinkText(m.name, srcs)
+    cm = cm + androidStdLinkText(m.name, srcs)
     cm = cm + linkSpecText(m.name, m.subdirs, m.libs, m.includes, m.defs, m.options, root, d, "link")
     var ei: i64 = 0
     while ei < m.conds.size() {
@@ -2591,6 +2606,11 @@ fun main(argc: i32, argv: **u8): i32 {
         i = i + 1
     }
     if args.size() == 0 { usage(); ret 1 }
+    // Bionic/NDK sysroots define ucontext_t but do not export
+    // getcontext/makecontext/swapcontext, so the CPS fiber backend cannot
+    // build for Android.  Use the pthread-per-task backend there; an explicit
+    // --async-backend argument is parsed later and still wins.
+    if isAndroidTarget(targetTriple()) { compiler.setAsyncBackend("thread") }
     val cmd = args.get(0)
     if cmd == "--version" || cmd == "-V" { writeLine("sinter " + version()); ret 0 }
     if cmd == "--help" || cmd == "-h" || cmd == "help" { usage(); ret 0 }

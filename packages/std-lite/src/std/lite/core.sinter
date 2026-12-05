@@ -17,6 +17,9 @@ pub const LITE_ERR_RANGE: i32 = -3
 pub const LITE_ERR_INVALID: i32 = -4
 pub const LITE_ERR_OVERFLOW: i32 = -5
 pub const LITE_ERR_UNAVAILABLE: i32 = -6
+/// The requested platform feature is not compiled in (e.g. an Android-only
+/// call on a non-Android target).
+pub const LITE_ERR_UNSUPPORTED: i32 = -7
 
 /// True for the single success status.
 pub fun liteOk(status: i32): bool => status == LITE_OK

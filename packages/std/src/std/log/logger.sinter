@@ -10,6 +10,54 @@ import std.list
 import std.time.clock
 import std.time.zone
 
+embed C {
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
+
+    /* Level values match LOG_DEBUG..LOG_ERROR in the module. */
+    void sinter_log_emit(int64_t level, sinter_string tag, sinter_string message) {
+#ifdef __ANDROID__
+        int priority = ANDROID_LOG_INFO;
+        if (level <= 0) priority = ANDROID_LOG_DEBUG;
+        else if (level == 2) priority = ANDROID_LOG_WARN;
+        else if (level >= 3) priority = ANDROID_LOG_ERROR;
+        char tagbuf[32];
+        size_t n = tag.len > 0 && tag.data ? (size_t)tag.len : 0;
+        if (n >= sizeof(tagbuf)) n = sizeof(tagbuf) - 1;
+        if (n > 0) memcpy(tagbuf, tag.data, n);
+        tagbuf[n] = '\0';
+        if (n == 0) {
+            memcpy(tagbuf, "sinter", 7);
+        }
+        __android_log_print(priority, tagbuf, "%.*s",
+                            (int)(message.len > 0 ? message.len : 0),
+                            message.data ? message.data : "");
+#else
+        (void)level;
+        (void)tag;
+        if (message.len > 0 && message.data) fwrite(message.data, 1, (size_t)message.len, stderr);
+        fputc('\n', stderr);
+        fflush(stderr);
+#endif
+    }
+
+    sinter_string sinter_log_backend(void) {
+#ifdef __ANDROID__
+        return sinter_string_from_cstr("android-log");
+#else
+        return sinter_string_from_cstr("stderr");
+#endif
+    }
+}
+
+bind C fun sinter_log_emit(level: i64, tag: str, message: str): void
+bind C fun sinter_log_backend(): str
+
 pub const LOG_DEBUG: i64 = 0
 pub const LOG_INFO: i64 = 1
 pub const LOG_WARN: i64 = 2
@@ -76,12 +124,12 @@ pub class Logger {
                 i = i + 1
             }
             line = line + "}"
-            eprintln(line)
+            sinter_log_emit(level, self.name, line)
         } else {
             var line = ts + " " + levelName(level) + " [" + self.name + "] " + message
             var i: i64 = 0
             while i < self.fields.size() { line = line + " " + self.fields.get(i); i = i + 1 }
-            eprintln(line)
+            sinter_log_emit(level, self.name, line)
         }
     }
 
@@ -93,3 +141,7 @@ pub class Logger {
 
 /// Create a logger. `level` defaults to INFO.
 pub fun loggerNew(name: str): Logger => Logger(name)
+
+/// Output backend: `"android-log"` on Android (`__android_log_print`),
+/// `"stderr"` everywhere else.
+pub fun logBackend(): str => sinter_log_backend()

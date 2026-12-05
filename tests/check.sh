@@ -20,7 +20,7 @@ set -u
 
 # Worker invocations receive the compiler through the environment; the first
 # positional argument is the `--worker` mode flag, not a compiler path.
-if [ "${1:-}" = "--worker" ]; then
+if [ "${1:-}" = "--worker" ] || [ "${1:-}" = "--worker-batch" ]; then
     SINTER=${SINTER:?worker requires SINTER}
 else
     SINTER=${1:-${SINTER:-/tmp/cbin/sinter}}
@@ -31,6 +31,10 @@ case "$SINTER" in /*) ;; *) SINTER="$PWD/$SINTER" ;; esac
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SINTER_VERSION=$(cat "$ROOT/VERSION")
 export SINTER_VERSION
+# Hashing the compiler once per run avoids 214 redundant sha256 passes.
+COMPILER_HASH=$(sha256sum "$SINTER" 2>/dev/null | cut -d' ' -f1 || true)
+[ -n "$COMPILER_HASH" ] || COMPILER_HASH=$SINTER
+export COMPILER_HASH
 WORK=${SINTER_TEST_WORK:-${TMPDIR:-/tmp}/sinter_projects_$$}
 # Cases are independent; run them in parallel by default.  Stage/fixpoint
 # tests live in check_sinter.sh and stay strictly serial.
@@ -246,7 +250,7 @@ case_key() {
     fi
     {
         printf '%s\n' "$body"
-        sha256sum "$SINTER" 2>/dev/null || printf '%s\n' "$SINTER"
+        printf '%s\n' "$COMPILER_HASH"
         printf '%s\n' "$SINTER_VERSION" "${CC:-gcc}"
     } | sha256sum | cut -d' ' -f1
 }
@@ -292,6 +296,14 @@ if [ "${1:-}" = "--worker" ]; then
     run_case_worker "$1" "$2"
     exit $?
 fi
+if [ "${1:-}" = "--worker-batch" ]; then
+    shift
+    while [ "$#" -ge 2 ]; do
+        run_case_worker "$1" "$2"
+        shift 2
+    done
+    exit 0
+fi
 
 # Build the work list: independent examples/cases only.  The seed/selfhost
 # and the stage2->stage3 fixpoint stay serial below / in check_sinter.sh.
@@ -310,7 +322,23 @@ for d in "$ROOT"/tests/cases/* $(find "$ROOT/tests/cases/std" -mindepth 1 -maxde
 done
 # xargs word-splits on the tab; case names and repository paths contain no
 # whitespace.  Each worker owns its own copy/log/result files.
-tr '\t' ' ' < "$WORK/cases.list" | xargs -P "$JOBS" -n 2 sh "$0" --worker
+# Batch several cases per worker process: shell startup dominated the
+# fully-cached path when every case got its own `sh` process.  Warm runs
+# (nothing changed since the last green suite) use bigger batches.
+BATCH=2
+STAMP="$CACHE/.stamp"
+if [ -n "$CACHE" ] && [ -f "$STAMP" ] && [ ! "$SINTER" -nt "$STAMP" ] && [ ! "$ROOT/VERSION" -nt "$STAMP" ]; then
+    if [ -z "$(find "$ROOT/tests/cases" "$ROOT/examples" "$ROOT/packages" -type f ! -path '*/build/*' -newer "$STAMP" -print -quit 2>/dev/null)" ]; then
+        BATCH=48
+    fi
+fi
+if [ -n "${SINTER_TEST_FILTER:-}" ]; then
+    # Match the case name only: list lines are `name<TAB>path`, so an anchored
+    # expression such as ^(aes|json)$ must not see the path suffix.
+    awk -F '\t' -v re="$SINTER_TEST_FILTER" '$1 ~ re { print }' "$WORK/cases.list" > "$WORK/cases.filtered"
+    mv "$WORK/cases.filtered" "$WORK/cases.list"
+fi
+tr '\t' ' ' < "$WORK/cases.list" | xargs -P "$JOBS" -n "$BATCH" sh "$0" --worker-batch
 while IFS='	' read -r cname src; do
     [ -n "$cname" ] || continue
     if [ -f "$RESULTS/$cname.rc" ]; then
@@ -352,6 +380,11 @@ if [ -z "${SINTER_SKIP_SELFHOST:-}" ] && [ -d "$ROOT/selfhost" ] && [ -f "$ROOT/
     fi
 elif [ -f "$ROOT/tests/check_selfhost.sh" ]; then
     note "SKIP" "selfhost (缺少 selfhost 目录)"
+fi
+
+if [ "$fail" -eq 0 ] && [ -n "$CACHE" ] && [ -z "${SINTER_TEST_FILTER:-}" ]; then
+    mkdir -p "$CACHE"
+    : > "$STAMP"
 fi
 
 echo

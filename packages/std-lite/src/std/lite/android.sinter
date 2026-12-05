@@ -1,0 +1,472 @@
+// @lite
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// std-lite: Android-only tier (K4).
+//
+// This module is deliberately independent of `std` and of every `std.*`
+// module.  It contains no heap use, no thread creation, no filesystem access,
+// no floating-point interface and no generics.  Storage is either stack or a
+// single static log scratch buffer; handles are plain file descriptors.
+//
+// The C side declares the bionic/liblog entry points itself instead of
+// including Android headers.  That keeps the same C source compilable on a
+// non-Android host (where every call returns LITE_ERR_UNSUPPORTED) and makes
+// the generated object cross-compile with the NDK without header surprises.
+//
+// Non-Android calls return LITE_ERR_UNSUPPORTED (-7) after their argument
+// checks, so a caller can never mistake an unsupported platform for success.
+module std.lite.android
+
+import std.lite.core
+
+embed C {
+    #define LITE_ANDROID_LOG_SCRATCH 256
+    #define LITE_ANDROID_TAG_SCRATCH 64
+    #define LITE_EFD_SEMAPHORE 0x1
+    #define LITE_EFD_NONBLOCK 0x800
+    #define LITE_EFD_CLOEXEC 0x80000
+    #define LITE_EFD_MASK (LITE_EFD_SEMAPHORE | LITE_EFD_NONBLOCK | LITE_EFD_CLOEXEC)
+    #define LITE_TFD_NONBLOCK 0x800
+    #define LITE_TFD_CLOEXEC 0x80000
+    #define LITE_TFD_MASK (LITE_TFD_NONBLOCK | LITE_TFD_CLOEXEC)
+
+    /* .bss only: fixed log tag/message scratch, never a general buffer. */
+    static char lite_android_log_scratch[LITE_ANDROID_LOG_SCRATCH + 1];
+    static char lite_android_tag_scratch[LITE_ANDROID_TAG_SCRATCH + 1];
+
+    /* Copy a liblog tag into fixed storage.  liblog needs NUL termination and
+       Sinter `str` values are not NUL terminated, so no pointer is exposed. */
+    static void lite_android_copy_tag(sinter_string tag) {
+        int64_t i = 0;
+        int64_t n = tag.len;
+        if (n < 0 || (n > 0 && tag.data == 0)) n = 0;
+        if (n > LITE_ANDROID_TAG_SCRATCH) n = LITE_ANDROID_TAG_SCRATCH;
+        while (i < n) {
+            lite_android_tag_scratch[i] = tag.data[i];
+            i = i + 1;
+        }
+        if (n == 0) {
+            lite_android_tag_scratch[0] = 'l';
+            lite_android_tag_scratch[1] = 'i';
+            lite_android_tag_scratch[2] = 't';
+            lite_android_tag_scratch[3] = 'e';
+            n = 4;
+        }
+        lite_android_tag_scratch[n] = '\0';
+    }
+
+#ifdef __ANDROID__
+    #include <time.h>
+    #include <unistd.h>
+
+    /* Minimal bionic/liblog ABI declarations.  The symbols are resolved by
+       libc and liblog; no Android header is required to compile the object. */
+    extern int __android_log_write(int prio, const char* tag, const char* text);
+    extern int android_get_device_api_level(void);
+    extern int eventfd(unsigned int initval, int flags);
+    extern int timerfd_create(int clockid, int flags);
+
+    struct lite_itimerspec {
+        struct timespec it_interval;
+        struct timespec it_value;
+    };
+    extern int timerfd_settime(int fd, int flags,
+                               const struct lite_itimerspec* new_value,
+                               struct lite_itimerspec* old_value);
+#endif
+
+    uint8_t androidSupported(void) {
+#ifdef __ANDROID__
+        return 1;
+#else
+        return 0;
+#endif
+    }
+
+    int32_t androidAbiCode(void) {
+#ifdef __ANDROID__
+#  if defined(__aarch64__)
+        return 1;
+#  elif defined(__arm__)
+        return 2;
+#  elif defined(__x86_64__)
+        return 3;
+#  elif defined(__i386__)
+        return 4;
+#  else
+        return 0;
+#  endif
+#else
+        return -7;
+#endif
+    }
+
+    const char* androidAbiName(void) {
+#ifdef __ANDROID__
+#  if defined(__aarch64__)
+        return "arm64-v8a";
+#  elif defined(__arm__)
+        return "armeabi-v7a";
+#  elif defined(__x86_64__)
+        return "x86_64";
+#  elif defined(__i386__)
+        return "x86";
+#  else
+        return "";
+#  endif
+#else
+        return "";
+#endif
+    }
+
+    int32_t androidCompiledApiLevel(void) {
+#ifdef __ANDROID__
+#  ifdef __ANDROID_API__
+        return (int32_t)__ANDROID_API__;
+#  else
+        return -6;
+#  endif
+#else
+        return -7;
+#endif
+    }
+
+    int32_t androidDeviceApiLevel(void) {
+#ifdef __ANDROID__
+#  if defined(__ANDROID_API__) && __ANDROID_API__ >= 24
+        int level = android_get_device_api_level();
+        if (level < 1) return -6;
+        return (int32_t)level;
+#  else
+        return -6;
+#  endif
+#else
+        return -7;
+#endif
+    }
+
+    int32_t androidLogWrite(int32_t priority, sinter_string tag,
+                            sinter_string message) {
+        int64_t i = 0;
+        int64_t n;
+        int64_t status = 0;
+        if (priority < 0 || priority > 8) return -4;
+        if (message.len < 0) return -4;
+        if (message.len > 0 && message.data == 0) return -4;
+#ifdef __ANDROID__
+        lite_android_copy_tag(tag);
+        n = message.len;
+        if (n > LITE_ANDROID_LOG_SCRATCH) {
+            n = LITE_ANDROID_LOG_SCRATCH;
+            status = -1;
+        }
+        while (i < n) {
+            lite_android_log_scratch[i] = message.data[i];
+            i = i + 1;
+        }
+        lite_android_log_scratch[n] = '\0';
+        if (__android_log_write((int)priority, lite_android_tag_scratch,
+                                lite_android_log_scratch) < 0) {
+            return -6;
+        }
+        return (int32_t)status;
+#else
+        (void)i; (void)tag; (void)message;
+        return -7;
+#endif
+    }
+
+    int32_t androidEventfd(int64_t initial, int32_t flags) {
+        if (initial < 0 || initial > 0xffffffffLL) return -4;
+        if (flags < 0 || (((int64_t)flags) & ~((int64_t)LITE_EFD_MASK)) != 0) return -4;
+#ifdef __ANDROID__
+        int fd = eventfd((unsigned int)initial, (int)flags);
+        if (fd < 0) return -6;
+        return (int32_t)fd;
+#else
+        (void)initial; (void)flags;
+        return -7;
+#endif
+    }
+
+    int32_t androidFdClose(int64_t fd) {
+        if (fd < 0) return -4;
+#ifdef __ANDROID__
+        if (close((int)fd) != 0) return -6;
+        return 0;
+#else
+        (void)fd;
+        return -7;
+#endif
+    }
+
+    int32_t androidEventfdRead(int64_t fd, int64_t* out) {
+        uint64_t value = 0;
+        if (fd < 0 || out == 0) return -4;
+#ifdef __ANDROID__
+        if ((int64_t)read((int)fd, &value, sizeof(value)) != 8) return -6;
+        *out = (int64_t)value;
+        return 0;
+#else
+        (void)value;
+        return -7;
+#endif
+    }
+
+    int32_t androidEventfdWrite(int64_t fd, int64_t value) {
+        uint64_t word;
+        if (fd < 0) return -4;
+        if (value < 0) return -4;
+        word = (uint64_t)value;
+#ifdef __ANDROID__
+        if ((int64_t)write((int)fd, &word, sizeof(word)) != 8) return -6;
+        return 0;
+#else
+        (void)word;
+        return -7;
+#endif
+    }
+
+    int32_t androidTimerfdCreate(int32_t clock_id, int32_t flags) {
+        if (clock_id != 0 && clock_id != 1 && clock_id != 7) return -4;
+        if (flags < 0 || (((int64_t)flags) & ~((int64_t)LITE_TFD_MASK)) != 0) return -4;
+#ifdef __ANDROID__
+        int fd = timerfd_create((int)clock_id, (int)flags);
+        if (fd < 0) return -6;
+        return (int32_t)fd;
+#else
+        (void)clock_id; (void)flags;
+        return -7;
+#endif
+    }
+
+    int32_t androidTimerfdArm(int64_t fd, int64_t initial_ns,
+                              int64_t interval_ns, uint8_t absolute) {
+        if (fd < 0 || initial_ns < 0 || interval_ns < 0) return -4;
+        if (absolute > 1) return -4;
+#ifdef __ANDROID__
+        struct lite_itimerspec spec;
+        spec.it_value.tv_sec = (time_t)(initial_ns / 1000000000LL);
+        spec.it_value.tv_nsec = (long)(initial_ns % 1000000000LL);
+        spec.it_interval.tv_sec = (time_t)(interval_ns / 1000000000LL);
+        spec.it_interval.tv_nsec = (long)(interval_ns % 1000000000LL);
+        if (timerfd_settime((int)fd, absolute ? 1 : 0, &spec, 0) != 0) return -6;
+        return 0;
+#else
+        (void)fd; (void)initial_ns; (void)interval_ns; (void)absolute;
+        return -7;
+#endif
+    }
+
+    int32_t androidTimerfdRead(int64_t fd, int64_t* out) {
+        uint64_t value = 0;
+        if (fd < 0 || out == 0) return -4;
+#ifdef __ANDROID__
+        if ((int64_t)read((int)fd, &value, sizeof(value)) != 8) return -6;
+        *out = (int64_t)value;
+        return 0;
+#else
+        (void)value;
+        return -7;
+#endif
+    }
+
+    int32_t androidMonotonicNanos(int64_t* out) {
+        if (out == 0) return -4;
+#ifdef __ANDROID__
+        struct timespec ts;
+        if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return -6;
+        *out = (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+        return 0;
+#else
+        (void)out;
+        return -7;
+#endif
+    }
+
+    static BytesView lite_android_view_make(
+        int32_t status, uint8_t* data, int64_t len) {
+        BytesView view = {0};
+        view.status = status;
+        view.data = data;
+        view.len = len;
+        return view;
+    }
+
+    BytesView bytesView(uint8_t* data, int64_t len) {
+        if (len < 0) return lite_android_view_make(-4, 0, 0);
+        if (len > 0 && data == 0) return lite_android_view_make(-4, 0, 0);
+        return lite_android_view_make(0, data, len);
+    }
+
+    BytesView bytesViewEmpty(void) {
+        return lite_android_view_make(0, 0, 0);
+    }
+
+    int32_t bytesViewStatus(BytesView view) {
+        return view.status;
+    }
+
+    int64_t bytesViewLen(BytesView view) {
+        return view.len;
+    }
+
+    uint8_t bytesViewValid(BytesView view) {
+        return view.status == 0;
+    }
+
+    int32_t bytesViewAt(BytesView view, int64_t index) {
+        if (view.status != 0) return view.status;
+        if (index < 0 || index >= view.len) return -3;
+        return (int32_t)view.data[index];
+    }
+
+    BytesView bytesViewSlice(BytesView view,
+                             int64_t offset, int64_t length) {
+        if (view.status != 0) return view;
+        if (offset < 0 || length < 0) return lite_android_view_make(-3, 0, 0);
+        if (offset > view.len || length > view.len - offset) {
+            return lite_android_view_make(-3, 0, 0);
+        }
+        if (length == 0) return lite_android_view_make(0, 0, 0);
+        return lite_android_view_make(0, view.data + offset, length);
+    }
+
+    int32_t bytesViewFill(BytesView view, int32_t value) {
+        int64_t i = 0;
+        if (view.status != 0) return view.status;
+        if (value < 0 || value > 255) return -4;
+        while (i < view.len) {
+            view.data[i] = (uint8_t)value;
+            i = i + 1;
+        }
+        return 0;
+    }
+
+    int32_t bytesViewCopy(BytesView dst,
+                          BytesView src) {
+        int64_t i = 0;
+        if (dst.status != 0) return dst.status;
+        if (src.status != 0) return src.status;
+        if (src.len > dst.len) return -1;
+        while (i < src.len) {
+            dst.data[i] = src.data[i];
+            i = i + 1;
+        }
+        return 0;
+    }
+}
+
+// ---- ABI / API level ------------------------------------------------------
+
+pub const ANDROID_ABI_UNKNOWN: i32 = 0
+pub const ANDROID_ABI_ARM64_V8A: i32 = 1
+pub const ANDROID_ABI_ARMEABI_V7A: i32 = 2
+pub const ANDROID_ABI_X86_64: i32 = 3
+pub const ANDROID_ABI_X86: i32 = 4
+
+pub const ANDROID_LOG_UNKNOWN: i32 = 0
+pub const ANDROID_LOG_DEFAULT: i32 = 1
+pub const ANDROID_LOG_VERBOSE: i32 = 2
+pub const ANDROID_LOG_DEBUG: i32 = 3
+pub const ANDROID_LOG_INFO: i32 = 4
+pub const ANDROID_LOG_WARN: i32 = 5
+pub const ANDROID_LOG_ERROR: i32 = 6
+pub const ANDROID_LOG_FATAL: i32 = 7
+pub const ANDROID_LOG_SILENT: i32 = 8
+
+pub const ANDROID_CLOCK_REALTIME: i32 = 0
+pub const ANDROID_CLOCK_MONOTONIC: i32 = 1
+pub const ANDROID_CLOCK_BOOTTIME: i32 = 7
+
+pub const ANDROID_EFD_SEMAPHORE: i32 = 1
+pub const ANDROID_EFD_NONBLOCK: i32 = 0x800
+pub const ANDROID_EFD_CLOEXEC: i32 = 0x80000
+
+pub const ANDROID_TFD_NONBLOCK: i32 = 0x800
+pub const ANDROID_TFD_CLOEXEC: i32 = 0x80000
+
+/// True only when the generated object was compiled for Android.
+pub bind C fun androidSupported(): bool
+
+/// ABI code selected at compile time, or LITE_ERR_UNSUPPORTED.
+pub bind C fun androidAbiCode(): i32
+
+/// ABI name ("arm64-v8a", ...), or "" when not compiled for Android.
+pub bind C fun androidAbiName(): cstr
+
+/// API level from `__ANDROID_API__`, or LITE_ERR_UNSUPPORTED.
+pub bind C fun androidCompiledApiLevel(): i32
+
+/// API level reported by the device (android_get_device_api_level), not the
+/// compile-time minimum.  Returns LITE_ERR_UNSUPPORTED before API 24 and on
+/// non-Android builds.
+pub bind C fun androidDeviceApiLevel(): i32
+
+// ---- logging (liblog) -----------------------------------------------------
+
+/// Copy a tag and message into fixed storage, then emit them through
+/// __android_log_write.  No heap and no NUL-terminated pointer is required
+/// from the caller.
+pub bind C fun androidLogWrite(priority: i32, tag: str, message: str): i32
+
+// ---- file-descriptor wrappers --------------------------------------------
+
+pub bind C fun androidEventfd(initial: i64, flags: i32): i32
+
+pub bind C fun androidFdClose(fd: i64): i32
+
+pub bind C fun androidEventfdRead(fd: i64, out: *i64): i32
+
+pub bind C fun androidEventfdWrite(fd: i64, value: i64): i32
+
+pub bind C fun androidTimerfdCreate(clockId: i32, flags: i32): i32
+
+/// Arm a timerfd.  `absolute` selects TFD_TIMER_ABSTIME.  initial and
+/// interval are integer nanoseconds; 0/0 disarms the timer.
+pub bind C fun androidTimerfdArm(fd: i64, initialNs: i64, intervalNs: i64, absolute: bool): i32
+
+pub bind C fun androidTimerfdRead(fd: i64, out: *i64): i32
+
+// ---- monotonic clock ------------------------------------------------------
+
+/// Nanoseconds from CLOCK_MONOTONIC through clock_gettime.  The result is an
+/// integer out-parameter so no floating-point or struct surface is added.
+pub bind C fun androidMonotonicNanos(out: *i64): i32
+
+// ---- fixed-capacity bytes view -------------------------------------------
+
+/// Borrowed pointer + length.  No storage is owned and no allocation is
+/// performed by any helper below.  The length is the fixed writable capacity
+/// of the view; callers create a shorter view rather than growing it.
+///
+/// This is a C struct declaration on purpose: it keeps the ABI explicit
+/// (i32 + pointer + i64) and avoids generating a reflective text helper, which
+/// would add ROM to every lite image that uses a view.
+bind C struct BytesView {
+    status: i32
+    data: *u8
+    len: i64
+}
+
+pub bind C fun bytesView(data: *u8, len: i64): BytesView
+
+/// Status stored in a view (LITE_OK or a negative creation status).
+pub bind C fun bytesViewStatus(view: BytesView): i32
+
+pub bind C fun bytesViewEmpty(): BytesView
+
+pub bind C fun bytesViewLen(view: BytesView): i64
+
+pub bind C fun bytesViewValid(view: BytesView): bool
+
+/// One byte (0..255) or a negative status code.
+pub bind C fun bytesViewAt(view: BytesView, index: i64): i32
+
+/// Bounded slice, preserving the borrowed pointer.
+pub bind C fun bytesViewSlice(view: BytesView, offset: i64, length: i64): BytesView
+
+pub bind C fun bytesViewFill(view: BytesView, value: i32): i32
+
+pub bind C fun bytesViewCopy(dst: BytesView, src: BytesView): i32

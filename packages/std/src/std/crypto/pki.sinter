@@ -23,6 +23,11 @@ embed C {
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdarg.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <dirent.h>
+#include <unistd.h>
 
 // mbedTLS headers live under either /usr/include/mbedtls or
 // /usr/include/mbedtls3 depending on the distribution.  Probe both, so the
@@ -135,6 +140,96 @@ static int64_t sinter_pki_unavailable(void) { return 1; }
     static size_t sinter_pki_parse_len(const unsigned char* buf, size_t n) {
         if (n >= 10 && buf && memcmp(buf, "-----BEGIN", 10) == 0) return n + 1;
         return n;
+    }
+
+    static int sinter_pki_is_dir(const char* path) {
+        struct stat st;
+        return path && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+    }
+
+    static int sinter_pki_is_file(const char* path) {
+        struct stat st;
+        return path && stat(path, &st) == 0 && S_ISREG(st.st_mode);
+    }
+
+    static void sinter_pki_report_append(char* report, size_t cap, const char* fmt, ...) {
+        if (!report || cap == 0) return;
+        size_t used = strlen(report);
+        if (used + 1 >= cap) return;
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(report + used, cap - used, fmt, ap);
+        va_end(ap);
+    }
+
+    static int sinter_pki_load_dir(mbedtls_x509_crt* trusted, const char* dir,
+                                   char* report, size_t cap) {
+        DIR* d = opendir(dir);
+        if (!d) {
+            sinter_pki_report_append(report, cap, "unreadable:%s\n", dir);
+            return 0;
+        }
+        int loaded = 0;
+        struct dirent* e;
+        while ((e = readdir(d)) != NULL) {
+            if (e->d_name[0] == '.') continue;
+            char path[2048];
+            int n = snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+            if (n <= 0 || (size_t)n >= sizeof(path)) continue;
+            if (mbedtls_x509_crt_parse_file(trusted, path) == 0) loaded++;
+        }
+        closedir(d);
+        if (loaded > 0) sinter_pki_report_append(report, cap, "ok:%s (%d certs)\n", dir, loaded);
+        else sinter_pki_report_append(report, cap, "empty:%s\n", dir);
+        return loaded;
+    }
+
+    static int sinter_pki_load_trust(mbedtls_x509_crt* trusted, char* report, size_t cap) {
+        int loaded = 0;
+        if (report && cap > 0) report[0] = '\0';
+        const char* override = getenv("SINTER_ANDROID_CA");
+        if (override && override[0] != '\0') {
+            if (sinter_pki_is_dir(override)) {
+                loaded += sinter_pki_load_dir(trusted, override, report, cap);
+            } else if (sinter_pki_is_file(override)) {
+                if (mbedtls_x509_crt_parse_file(trusted, override) == 0) {
+                    loaded++;
+                    sinter_pki_report_append(report, cap, "ok:%s\n", override);
+                } else {
+                    sinter_pki_report_append(report, cap, "invalid:%s\n", override);
+                }
+            } else {
+                sinter_pki_report_append(report, cap, "missing:%s\n", override);
+            }
+        }
+#ifdef __ANDROID__
+        const char* android_dirs[] = {
+            "/apex/com.android.conscrypt/cacerts",
+            "/system/etc/security/cacerts"
+        };
+        for (size_t i = 0; i < sizeof(android_dirs) / sizeof(android_dirs[0]); ++i) {
+            loaded += sinter_pki_load_dir(trusted, android_dirs[i], report, cap);
+        }
+#endif
+        const char* bundles[] = {
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+            "/etc/ssl/cert.pem"
+        };
+        for (size_t i = 0; i < sizeof(bundles) / sizeof(bundles[0]); ++i) {
+            if (!sinter_pki_is_file(bundles[i])) continue;
+            if (mbedtls_x509_crt_parse_file(trusted, bundles[i]) == 0) {
+                loaded++;
+                sinter_pki_report_append(report, cap, "ok:%s\n", bundles[i]);
+            } else {
+                sinter_pki_report_append(report, cap, "invalid:%s\n", bundles[i]);
+            }
+        }
+        if (loaded == 0 && report && cap > 0) {
+            sinter_pki_report_append(report, cap,
+                "error[E_PKI]: no certificate trust store found (set SINTER_ANDROID_CA or provide a system CA bundle)\n");
+        }
+        return loaded;
     }
 #endif
 
@@ -397,19 +492,15 @@ static int64_t sinter_pki_unavailable(void) { return 1; }
         uint32_t flags = 0;
         int verified = 0;
 
-        // Prefer the platform trust store when it exists.  This is the path
-        // for real public certificates.
+        // Prefer the platform trust store when it exists.  On Android this is
+        // the conscrypt APEX and /system CA directory; SINTER_ANDROID_CA can
+        // point at a file or directory and works on host builds too, which
+        // makes pinned/private CAs testable.
         mbedtls_x509_crt trusted;
         mbedtls_x509_crt_init(&trusted);
-        const char* bundles[] = {
-            "/etc/ssl/certs/ca-certificates.crt",
-            "/etc/pki/tls/certs/ca-bundle.crt",
-            "/etc/ssl/cert.pem"
-        };
-        for (size_t i = 0; i < sizeof(bundles) / sizeof(bundles[0]); ++i) {
-            if (mbedtls_x509_crt_parse_file(&trusted, bundles[i]) == 0) break;
-        }
-        if (trusted.raw.len != 0) {
+        char report[4096];
+        int trust_loaded = sinter_pki_load_trust(&trusted, report, sizeof(report));
+        if (trust_loaded > 0 && trusted.raw.len != 0) {
             rc = mbedtls_x509_crt_verify(&crt, &trusted, NULL, hostname, &flags, NULL, NULL);
             if (rc == 0 && flags == 0) verified = 1;
         }
@@ -432,6 +523,82 @@ static int64_t sinter_pki_unavailable(void) { return 1; }
         return 0;
 #endif
     }
+
+    /* Trust-store only verification.  Returns -1 when no trust store could be
+       loaded, 1 when the certificate chain and hostname verify, 0 otherwise. */
+    int64_t sinter_pki_certificate_verify_strict(sinter_bytes certificate, sinter_string host) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        if (host.len <= 0) return 0;
+        size_t n = 0;
+        unsigned char* buf = sinter_pki_copy_buf(certificate.data, (size_t)certificate.len, &n);
+        if (!buf || n == 0) { free(buf); return 0; }
+        char* hostname = (char*)sinter_pki_copy(host, NULL);
+        if (!hostname) { free(buf); return 0; }
+        mbedtls_x509_crt crt;
+        mbedtls_x509_crt_init(&crt);
+        int rc = mbedtls_x509_crt_parse(&crt, buf, sinter_pki_parse_len(buf, n));
+        free(buf);
+        if (rc != 0 || crt.raw.len == 0) {
+            free(hostname);
+            mbedtls_x509_crt_free(&crt);
+            return 0;
+        }
+        mbedtls_x509_crt trusted;
+        mbedtls_x509_crt_init(&trusted);
+        char report[4096];
+        int trust_loaded = sinter_pki_load_trust(&trusted, report, sizeof(report));
+        int64_t result = 0;
+        if (trust_loaded <= 0 || trusted.raw.len == 0) {
+            result = -1;
+        } else {
+            uint32_t flags = 0;
+            rc = mbedtls_x509_crt_verify(&crt, &trusted, NULL, hostname, &flags, NULL, NULL);
+            result = (rc == 0 && flags == 0) ? 1 : 0;
+        }
+        mbedtls_x509_crt_free(&trusted);
+        mbedtls_x509_crt_free(&crt);
+        free(hostname);
+        return result;
+#else
+        (void)certificate; (void)host;
+        return -1;
+#endif
+    }
+
+    sinter_string sinter_pki_trust_report(void) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        mbedtls_x509_crt trusted;
+        mbedtls_x509_crt_init(&trusted);
+        char report[4096];
+        int loaded = sinter_pki_load_trust(&trusted, report, sizeof(report));
+        if (loaded > 0 && trusted.raw.len != 0 && report[0] == '\0') {
+            sinter_pki_report_append(report, sizeof(report), "ok:trust store loaded\n");
+        }
+        mbedtls_x509_crt_free(&trusted);
+        if (report[0] == '\0') {
+            sinter_pki_report_append(report, sizeof(report),
+                "error[E_PKI]: no certificate trust store found\n");
+        }
+        return sinter_string_from_cstr(report);
+#else
+        return sinter_string_from_cstr(
+            "error[E_PKI]: mbedTLS is unavailable, so no trust store can be loaded");
+#endif
+    }
+
+    int64_t sinter_pki_trust_loaded(void) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        mbedtls_x509_crt trusted;
+        mbedtls_x509_crt_init(&trusted);
+        char report[4096];
+        int loaded = sinter_pki_load_trust(&trusted, report, sizeof(report));
+        int ok = loaded > 0 && trusted.raw.len != 0 ? 1 : 0;
+        mbedtls_x509_crt_free(&trusted);
+        return ok;
+#else
+        return 0;
+#endif
+    }
 }
 
 bind C fun sinter_pki_rsa_generate(bits: i64): str
@@ -442,6 +609,9 @@ bind C fun sinter_pki_ec_sign(privateKey: str, data: bytes): bytes
 bind C fun sinter_pki_ec_verify(publicKey: str, data: bytes, signature: bytes): i64
 bind C fun sinter_pki_certificate_parse(pem: bytes): str
 bind C fun sinter_pki_certificate_verify(certificate: bytes, host: str): i64
+bind C fun sinter_pki_certificate_verify_strict(certificate: bytes, host: str): i64
+bind C fun sinter_pki_trust_report(): str
+bind C fun sinter_pki_trust_loaded(): i64
 
 /// Backend name. mbedTLS is linked statically when this module is imported.
 pub fun pkiBackend(): str => "mbedtls"
@@ -495,3 +665,27 @@ pub fun certificateParse(certificate: bytes): str {
 /// trust store), including the hostname and the current validity period.
 pub fun certificateVerify(certificate: bytes, host: str): bool =>
     sinter_pki_certificate_verify(certificate, host) != 0
+
+/// Verify against the platform trust store only.  Android reads
+/// `/apex/com.android.conscrypt/cacerts` and `/system/etc/security/cacerts`;
+/// host targets keep the existing `/etc/ssl/...` bundles.  `SINTER_ANDROID_CA`
+/// may name a PEM file or a directory and takes precedence on every target.
+///
+/// Unlike `certificateVerify`, this never uses the presented chain as its own
+/// anchor.  If no store can be loaded it throws `error[E_PKI]` with the paths
+/// that were inspected.
+pub fun certificateVerifyStrict(certificate: bytes, host: str): bool {
+    val result = sinter_pki_certificate_verify_strict(certificate, host)
+    if result < 0 {
+        throw "error[E_PKI]: no certificate trust store available (see trustStoreReport())"
+    }
+    ret result != 0
+}
+
+/// Human-readable report of the trust paths inspected by the last load.  The
+/// string starts with `error[E_PKI]` when nothing was found.
+pub fun trustStoreReport(): str => sinter_pki_trust_report()
+
+/// True when at least one CA certificate could be loaded from the platform
+/// store or `SINTER_ANDROID_CA`.
+pub fun trustStoreLoaded(): bool => sinter_pki_trust_loaded() != 0

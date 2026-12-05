@@ -1,0 +1,54 @@
+module main
+import std
+import std.plat.android.asset
+
+fun main(): void {
+    println(assetBackend())
+    println(hasContext())
+    println(setContext(null, null))
+    println(hasContext())
+    println(lastAssetError().startsWith("error[E_ANDROID_UNSUPPORTED]"))
+
+    try {
+        readAsset("definitely-missing.txt")
+        println(false)
+    } catch (e: str) {
+        println(e.startsWith("error[E_ANDROID_UNSUPPORTED]"))
+    }
+    println(lastAssetError().startsWith("error[E_ANDROID_UNSUPPORTED]"))
+
+    try {
+        listAssets("")
+        println(false)
+    } catch (e: str) {
+        println(e.startsWith("error[E_ANDROID_UNSUPPORTED]"))
+    }
+
+    try {
+        safReadBytes("content://sinter.test/doc/1")
+        println(false)
+    } catch (e: str) {
+        println(e.startsWith("error[E_ANDROID_UNSUPPORTED]"))
+    }
+
+    try {
+        safWriteBytes("content://sinter.test/doc/1", "x".toBytes())
+        println(false)
+    } catch (e: str) {
+        println(e.startsWith("error[E_ANDROID_UNSUPPORTED]"))
+    }
+
+    try {
+        safOpenInputStream("content://sinter.test/doc/1")
+        println(false)
+    } catch (e: str) {
+        println(e.startsWith("error[E_ANDROID_UNSUPPORTED]"))
+    }
+
+    try {
+        safDisplayName("content://sinter.test/doc/1")
+        println(false)
+    } catch (e: str) {
+        println(e.startsWith("error[E_ANDROID_UNSUPPORTED]"))
+    }
+}

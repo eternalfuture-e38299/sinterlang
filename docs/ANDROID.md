@@ -38,13 +38,13 @@ compile time.
 | Realtime | `librt.so` | inside libc (mostly) | do not add `-lrt` |
 | Dynamic loader | `dlopen` in libc / `libdl` | `libdl.so` | `std.dl` works; only libc/liblog/libandroid/libm/libdl may be `.so` |
 | Math | `libm.so` | `libm.so` | `-lm` |
-| Logging | syslog / stderr | `liblog.so` (`__android_log_print`) | not wired into `std.log` yet (J2) |
+| Logging | syslog / stderr | `liblog.so` (`__android_log_print`) | `std.log` selects the liblog backend on Android; `-llog` is emitted only when the logger is generated |
 | C++ runtime | system libstdc++ | app must ship `c++_static` | toolchain forces `c++_static` |
 | Locale | full locale archive | C/POSIX locales only | `std.text.locale` is partial |
 | `sys/event.h` (kqueue) | not on Linux | absent | use epoll/poll, not kqueue |
 | io_uring | kernel feature | header exists, syscalls blocked by seccomp | compile-time `E_URING_UNAVAILABLE` |
-| Trust store | `/etc/ssl/certs` | `/apex/com.android.conscrypt/cacerts`, `/system/etc/security/cacerts` | `std.crypto.pki` does not read it yet (J2) |
-| `fork`/`exec` | unrestricted | app sandbox restricts exec of non-native files | `std.process.exec` is partial |
+| Trust store | `/etc/ssl/certs` | `/apex/com.android.conscrypt/cacerts`, `/system/etc/security/cacerts` | `std.crypto.pki` loads Android system stores, with `SINTER_ANDROID_CA` override |
+| `fork`/`exec` | unrestricted | app sandbox restricts exec of non-native files | `std.process.exec` enforces the app-private sandbox and clears loader environment variables |
 | `-static` | allowed | unsupported for APKs | toolchain rejects `-static` |
 
 The Android link whitelist is enforced by `sinter --print-link`: only
@@ -60,7 +60,7 @@ mbedTLS and LZ4 must be static archives selected inside a
   `timerfd`, `inotify`, `signalfd`, `pthread`, `dlopen`.
 - `getrandom` (API 28+) with `/dev/urandom` fallback.
 - `android/log.h` (`liblog`) and `android/native_window.h`/`AAssetManager`
-  (`libandroid`), although Sinter does not expose assets yet.
+  (`libandroid`); `std.plat.android.asset` exposes APK assets and SAF documents.
 - `ucontext` (`makecontext`/`swapcontext`) — used by the CPS async runtime.
 - POSIX `regex.h`, `glob.h`, `fnmatch.h`, `termios.h`, `sys/shm.h`,
   `sys/resource.h`.
@@ -112,7 +112,12 @@ cmake -S generated -B build-android -G Ninja \
   -DSINTER_TARGET=aarch64-linux-android24
 ```
 
-Static third-party archives:
+Static third-party archives are shipped per ABI under
+`tools/android/prebuilt/<abi>/{lib,include}` for `arm64-v8a`, `armeabi-v7a`
+and `x86_64` (mbedTLS 3.6.7 and LZ4 1.10.0, API 24, `-fPIC`, stripped).  The
+toolchain selects them automatically; rebuild with
+`tools/android/build_prebuilt.sh` and verify with
+`tools/android/verify_prebuilt.sh`.  Explicit overrides remain available:
 
 ```sh
 -DSINTER_ANDROID_MBEDTLS_DIR=/path/to/abi/lib
@@ -159,67 +164,146 @@ same value as `apiLevel()`, so API-specific branches are compile-time as well.
 
 | Need | Android mechanism | Sinter status |
 |---|---|---|
-| APK assets | `AAssetManager` from `libandroid` | **not implemented** (J2) |
-| User documents | Storage Access Framework (SAF) through Java/Kotlin | **not implemented** (J2) |
+| APK assets | `AAssetManager` from `libandroid` | implemented in `std.plat.android.asset` |
+| User documents | Storage Access Framework (SAF) through Java/Kotlin | implemented byte read/write + display name via JNI |
 | App-private files | path from `Context.getFilesDir()`; normal POSIX I/O | works via `std.io`/`std.file` if the app passes the path |
-| External storage | scoped storage; requires SAF or app-specific directory | no dedicated helper |
+| External storage | scoped storage; requires SAF or app-specific directory | SAF helpers; no generic directory walker |
 | Shared preferences | Java/Kotlin API | out of scope |
 
-Sinter has no JNI bridge in this tree.  An Android host app should pass an
-already-opened file descriptor or an app-private absolute path to native code.
+The host app passes its `JavaVM*` and `Context` jobject once:
+
+```sinter
+import std
+import std.plat.android.asset
+
+setContext(vm as ptr, context as ptr)
+val data = readAsset("shaders/default.spv")
+val text = safReadBytes(contentUri)
+safWriteBytes(contentUri, data)
+```
+
+`readAsset` throws `E_ANDROID_ASSET` when the asset is missing.  On a
+non-Android target every asset/SAF entry point throws
+`E_ANDROID_UNSUPPORTED`; there is deliberately no stdio fallback because that
+would hide a packaging mistake.  `listAssets(prefix)` enumerates one directory
+level.  SAF input streams are verified for file-backed providers; cloud
+providers need the host app to pass an already-open descriptor.
 
 ## 7. Logging (`liblog`)
 
-`std.log` currently writes to stderr.  On Android, stderr from a native
-executable is visible only when launched from a terminal; an APK should use
-`__android_log_print`.  A `std.plat.android.log` helper is **not implemented**
-in J1 and remains in J2.  The link whitelist already permits `liblog.so`, so the
-follow-up is a small C binding plus a priority mapping, not a toolchain change.
+`std.log` selects its backend at compile time.  On Android, log records go
+through `__android_log_print` with the logger name as tag and the Sinter level
+mapped to the matching Android priority.  On every other target the existing
+stderr formatting is unchanged.  `logBackend()` reports `"android-log"` or
+`"stderr"`.
+
+The compiler emits `target_link_libraries(<target> PRIVATE log)` only when the
+generated sources include the logger, so programs that never log do not acquire
+a `liblog.so` dependency.  `liblog` is on the `--print-link` whitelist.
 
 ## 8. TLS and CA paths
 
-`std.net.tls` loads OpenSSL with `dlopen`.  Android has no public system
-`libssl.so`/`libcrypto.so` for apps, so `tlsAvailable()` is false and the module
-throws `error[E_NOT_IMPLEMENTED]`; it never falls back to plaintext.  To use TLS
-on Android in a future change, vendor BoringSSL/OpenSSL as a static archive or
-ship `libssl.so`/`libcrypto.so` in the APK and extend the whitelist deliberately.
+Android uses `/apex/com.android.conscrypt/cacerts` and
+`/system/etc/security/cacerts` instead of the glibc bundle locations.
+`std.crypto.pki` loads those directories on Android and also accepts
+`SINTER_ANDROID_CA` as a PEM file or directory.  `trustStoreReport()` and
+`trustStoreLoaded()` expose what was found.  `certificateVerifyStrict()` throws
+`error[E_PKI]` when no trust store can be loaded; the compatible
+`certificateVerify()` keeps the caller-chain fallback for pinned or offline use.
 
-`std.crypto.pki` (mbedTLS) looks for these CA bundles:
-
-```
-/etc/ssl/certs/ca-certificates.crt
-/etc/pki/tls/certs/ca-bundle.crt
-/etc/ssl/cert.pem
-```
-
-None exist on Android.  Certificate verification therefore uses the caller's
-chain as the trust anchor.  Reading the Android system store
-(`/apex/com.android.conscrypt/cacerts/`, `/system/etc/security/cacerts/`) is a
-J2 item.  mbedTLS must be cross-built as static archives for the ABI and passed
-through `SINTER_ANDROID_MBEDTLS_DIR`.
+`std.net.tls` still has no system TLS/BoringSSL backend; cipher suites and
+session handling remain the portable implementation.  mbedTLS is cross-built
+as static archives for each ABI and linked only for programs importing
+`std.crypto.pki`.
 
 ## 9. Failure codes
 
 | Code | Meaning | When |
 |---|---|---|
-| `E_ANDROID_UNSUPPORTED` | a non-bionic `.so` was requested, or the NDK/toolchain is missing | `sinter --print-link`, `tools/android/build.sh` |
+| `E_ANDROID_UNSUPPORTED` | a non-bionic `.so` was requested, or the NDK/toolchain is missing / a platform API is unavailable | `sinter --print-link`, `tools/android/build.sh`, std API |
 | `E_SIMD_UNAVAILABLE` | `@simd_require` cannot be satisfied by the Android target | compile time (`sem`) |
 | `E_URING_UNAVAILABLE` | `@require_uring` used for Android, or `io_uring_setup` failed | compile time (`sem`) / runtime |
-| `E_NOT_IMPLEMENTED` | an optional library (TLS, LZ4, ZSTD, ICU) is absent | runtime |
+| `E_ANDROID_ASSET` | APK asset/SAF document missing, JNI context absent, or unsupported provider | runtime |
+| `E_ANDROID_SANDBOX` | executable outside the app-private sandbox or disabled shell helper | runtime |
+| `E_PKI` | certificate parse/verification failed or no trust store loaded (strict) | runtime |
+| `E_NOT_IMPLEMENTED` | an optional library (TLS, ZSTD, ICU) is absent | runtime |
 
-`@require_uring` now rejects Android even though the target OS is `linux`:
+`@require_uring` rejects Android even though the target OS is `linux`:
 the bionic seccomp policy blocks the io_uring syscalls for apps.
 
-## 10. J2 — remaining Android-specific std work
+## 10. Android std branches (K3)
 
-These are deliberately **not** claimed as implemented:
+Implemented in `std`:
 
-- `AAssetManager` (`libandroid`) asset reads and APK asset enumeration.
-- SAF / `ContentResolver` bridge (needs a host-app callback or JNI).
-- `eventfd` / `timerfd` wrappers in `std.io` (the syscalls exist; no std API).
-- `__android_log_print` backend for `std.log`.
-- Android CA store parsing in `std.crypto.pki`.
+- `std.plat.android.asset`: APK assets via `AAssetManager` and SAF documents via
+  `ContentResolver`/JNI.  The app supplies `JavaVM*` and `Context` through
+  `setContext`; there is no implicit context discovery.  Missing or unsupported
+  resources report `E_ANDROID_ASSET`.
+- `std.plat.android.fd`: `eventfd`/`timerfd` plus `async fun awaitEventFd` and
+  `awaitTimerFd`, completed by the generated async runtime.  Non-Linux targets
+  report `E_ANDROID_UNSUPPORTED`.
+- `std.log`: liblog backend selected on Android.
+- `std.crypto.pki`: Android CA directory loading with `SINTER_ANDROID_CA`
+  override and strict verification.
+- `std.process.exec`: app-private sandbox enforcement, `realpath` containment,
+  loader-environment sanitising, close-on-exec; API 34+ uses `posix_spawn` with
+  `addchdir_np`, older APIs use the fork/exec path.
+- Prebuilt static mbedTLS/LZ4 for `arm64-v8a`, `armeabi-v7a` and `x86_64`
+  under `tools/android/prebuilt`, with reproducible build and verification
+  scripts.
+
+Remaining verification limits (not missing APIs):
+
+- JNI/SAF/AAsset code is compile- and link-verified with the NDK but is not
+  executed on a device or emulator in this repository's tests.
+- `safOpenInputStream` exposes descriptors only for file-backed providers;
+  other providers must use `safReadBytes`.
+- Asset enumeration walks one directory level, not a recursive tree.
+- The Android CPS fiber backend is unavailable because bionic does not export
+  the `ucontext` functions; Android defaults to the pthread async backend.
+
+## 11. Remaining Android work
+
+Still not claimed as done:
+
+- Real-device/emulator execution for JNI/SAF/AAsset paths; repository tests
+  compile and link them with the NDK only.
+- Cloud/document providers beyond file-backed `safOpenInputStream`.
+- Recursive asset enumeration.
 - A system TLS backend or bundled BoringSSL for `std.net.tls`.
-- Prebuilt static mbedTLS/LZ4 recipes for all four ABIs.
-- Android-specific `std.process.exec` constraints, job/session handling.
-- Instrumentation/backtrace validation on real devices and API 21–23.
+- CPS async backend on bionic; Android uses the pthread backend.
+- Process groups/sessions/PTY in the Android sandbox, and API 21–23 devices.
+- `x86` prebuilt archives (source build only); APK packaging, instrumentation
+  and backtrace integration.
+
+## 12. std-lite Android tier
+
+`packages/std-lite/src/std/lite/android.sinter` is an independent, heap-free
+Android tier:
+
+- compile-time ABI/API (`__ANDROID__`, `__ANDROID_API__`, arch) and
+  `android_get_device_api_level`;
+- `__android_log_write` with fixed static tag/message buffers (no malloc);
+- `eventfd`/`timerfd`/`close`/`read`/`write` raw descriptors;
+- `clock_gettime(CLOCK_MONOTONIC)`;
+- fixed-capacity `BytesView` (pointer + length) with status codes.
+
+It imports no `std.*`, uses no heap, threads, filesystem, floating point,
+generics, dynlib or async. Non-Android valid calls return
+`LITE_ERR_UNSUPPORTED`.
+
+ROM report (`packages/std-lite/rom_report.sh --android`) cross-compiles with
+the NDK and enforces 4 KiB/module and 32 KiB total:
+
+| ABI | std.lite.android ROM | lite subtotal (excl. runtime) |
+|---|---:|---:|
+| arm64-v8a | 2475 | 8314 |
+| armeabi-v7a | 2461 | 11760 |
+| x86_64 | 3074 | 8863 |
+
+Runtime text (~5.9–6.2 KiB) is reported separately as INFO and excluded from
+the budget.  Host `std_lite`, `std_lite_bad`, `lite_mix`, `std_lite_android`
+and `std_lite_android_bad` tests pass; the Android `abi_check.sh` compiles and
+links the arm64 object with `liblog`, with a host `-D__ANDROID__` compile
+fallback.  ROM numbers are object `text+data` sizes, not final APK size, and
+device execution is not part of the test suite.

@@ -1,0 +1,8 @@
+[package]
+name = "std_lite_android_bad"
+version = "0.1.0"
+entry = "src/main.sinter"
+
+[dependencies]
+std-lite = { version = "0.1.0", source = "path:../../../packages/std-lite" }
+std = { version = "1.8.0", source = "path:../../../packages/std" }

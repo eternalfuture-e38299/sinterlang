@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// eventfd / timerfd completion primitives.
+//
+// Android (bionic) and Linux expose both syscalls; the wrappers below stay
+// thin so they can be used from epoll loops or from the async runtime.  On
+// other targets every constructor returns -1 and `fdLastError()` explains that
+// the platform is unavailable.
+//
+// `awaitEventFd` is an `async fun`: the generated future is completed by the
+// normal Sinter async runtime (`sinter_future_complete`) when the blocking
+// eventfd read returns.  A writer on another OS thread (or an epoll loop that
+// writes the eventfd) wakes it; no polling or fabricated completion is used.
+module std.plat.android.fd
+
+import std
+import std.sys.posix
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <errno.h>
+
+#if defined(__linux__)
+#include <unistd.h>
+#include <sys/eventfd.h>
+#include <sys/timerfd.h>
+#include <time.h>
+#endif
+
+    static char sinter_fd_error[256];
+
+    static void sinter_fd_clear_error(void) {
+        sinter_fd_error[0] = '\0';
+    }
+
+    static void sinter_fd_errorf(const char* fmt, ...) {
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(sinter_fd_error, sizeof(sinter_fd_error), fmt, ap);
+        va_end(ap);
+    }
+
+    sinter_string sinter_fd_last_error(void) {
+        return sinter_string_from_cstr(sinter_fd_error);
+    }
+
+    int64_t sinter_fd_available(void) {
+#if defined(__linux__)
+        return 1;
+#else
+        return 0;
+#endif
+    }
+
+    int64_t sinter_fd_eventfd_new(int64_t init, int64_t flags) {
+#if defined(__linux__)
+        sinter_fd_clear_error();
+        if (init < 0 || init > 0xffffffffLL) {
+            sinter_fd_errorf("error[E_ANDROID_UNSUPPORTED]: eventfd initial value is outside uint32 range");
+            errno = EINVAL;
+            return -1;
+        }
+        int fd = eventfd((unsigned int)init, (int)flags);
+        if (fd < 0) sinter_fd_errorf("eventfd failed: %s", strerror(errno));
+        return (int64_t)fd;
+#else
+        (void)init; (void)flags;
+        sinter_fd_errorf("error[E_ANDROID_UNSUPPORTED]: eventfd is available only on Android/Linux");
+        errno = ENOSYS;
+        return -1;
+#endif
+    }
+
+    int64_t sinter_fd_eventfd_write(int64_t fd, int64_t value) {
+#if defined(__linux__)
+        sinter_fd_clear_error();
+        if (fd < 0 || value < 0) {
+            sinter_fd_errorf("eventfd write: invalid fd or value");
+            errno = EINVAL;
+            return -1;
+        }
+        uint64_t v = (uint64_t)value;
+        for (;;) {
+            ssize_t n = write((int)fd, &v, sizeof(v));
+            if (n == (ssize_t)sizeof(v)) return 0;
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) sinter_fd_errorf("eventfd write failed: %s", strerror(errno));
+            else sinter_fd_errorf("eventfd write wrote %lld of 8 bytes", (long long)n);
+            return -1;
+        }
+#else
+        (void)fd; (void)value;
+        sinter_fd_errorf("error[E_ANDROID_UNSUPPORTED]: eventfd is available only on Android/Linux");
+        errno = ENOSYS;
+        return -1;
+#endif
+    }
+
+    int64_t sinter_fd_eventfd_read(int64_t fd) {
+#if defined(__linux__)
+        sinter_fd_clear_error();
+        if (fd < 0) {
+            sinter_fd_errorf("eventfd read: invalid fd");
+            errno = EINVAL;
+            return -1;
+        }
+        uint64_t v = 0;
+        for (;;) {
+            ssize_t n = read((int)fd, &v, sizeof(v));
+            if (n == (ssize_t)sizeof(v)) return (int64_t)v;
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) sinter_fd_errorf("eventfd read failed: %s", strerror(errno));
+            else sinter_fd_errorf("eventfd read returned %lld of 8 bytes", (long long)n);
+            return -1;
+        }
+#else
+        (void)fd;
+        sinter_fd_errorf("error[E_ANDROID_UNSUPPORTED]: eventfd is available only on Android/Linux");
+        errno = ENOSYS;
+        return -1;
+#endif
+    }
+
+    int64_t sinter_fd_timerfd_new(int64_t clock_id, int64_t flags) {
+#if defined(__linux__)
+        sinter_fd_clear_error();
+        int fd = timerfd_create((clockid_t)clock_id, (int)flags);
+        if (fd < 0) sinter_fd_errorf("timerfd_create failed: %s", strerror(errno));
+        return (int64_t)fd;
+#else
+        (void)clock_id; (void)flags;
+        sinter_fd_errorf("error[E_ANDROID_UNSUPPORTED]: timerfd is available only on Android/Linux");
+        errno = ENOSYS;
+        return -1;
+#endif
+    }
+
+    int64_t sinter_fd_timerfd_set(int64_t fd, int64_t relative_ms, int64_t interval_ms) {
+#if defined(__linux__)
+        sinter_fd_clear_error();
+        if (fd < 0 || relative_ms < 0 || interval_ms < 0) {
+            sinter_fd_errorf("timerfd_set: invalid fd or negative duration");
+            errno = EINVAL;
+            return -1;
+        }
+        struct itimerspec its;
+        memset(&its, 0, sizeof(its));
+        its.it_value.tv_sec = (time_t)(relative_ms / 1000);
+        its.it_value.tv_nsec = (long)((relative_ms % 1000) * 1000000L);
+        if (interval_ms > 0) {
+            its.it_interval.tv_sec = (time_t)(interval_ms / 1000);
+            its.it_interval.tv_nsec = (long)((interval_ms % 1000) * 1000000L);
+        }
+        if (timerfd_settime((int)fd, 0, &its, NULL) != 0) {
+            sinter_fd_errorf("timerfd_settime failed: %s", strerror(errno));
+            return -1;
+        }
+        return 0;
+#else
+        (void)fd; (void)relative_ms; (void)interval_ms;
+        sinter_fd_errorf("error[E_ANDROID_UNSUPPORTED]: timerfd is available only on Android/Linux");
+        errno = ENOSYS;
+        return -1;
+#endif
+    }
+
+    int64_t sinter_fd_timerfd_read(int64_t fd) {
+#if defined(__linux__)
+        sinter_fd_clear_error();
+        if (fd < 0) {
+            sinter_fd_errorf("timerfd read: invalid fd");
+            errno = EINVAL;
+            return -1;
+        }
+        uint64_t expirations = 0;
+        for (;;) {
+            ssize_t n = read((int)fd, &expirations, sizeof(expirations));
+            if (n == (ssize_t)sizeof(expirations)) return (int64_t)expirations;
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) sinter_fd_errorf("timerfd read failed: %s", strerror(errno));
+            else sinter_fd_errorf("timerfd read returned %lld of 8 bytes", (long long)n);
+            return -1;
+        }
+#else
+        (void)fd;
+        sinter_fd_errorf("error[E_ANDROID_UNSUPPORTED]: timerfd is available only on Android/Linux");
+        errno = ENOSYS;
+        return -1;
+#endif
+    }
+
+    int64_t sinter_fd_close(int64_t fd) {
+        if (fd < 0) return 0;
+#if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)
+        int rc;
+        do { rc = close((int)fd); } while (rc != 0 && errno == EINTR);
+        if (rc != 0) sinter_fd_errorf("close failed: %s", strerror(errno));
+        return (int64_t)rc;
+#else
+        (void)fd;
+        sinter_fd_errorf("error[E_ANDROID_UNSUPPORTED]: fd close is unavailable on this target");
+        errno = ENOSYS;
+        return -1;
+#endif
+    }
+}
+
+bind C fun sinter_fd_available(): i64
+bind C fun sinter_fd_last_error(): str
+bind C fun sinter_fd_eventfd_new(init: i64, flags: i64): i64
+bind C fun sinter_fd_eventfd_write(fd: i64, value: i64): i64
+bind C fun sinter_fd_eventfd_read(fd: i64): i64
+bind C fun sinter_fd_timerfd_new(clockId: i64, flags: i64): i64
+bind C fun sinter_fd_timerfd_set(fd: i64, relativeMs: i64, intervalMs: i64): i64
+bind C fun sinter_fd_timerfd_read(fd: i64): i64
+bind C fun sinter_fd_close(fd: i64): i64
+
+/// Linux `EFD_SEMAPHORE` / `EFD_CLOEXEC` flag values (also valid on bionic).
+pub const EFD_SEMAPHORE: i64 = 1
+pub const EFD_CLOEXEC: i64 = 0x80000
+pub const EFD_NONBLOCK: i64 = 0x800
+
+/// Linux `TFD_CLOEXEC` / `TFD_NONBLOCK` and clock ids.
+pub const TFD_CLOEXEC: i64 = 0x80000
+pub const TFD_NONBLOCK: i64 = 0x800
+pub const CLOCK_MONOTONIC_ID: i64 = 1
+pub const CLOCK_REALTIME_ID: i64 = 0
+
+/// True on Android and Linux.
+pub fun fdAvailable(): bool => sinter_fd_available() != 0
+
+/// Last failure; starts with `error[E_ANDROID_UNSUPPORTED]` off Android/Linux.
+pub fun fdLastError(): str => sinter_fd_last_error()
+
+/// Create an eventfd.  `flags` is the native mask (default: close-on-exec).
+pub fun eventfdNew(init: i64 = 0, flags: i64 = EFD_CLOEXEC): i64 =>
+    sinter_fd_eventfd_new(init, flags)
+
+/// Write an eventfd counter.  Returns 0 or -1.
+pub fun eventfdWrite(fd: i64, value: i64): i64 => sinter_fd_eventfd_write(fd, value)
+
+/// Block until an eventfd counter is available and return it.
+pub fun eventfdRead(fd: i64): i64 => sinter_fd_eventfd_read(fd)
+
+/// Create a timerfd (default: `CLOCK_MONOTONIC`, close-on-exec).
+pub fun timerfdNew(clockId: i64 = CLOCK_MONOTONIC_ID, flags: i64 = TFD_CLOEXEC): i64 =>
+    sinter_fd_timerfd_new(clockId, flags)
+
+/// Arm a timerfd with a relative first expiry and optional interval, both ms.
+pub fun timerfdSet(fd: i64, relativeMs: i64, intervalMs: i64 = 0): i64 =>
+    sinter_fd_timerfd_set(fd, relativeMs, intervalMs)
+
+/// Block until a timerfd expires and return the expirations count.
+pub fun timerfdRead(fd: i64): i64 => sinter_fd_timerfd_read(fd)
+
+/// Close an fd; returns 0 on success (negative fd is a no-op).
+pub fun close(fd: i64): i64 => sinter_fd_close(fd)
+
+/// Alias for callers that already have a `closeFd` naming convention.
+pub fun closeFd(fd: i64): i64 => sinter_fd_close(fd)
+
+/// Await one eventfd read as a Sinter Future.
+///
+/// The generated async wrapper runs the blocking read and calls the runtime's
+/// `sinter_future_complete` when the writer wakes the descriptor.  Off
+/// Android/Linux the body returns -1 immediately; check `fdAvailable()` first
+/// to distinguish that from a real event value.
+pub async fun awaitEventFd(fd: i64): i64 => eventfdRead(fd)
+
+/// Await one timerfd expiry as a Sinter Future (see `awaitEventFd`).
+pub async fun awaitTimerFd(fd: i64): i64 => timerfdRead(fd)

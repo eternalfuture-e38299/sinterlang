@@ -1,0 +1,20 @@
+// @lite
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Negative boundary for the Android tier: importing std.lite.android must not
+// relax the lite gate.  Heap-related, thread and filesystem imports plus
+// floating point are still rejected with E_LITE_VIOLATION.
+module std_lite_android_bad
+
+import std.lite.android
+import std.memory
+import std.thread
+import std.file
+
+fun main(): void {
+    val ratio: f32 = 1.5
+    if ratio > 0.0 && androidSupported() {
+        androidLogWrite(ANDROID_LOG_INFO, "bad", "unreachable")
+    }
+}

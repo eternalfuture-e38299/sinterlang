@@ -1,0 +1,21 @@
+module main
+import std
+import std.thread
+import std.time.clock
+import std.plat.android.fd
+
+fun writer(arg: ptr): ptr {
+    sleepMillis(30)
+    eventfdWrite(intFromPtr(arg), 9)
+    ret null
+}
+
+async fun main(): void {
+    println(fdAvailable())
+    val e = eventfdNew()
+    val t = Thread(writer, ptrFromInt(e))
+    val value = await awaitEventFd(e)
+    println(value)
+    t.join()
+    println(close(e))
+}

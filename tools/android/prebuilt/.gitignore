@@ -1,0 +1,5 @@
+# The root .gitignore ignores *.a build products.  These archives are
+# intentionally checked in so Android builds work without a local NDK build of
+# mbedTLS/LZ4.  Re-include them here (the parent directory itself is not
+# ignored, so this negation is allowed).
+!**/*.a

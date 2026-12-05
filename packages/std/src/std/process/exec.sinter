@@ -14,6 +14,7 @@ embed C {
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <errno.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -23,6 +24,150 @@ embed C {
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <limits.h>
+#include <fcntl.h>
+#include <dirent.h>
+#endif
+#ifdef __ANDROID__
+#include <spawn.h>
+extern char** environ;
+#endif
+
+    static char sinter_proc_sandbox_error[512];
+#ifdef __ANDROID__
+    static char sinter_proc_sandbox_root[PATH_MAX];
+#endif
+
+    static char* sinter_proc_cstr(sinter_string s);
+
+    static void sinter_proc_sandbox_clear_error(void) {
+        sinter_proc_sandbox_error[0] = '\0';
+    }
+
+    static void sinter_proc_sandbox_errorf(const char* fmt, ...) {
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(sinter_proc_sandbox_error, sizeof(sinter_proc_sandbox_error), fmt, ap);
+        va_end(ap);
+    }
+
+    sinter_string sinter_proc_sandbox_last_error(void) {
+        return sinter_string_from_cstr(sinter_proc_sandbox_error);
+    }
+
+    int64_t sinter_proc_set_sandbox(sinter_string path) {
+#ifdef __ANDROID__
+        sinter_proc_sandbox_clear_error();
+        char* p = sinter_proc_cstr(path);
+        if (!p) {
+            sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: out of memory");
+            return -1;
+        }
+        if (p[0] != '/') {
+            sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: app-private directory must be absolute: %s", p);
+            free(p);
+            return -1;
+        }
+        char* real = realpath(p, NULL);
+        free(p);
+        if (!real) {
+            sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: cannot resolve app-private directory: %s", strerror(errno));
+            return -1;
+        }
+        size_t n = strlen(real);
+        if (n >= sizeof(sinter_proc_sandbox_root)) {
+            sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: app-private directory path is too long");
+            free(real);
+            return -1;
+        }
+        memcpy(sinter_proc_sandbox_root, real, n + 1);
+        free(real);
+        return 0;
+#else
+        (void)path;
+        sinter_proc_sandbox_errorf("error[E_ANDROID_UNSUPPORTED]: process sandbox is an Android-only feature");
+        errno = ENOSYS;
+        return -1;
+#endif
+    }
+
+    int64_t sinter_proc_has_sandbox(void) {
+#ifdef __ANDROID__
+        return sinter_proc_sandbox_root[0] != '\0' ? 1 : 0;
+#else
+        return 0;
+#endif
+    }
+
+    sinter_string sinter_proc_sandbox_dir(void) {
+#ifdef __ANDROID__
+        return sinter_string_from_cstr(sinter_proc_sandbox_root);
+#else
+        return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    sinter_string sinter_proc_sandbox_diagnose(void) {
+#ifdef __ANDROID__
+        if (sinter_proc_sandbox_root[0] == '\0') {
+            sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: no app-private sandbox directory configured; call setAndroidSandbox(path)");
+            return sinter_string_from_cstr(sinter_proc_sandbox_error);
+        }
+        return sinter_string_from_cstr(sinter_proc_sandbox_root);
+#else
+        sinter_proc_sandbox_errorf("error[E_ANDROID_UNSUPPORTED]: process sandbox is an Android-only feature");
+        return sinter_string_from_cstr(sinter_proc_sandbox_error);
+#endif
+    }
+
+#ifdef __ANDROID__
+    static int sinter_proc_inside_sandbox(const char* path) {
+        if (!path || sinter_proc_sandbox_root[0] == '\0') return 0;
+        size_t n = strlen(sinter_proc_sandbox_root);
+        if (strncmp(path, sinter_proc_sandbox_root, n) != 0) return 0;
+        return path[n] == '\0' || path[n] == '/';
+    }
+
+    static int sinter_proc_dangerous_env(const char* e) {
+        static const char* names[] = {
+            "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "LD_DEBUG",
+            "LD_DEBUG_OUTPUT", "LD_PROFILE", "LD_SHOW_AUXV",
+            "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH"
+        };
+        for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+            size_t n = strlen(names[i]);
+            if (strncmp(e, names[i], n) == 0 && e[n] == '=') return 1;
+        }
+        return 0;
+    }
+
+    static char** sinter_proc_sanitized_env(void) {
+        size_t count = 0;
+        for (char** e = environ; e && *e; ++e) if (!sinter_proc_dangerous_env(*e)) count++;
+        char** out = (char**)calloc(count + 1, sizeof(char*));
+        if (!out) return NULL;
+        size_t j = 0;
+        for (char** e = environ; e && *e; ++e) {
+            if (!sinter_proc_dangerous_env(*e)) out[j++] = *e;
+        }
+        out[j] = NULL;
+        return out;
+    }
+
+    static void sinter_proc_close_inherited_fds(void) {
+        DIR* d = opendir("/proc/self/fd");
+        if (!d) {
+            for (int fd = 3; fd < 256; ++fd) close(fd);
+            return;
+        }
+        int keep = dirfd(d);
+        struct dirent* e;
+        while ((e = readdir(d)) != NULL) {
+            int fd = atoi(e->d_name);
+            if (fd > 2 && fd != keep) close(fd);
+        }
+        closedir(d);
+    }
 #endif
 
     static char* sinter_proc_cstr(sinter_string s) {
@@ -34,14 +179,27 @@ embed C {
     }
 
     int64_t sinter_proc_run_shell(sinter_string command) {
+#ifdef __ANDROID__
+        (void)command;
+        sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: shell execution is disabled on Android; use processSpawn inside the app sandbox");
+        errno = EPERM;
+        return -1;
+#else
         char* c = sinter_proc_cstr(command);
         if (!c) return -1;
         int rc = system(c);
         free(c);
         return (int64_t)rc;
+#endif
     }
 
     sinter_string sinter_proc_capture_shell(sinter_string command) {
+#ifdef __ANDROID__
+        (void)command;
+        sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: shell capture is disabled on Android; use processSpawn inside the app sandbox");
+        errno = EPERM;
+        return sinter_string_from_literal("", 0);
+#else
         char* c = sinter_proc_cstr(command);
         if (!c) return sinter_string_from_literal("", 0);
         FILE* p = popen(c, "r");
@@ -60,6 +218,7 @@ embed C {
         sinter_string r = sinter_string_from_buf(buf, n);
         free(buf);
         return r;
+#endif
     }
 
     /* argv: one argument per line (arguments may not contain newlines). */
@@ -87,6 +246,110 @@ embed C {
             }
         }
         argv[idx] = NULL;
+#ifdef __ANDROID__
+        if (sinter_proc_sandbox_root[0] == '\0') {
+            sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: no app-private sandbox configured; call setAndroidSandbox(path)");
+            errno = EPERM;
+            for (int i = 0; i < idx; ++i) free(argv[i]);
+            free(argv);
+            return -1;
+        }
+        char candidate[PATH_MAX];
+        if (p[0] == '/') {
+            if (snprintf(candidate, sizeof(candidate), "%s", p) >= (int)sizeof(candidate)) {
+                sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: executable path is too long");
+                errno = ENAMETOOLONG;
+                for (int i = 0; i < idx; ++i) free(argv[i]);
+                free(argv);
+                return -1;
+            }
+        } else {
+            if (snprintf(candidate, sizeof(candidate), "%s/%s", sinter_proc_sandbox_root, p) >= (int)sizeof(candidate)) {
+                sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: executable path is too long");
+                errno = ENAMETOOLONG;
+                for (int i = 0; i < idx; ++i) free(argv[i]);
+                free(argv);
+                return -1;
+            }
+        }
+        char* resolved = realpath(candidate, NULL);
+        if (!resolved) {
+            sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: cannot resolve executable '%s': %s", candidate, strerror(errno));
+            for (int i = 0; i < idx; ++i) free(argv[i]);
+            free(argv);
+            return -1;
+        }
+        if (!sinter_proc_inside_sandbox(resolved)) {
+            sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: refusing to exec '%s' outside app sandbox '%s'", resolved, sinter_proc_sandbox_root);
+            free(resolved);
+            errno = EACCES;
+            for (int i = 0; i < idx; ++i) free(argv[i]);
+            free(argv);
+            return -1;
+        }
+        char** envp = sinter_proc_sanitized_env();
+        if (!envp) {
+            sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: out of memory building the sanitized environment");
+            free(resolved);
+            for (int i = 0; i < idx; ++i) free(argv[i]);
+            free(argv);
+            return -1;
+        }
+        pid_t pid = -1;
+#if defined(__ANDROID_API__) && __ANDROID_API__ >= 34
+        posix_spawn_file_actions_t actions;
+        posix_spawnattr_t attr;
+        int actions_ok = posix_spawn_file_actions_init(&actions) == 0;
+        int attr_ok = 0;
+        int spawn_ready = actions_ok;
+        if (spawn_ready) spawn_ready = posix_spawn_file_actions_addchdir_np(&actions, sinter_proc_sandbox_root) == 0;
+        if (spawn_ready) {
+            attr_ok = posix_spawnattr_init(&attr) == 0;
+            spawn_ready = attr_ok;
+        }
+        if (spawn_ready) spawn_ready = posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT) == 0;
+        if (spawn_ready) {
+            int rc = posix_spawn(&pid, resolved, &actions, &attr, argv, envp);
+            if (rc != 0) {
+                sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: posix_spawn failed: %s", strerror(rc));
+                pid = -1;
+            }
+        } else {
+            sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: cannot initialise posix_spawn");
+        }
+        if (attr_ok) posix_spawnattr_destroy(&attr);
+        if (actions_ok) posix_spawn_file_actions_destroy(&actions);
+        free(envp);
+        free(resolved);
+        for (int i = 0; i < idx; ++i) free(argv[i]);
+        free(argv);
+        if (pid < 0) return -1;
+        if (detach) return (int64_t)pid;
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+        return (int64_t)pid;
+#else
+        pid = fork();
+        if (pid == 0) {
+            if (chdir(sinter_proc_sandbox_root) != 0) _exit(126);
+            sinter_proc_close_inherited_fds();
+            execve(resolved, argv, envp);
+            _exit(127);
+        }
+        free(envp);
+        free(resolved);
+        for (int i = 0; i < idx; ++i) free(argv[i]);
+        free(argv);
+        if (pid < 0) {
+            sinter_proc_sandbox_errorf("error[E_ANDROID_SANDBOX]: fork failed: %s", strerror(errno));
+            return -1;
+        }
+        if (detach) return (int64_t)pid;
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+        return (int64_t)pid;
+#endif
+#else
         pid_t pid = fork();
         if (pid == 0) {
             execvp(p, argv);
@@ -99,6 +362,7 @@ embed C {
         int status = 0;
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
         return (int64_t)pid;
+#endif
 #else
         (void)path; (void)args; (void)detach; errno = ENOSYS; return -1;
 #endif
@@ -153,6 +417,34 @@ bind C fun sinter_proc_wait(pid: i64): i64
 bind C fun sinter_proc_kill(pid: i64, sig: i64): i64
 bind C fun sinter_proc_getpid(): i64
 bind C fun sinter_proc_getppid(): i64
+bind C fun sinter_proc_set_sandbox(path: str): i64
+bind C fun sinter_proc_has_sandbox(): i64
+bind C fun sinter_proc_sandbox_dir(): str
+bind C fun sinter_proc_sandbox_diagnose(): str
+bind C fun sinter_proc_sandbox_last_error(): str
+
+/// Configure the Android app-private directory used for spawning.
+///
+/// On Android the path must be absolute and is canonicalized with `realpath`.
+/// `processSpawn` then chdirs into it, rejects executables that resolve
+/// outside it, closes every inherited descriptor above stderr, and passes a
+/// sanitized environment (LD_PRELOAD/LD_LIBRARY_PATH/etc. removed).  On other
+/// targets this returns false and records `error[E_ANDROID_UNSUPPORTED]`;
+/// `processSpawn` keeps its existing host behaviour.
+pub fun setAndroidSandbox(path: str): bool => sinter_proc_set_sandbox(path) == 0
+
+/// True when an Android sandbox root has been configured.
+pub fun hasAndroidSandbox(): bool => sinter_proc_has_sandbox() != 0
+
+/// Configured sandbox root, or "" on host/Android without one.
+pub fun androidSandboxDir(): str => sinter_proc_sandbox_dir()
+
+/// Sandbox status: the canonical root on success, otherwise an
+/// `error[E_ANDROID_SANDBOX]` / `error[E_ANDROID_UNSUPPORTED]` diagnostic.
+pub fun androidSandboxStatus(): str => sinter_proc_sandbox_diagnose()
+
+/// Last sandbox/exec diagnostic.
+pub fun lastSandboxError(): str => sinter_proc_sandbox_last_error()
 
 /// Run a shell command (returns the raw `system` status).
 pub fun processRunShell(command: str): i64 => sinter_proc_run_shell(command)

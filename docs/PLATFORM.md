@@ -11,11 +11,14 @@ Android means bionic via the NDK; see [ANDROID.md](ANDROID.md).
 | Core language + codegen | yes | yes | yes | yes |
 | `std.platform` OS/arch helpers | yes | yes | yes | yes |
 | `std.plat.android` compile-time facts | n/a | n/a | n/a | yes |
+| APK assets / SAF (`std.plat.android.asset`) | no | no | no | yes (JNI context required) |
+| `eventfd`/`timerfd` + Future bridge | yes | no | no | yes |
+| std-lite Android tier (`std.lite.android`) | n/a | n/a | n/a | yes (no heap/thread/FS/float) |
 | Filesystem (`std.io.file`, `std.io.dir`, `std.file`) | yes | yes | partial | yes |
 | `std.fs.metadata` stat/chmod/chown/links | yes | yes | partial | partial |
 | `std.fs.walk` | yes | yes | yes | yes |
 | `std.fs.path` | yes | yes | partial | yes |
-| Process spawn (`std.process.exec`) | yes | yes | partial | partial |
+| Process spawn (`std.process.exec`) | yes | yes | partial | yes (app sandbox; API 34 posix_spawn) |
 | Environment (`std.process.env`) | yes | yes | yes | yes |
 | Shell / `popen` | yes | yes | partial | partial |
 | Shared memory (`std.process.shm`) | yes | yes | no | yes |
@@ -23,7 +26,7 @@ Android means bionic via the NDK; see [ANDROID.md](ANDROID.md).
 | Threads (`std.thread`, `std.task.*`) | yes | yes | yes | yes |
 | Mutex / RWLock / channel | yes | yes | yes | yes |
 | `std.sync.atomic` 64-bit | yes | yes | yes | yes |
-| CPS async (`async`/`await`) | yes | yes | partial | partial |
+| Async (`async`/`await`) | CPS | CPS | partial | thread backend (bionic has no ucontext) |
 | Process/thread clocks (`std.time.clock`) | yes | yes | yes | yes |
 | Timezone (`std.time.zone`) | yes | yes | partial | partial |
 | TCP/UDP (`std.net`) | yes | yes | yes | yes |
@@ -44,13 +47,13 @@ Android means bionic via the NDK; see [ANDROID.md](ANDROID.md).
 | Advisory file locks (`std.io.lock`) | yes | yes | partial | yes |
 | Dynamic loading (`std.dl`) | yes | yes | yes | yes (libdl) |
 | SHA/MD5/ChaCha/AES/RNG | yes | yes | yes | yes |
-| PKI (`std.crypto.pki`, mbedTLS) | yes | yes | partial | partial (needs static mbedTLS) |
+| PKI (`std.crypto.pki`, mbedTLS) | yes | yes | partial | yes (static mbedTLS + system CA dirs) |
 | gzip/zlib/ZIP/TAR | yes | yes | yes | yes |
-| LZ4 / ZSTD | partial (static lib) | partial | partial | partial (static lib) |
+| LZ4 / ZSTD | partial (static lib) | partial | partial | LZ4 yes (static prebuilt); ZSTD partial |
 | POSIX regex / glob | yes | yes | no | yes |
 | ICU (`std.text.icu`) | no | no | no | no |
 | Locale (`std.text.locale`) | yes | yes | partial | partial (C locale only) |
-| Logger (`std.log`) | yes | yes | yes | partial (stderr, not liblog) |
+| Logger (`std.log`) | stderr | stderr | stderr | liblog |
 | Backtrace (`std.diag.backtrace`) | yes | yes | no | partial |
 | Sampling profiler (`std.diag.profiler`) | yes | yes | no | partial |
 | SIMD (`std.simd`, `@simd_require`) | x86/ARM | x86/ARM | x86/ARM | ARM NEON / x86 SSE2 |
@@ -73,5 +76,8 @@ Android means bionic via the NDK; see [ANDROID.md](ANDROID.md).
 preprocessor.  `@cfg(target_os = ...)`, `@cfg(arch = ...)` and (Android only)
 `@cfg(target_api = ...)` prune code before code generation.
 
-Non-Android builds are unaffected by the Android support: the new module is only
-compiled when imported, and the link audit only runs for Android targets.
+Non-Android builds are unaffected by the Android support: the new modules are
+only compiled when imported, and the link audit only runs for Android targets.
+`tools/android/prebuilt` ships static mbedTLS 3.6.7 and LZ4 1.10.0 for
+arm64-v8a, armeabi-v7a and x86_64; x86 remains source-buildable via the NDK but
+is not in the prebuilt set.

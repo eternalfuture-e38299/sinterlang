@@ -1,0 +1,20 @@
+module main
+import std
+import std.plat.android.fd
+
+fun main(): void {
+    println(fdAvailable())
+
+    val e = eventfdNew()
+    println(e >= 0)
+    println(eventfdWrite(e, 42))
+    println(eventfdRead(e))
+    println(close(e))
+
+    val t = timerfdNew()
+    println(t >= 0)
+    println(timerfdSet(t, 1, 0))
+    println(timerfdRead(t) >= 1)
+    println(close(t))
+    println(fdLastError().length())
+}

@@ -11,3 +11,4 @@ import std.lite.arena
 import std.lite.buf
 import std.lite.sm
 import std.lite.arch
+import std.lite.android
