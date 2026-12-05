@@ -26,7 +26,7 @@ Android means bionic via the NDK; see [ANDROID.md](ANDROID.md).
 | Threads (`std.thread`, `std.task.*`) | yes | yes | yes | yes |
 | Mutex / RWLock / channel | yes | yes | yes | yes |
 | `std.sync.atomic` 64-bit | yes | yes | yes | yes |
-| Async (`async`/`await`) | CPS | CPS | partial | thread backend (bionic has no ucontext) |
+| Async (`async`/`await`) | CPS | CPS | partial | thread backend only (bionic has no ucontext; explicit CPS is rejected) |
 | Process/thread clocks (`std.time.clock`) | yes | yes | yes | yes |
 | Timezone (`std.time.zone`) | yes | yes | partial | partial |
 | TCP/UDP (`std.net`) | yes | yes | yes | yes |
@@ -60,6 +60,13 @@ Android means bionic via the NDK; see [ANDROID.md](ANDROID.md).
 | `std.iter.parallel` | yes | yes | yes | yes |
 | `std.test.*` | yes | yes | yes | yes |
 
+Android async is the pthread-per-live-task backend; `--async-backend=cps` is
+rejected with `error[E_ANDROID_UNSUPPORTED]`. The thread backend is bounded
+(default 256 live futures, `SINTER_ANDROID_ASYNC_THREADS` override) and reports
+`error[E_ANDROID_ASYNC_THREADS]` instead of creating threads past the limit.
+The measured cost curve and on-device limit test are documented in
+[ANDROID.md](ANDROID.md#13-async-backends-on-android).
+
 ## Build targets
 
 | Host | Output | Toolchain |
@@ -79,5 +86,5 @@ preprocessor.  `@cfg(target_os = ...)`, `@cfg(arch = ...)` and (Android only)
 Non-Android builds are unaffected by the Android support: the new modules are
 only compiled when imported, and the link audit only runs for Android targets.
 `tools/android/prebuilt` ships static mbedTLS 3.6.7 and LZ4 1.10.0 for
-arm64-v8a, armeabi-v7a and x86_64; x86 remains source-buildable via the NDK but
-is not in the prebuilt set.
+arm64-v8a, armeabi-v7a, x86_64 and x86, so every Android ABI in the table above
+links without a local third-party build.

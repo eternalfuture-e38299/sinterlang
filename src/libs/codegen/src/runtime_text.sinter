@@ -480,6 +480,10 @@ pub fun asyncThreadRuntimeSource(): str => """/* Sinter async runtime (thread ba
 #include <time.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 struct sinter_future {
     pthread_t thread;
@@ -491,7 +495,69 @@ struct sinter_future {
     int cancelled;
     void* result;
     size_t result_size;
+    sinter_async_entry entry;
+    void* arg;
 };
+
+/* Android's thread backend creates one OS thread per running async task.
+   The default ceiling keeps a runaway fan-out from exhausting the process
+   thread table; SINTER_ANDROID_ASYNC_THREADS overrides it.  0 means no limit
+   (the historical behavior on non-Android debug builds). */
+static pthread_mutex_t sinter_thread_gate_mu = PTHREAD_MUTEX_INITIALIZER;
+static int sinter_thread_gate_active = 0;
+static int sinter_thread_gate_limit = -1;
+
+static int sinter_thread_gate_limit_value(void) {
+    pthread_mutex_lock(&sinter_thread_gate_mu);
+    int limit = sinter_thread_gate_limit;
+    if (limit < 0) {
+        const char* env = getenv("SINTER_ANDROID_ASYNC_THREADS");
+        if (env && env[0]) {
+            int parsed = atoi(env);
+            limit = parsed > 0 ? parsed : 0;
+        } else {
+#ifdef __ANDROID__
+            limit = 256;
+#else
+            limit = 0;
+#endif
+        }
+        sinter_thread_gate_limit = limit;
+    }
+    pthread_mutex_unlock(&sinter_thread_gate_mu);
+    return limit;
+}
+
+static void sinter_thread_gate_report(int active, int limit) {
+    char msg[256];
+    snprintf(msg, sizeof(msg),
+             "error[E_ANDROID_ASYNC_THREADS]: thread async backend reached its limit (%d of %d); await tasks or raise SINTER_ANDROID_ASYNC_THREADS",
+             active, limit);
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_ERROR, "sinter", "%s", msg);
+#endif
+    fprintf(stderr, "%s\n", msg);
+    fflush(stderr);
+}
+
+static void sinter_thread_gate_create_failed(void) {
+    const char* msg =
+        "error[E_ANDROID_ASYNC_THREADS]: thread async backend could not create a task thread";
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_ERROR, "sinter", "%s", msg);
+#endif
+    fprintf(stderr, "%s\n", msg);
+    fflush(stderr);
+}
+
+static void* sinter_thread_trampoline(void* raw) {
+    sinter_future* f = (sinter_future*)raw;
+    void* result = f->entry ? f->entry(f->arg) : NULL;
+    pthread_mutex_lock(&sinter_thread_gate_mu);
+    if (sinter_thread_gate_active > 0) sinter_thread_gate_active--;
+    pthread_mutex_unlock(&sinter_thread_gate_mu);
+    return result;
+}
 
 sinter_future* sinter_future_new(void) {
     sinter_future* f = (sinter_future*)calloc(1, sizeof(sinter_future));
@@ -512,7 +578,23 @@ sinter_future* sinter_future_completed(void) {
 void sinter_future_start(sinter_future* f, sinter_async_entry entry, void* ctx) {
     if (!f) return;
     f->started = 1;
-    if (pthread_create(&f->thread, NULL, entry, ctx) != 0) {
+    f->entry = entry;
+    f->arg = ctx;
+    int limit = sinter_thread_gate_limit_value();
+    pthread_mutex_lock(&sinter_thread_gate_mu);
+    if (limit > 0 && sinter_thread_gate_active >= limit) {
+        int active = sinter_thread_gate_active;
+        pthread_mutex_unlock(&sinter_thread_gate_mu);
+        sinter_thread_gate_report(active, limit);
+        abort();
+    }
+    sinter_thread_gate_active++;
+    pthread_mutex_unlock(&sinter_thread_gate_mu);
+    if (pthread_create(&f->thread, NULL, sinter_thread_trampoline, f) != 0) {
+        pthread_mutex_lock(&sinter_thread_gate_mu);
+        if (sinter_thread_gate_active > 0) sinter_thread_gate_active--;
+        pthread_mutex_unlock(&sinter_thread_gate_mu);
+        sinter_thread_gate_create_failed();
         f->done = 1;
         pthread_cond_broadcast(&f->cv);
     }

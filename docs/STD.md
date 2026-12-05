@@ -308,7 +308,7 @@ macOS and Android.  See [PLATFORM.md](PLATFORM.md) for the capability matrix and
   [ANDROID.md](ANDROID.md).  `std.crypto.pki` does load Android CA stores.
 - Optional native payloads (LZ4, ZSTD, mbedTLS) are static-only.  Their modules
   report `E_NOT_IMPLEMENTED` or a capability flag when the archive is absent.
-  Android ships prebuilt mbedTLS/LZ4 for arm64-v8a, armeabi-v7a and x86_64.
+  Android ships prebuilt mbedTLS/LZ4 for arm64-v8a, armeabi-v7a, x86_64 and x86.
 - Windows support is deliberately thinner than POSIX in `std.io.*`, `std.fs.*`,
   `std.process.*`, `std.diag.*` and `std.net.unix`/`event`.
 - `std.iter.iterator` has no shared generic interface because the backend still

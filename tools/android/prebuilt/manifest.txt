@@ -13,3 +13,7 @@ x86_64 liblz4.a 230802
 x86_64 libmbedcrypto.a 1286836
 x86_64 libmbedtls.a 617552
 x86_64 libmbedx509.a 142012
+x86 liblz4.a 194658
+x86 libmbedcrypto.a 999056
+x86 libmbedtls.a 438856
+x86 libmbedx509.a 109536

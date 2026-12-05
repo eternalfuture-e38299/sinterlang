@@ -113,8 +113,9 @@ cmake -S generated -B build-android -G Ninja \
 ```
 
 Static third-party archives are shipped per ABI under
-`tools/android/prebuilt/<abi>/{lib,include}` for `arm64-v8a`, `armeabi-v7a`
-and `x86_64` (mbedTLS 3.6.7 and LZ4 1.10.0, API 24, `-fPIC`, stripped).  The
+`tools/android/prebuilt/<abi>/{lib,include}` for `arm64-v8a`, `armeabi-v7a`,
+`x86_64` and `x86` (mbedTLS 3.6.7 and LZ4 1.10.0, API 24, `-fPIC`,
+stripped).  The
 toolchain selects them automatically; rebuild with
 `tools/android/build_prebuilt.sh` and verify with
 `tools/android/verify_prebuilt.sh`.  Explicit overrides remain available:
@@ -248,8 +249,8 @@ Implemented in `std`:
 - `std.process.exec`: app-private sandbox enforcement, `realpath` containment,
   loader-environment sanitising, close-on-exec; API 34+ uses `posix_spawn` with
   `addchdir_np`, older APIs use the fork/exec path.
-- Prebuilt static mbedTLS/LZ4 for `arm64-v8a`, `armeabi-v7a` and `x86_64`
-  under `tools/android/prebuilt`, with reproducible build and verification
+- Prebuilt static mbedTLS/LZ4 for `arm64-v8a`, `armeabi-v7a`, `x86_64` and
+  `x86` under `tools/android/prebuilt`, with reproducible build and verification
   scripts.
 
 Remaining verification limits (not missing APIs):
@@ -266,15 +267,17 @@ Remaining verification limits (not missing APIs):
 
 Still not claimed as done:
 
-- Real-device/emulator execution for JNI/SAF/AAsset paths; repository tests
-  compile and link them with the NDK only.
+- Automated CI on a device/emulator. `tools/android/device_smoke/run.sh` was
+  run manually on an arm64-v8a API 37 device and passes JNI/SAF/AAsset,
+  eventfd/timerfd, liblog and CA checks; the other ABIs and API 24–33 are
+  compile/link verified only.
 - Cloud/document providers beyond file-backed `safOpenInputStream`.
 - Recursive asset enumeration.
 - A system TLS backend or bundled BoringSSL for `std.net.tls`.
-- CPS async backend on bionic; Android uses the pthread backend.
+- CPS async backend on bionic; Android uses only the bounded pthread backend.
 - Process groups/sessions/PTY in the Android sandbox, and API 21–23 devices.
-- `x86` prebuilt archives (source build only); APK packaging, instrumentation
-  and backtrace integration.
+- Release APK packaging, instrumentation and backtrace integration (the smoke
+  script builds a debug APK only).
 
 ## 12. std-lite Android tier
 
@@ -307,3 +310,56 @@ and `std_lite_android_bad` tests pass; the Android `abi_check.sh` compiles and
 links the arm64 object with `liblog`, with a host `-D__ANDROID__` compile
 fallback.  ROM numbers are object `text+data` sizes, not final APK size, and
 device execution is not part of the test suite.
+
+## 13. Async backends on Android
+
+Android uses a **dual-backend rule**, enforced by the driver:
+
+| Platform | Default backend | Explicit `--async-backend=cps` | Explicit `--async-backend=thread` |
+|---|---|---|---|
+| Linux / macOS / Windows host | `cps` | accepted | accepted (debug/comparison) |
+| Android (any NDK ABI) | `thread` | rejected with `error[E_ANDROID_UNSUPPORTED]` | accepted (the default) |
+
+The CPS backend uses `ucontext_t` fibers. Bionic declares `ucontext_t` but
+does not export `getcontext`/`makecontext`/`swapcontext`, so an Android build
+must not silently emit CPS code: the driver fails before code generation with
+
+```text
+error[E_ANDROID_UNSUPPORTED]: Android supports only --async-backend=thread
+```
+
+`thread` starts one pthread per live future. Its cost is therefore linear in
+the number of concurrently live tasks. Measured on the arm64-v8a device
+(`2A141FDH300APB`, API 37) with `tools/android/device_smoke/run.sh --bench`
+(the test holds every task at a gate so all remain live):
+
+| Live tasks `n` | Process threads | Delta over baseline | Spawn+hold time |
+|---:|---:|---:|---:|
+| 1 | 19 | 2 | 0 ms |
+| 8 | 26 | 9 | 0 ms |
+| 16 | 34 | 17 | 22 ms |
+| 32 | 50 | 33 | 4 ms |
+| 64 | 82 | 65 | 33 ms |
+| 128 | 146 | 129 | 18 ms |
+
+Delta is essentially `n + 1` (the benchmark wrapper future). 1000 concurrent
+tasks would mean ~1000 OS threads, so the backend has an explicit upper limit
+instead of letting the process exhaust its address space or `pthread_create`:
+
+- default limit: **256** live thread-backed futures on Android;
+- override with the environment variable `SINTER_ANDROID_ASYNC_THREADS`
+  (set it before the process starts, or with `setenv` from JNI); a value of
+  `0` disables the cap and is not recommended for production;
+- exceeding the limit writes exactly one diagnostic and aborts the process:
+
+```text
+error[E_ANDROID_ASYNC_THREADS]: thread async backend reached its limit
+(256 of 256); await tasks or raise SINTER_ANDROID_ASYNC_THREADS
+```
+
+`run.sh --limit-test` verifies this on-device: it sets a limit of 16 and starts
+24 tasks; logcat contains the diagnostic and the script prints
+`SINTER_ANDROID_DEVICE_THREAD_LIMIT status=ok`. Use `await`, bounded worker
+queues, or `std.task` executors to keep the number of *live* futures under the
+limit; raising the environment variable only moves the OS-thread cost, it does
+not make the backend scalable.

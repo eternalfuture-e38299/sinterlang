@@ -8,7 +8,7 @@
 #   mbedTLS 3.6.7  -> libmbedtls.a libmbedx509.a libmbedcrypto.a
 #   LZ4     1.10.0 -> liblz4.a
 #
-# for arm64-v8a, armeabi-v7a and x86_64 at API 24, with the Android NDK.
+# for arm64-v8a, armeabi-v7a, x86_64 and x86 at API 24, with the Android NDK.
 # Sources are downloaded from the official GitHub release assets, SHA256 is
 # checked, and every archive is verified with llvm-readelf before it is
 # installed.
@@ -21,6 +21,7 @@
 # Examples:
 #   tools/android/build_prebuilt.sh
 #   tools/android/build_prebuilt.sh --abi arm64-v8a --jobs 8
+#   tools/android/build_prebuilt.sh --abi x86
 #   tools/android/build_prebuilt.sh --ndk "$HOME/Android/Sdk/ndk/28.2.13676358"
 #   tools/android/build_prebuilt.sh --cache-dir /tmp/sinter-prebuilt-src
 #
@@ -30,7 +31,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${SINTER_ANDROID_PREBUILT_DIR:-"$ROOT/tools/android/prebuilt"}
 CACHE=${SINTER_PREBUILT_CACHE:-"${TMPDIR:-/tmp}/sinter-android-prebuild"}
-ABIS="arm64-v8a armeabi-v7a x86_64"
+ABIS="arm64-v8a armeabi-v7a x86_64 x86"
 API=24
 JOBS=${SINTER_JOBS:-4}
 NDK=${ANDROID_NDK_HOME:-}
@@ -338,7 +339,7 @@ prepare_sources
 ok_abis=""
 for abi in $ABIS; do
     triple=$(triple_for_abi "$abi") || {
-        echo "error: unsupported ABI '$abi' (want arm64-v8a, armeabi-v7a, x86_64)" >&2
+        echo "error: unsupported ABI '$abi' (want arm64-v8a, armeabi-v7a, x86_64, x86)" >&2
         exit 2
     }
     echo "SINTER_PREBUILT_START abi=$abi triple=$triple api=$API"

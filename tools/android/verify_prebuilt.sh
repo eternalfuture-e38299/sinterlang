@@ -15,7 +15,7 @@
 #
 # Examples:
 #   tools/android/verify_prebuilt.sh
-#   tools/android/verify_prebuilt.sh --abis arm64-v8a,armeabi-v7a,x86_64
+#   tools/android/verify_prebuilt.sh --abis arm64-v8a,armeabi-v7a,x86_64,x86
 #   tools/android/verify_prebuilt.sh --std /path/to/packages/std
 #   tools/android/verify_prebuilt.sh --project /path/to/project --build
 #
@@ -26,7 +26,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 PREBUILT=${SINTER_ANDROID_PREBUILT_DIR:-"$ROOT/tools/android/prebuilt"}
 PROJECT=""
-ABIS="arm64-v8a armeabi-v7a x86_64"
+ABIS="arm64-v8a armeabi-v7a x86_64 x86"
 API=24
 NDK=${ANDROID_NDK_HOME:-}
 SINTER_BIN=${SINTER_BIN:-}

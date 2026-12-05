@@ -18,7 +18,7 @@
 #   tools/android/build.sh --project . --abi arm64-v8a
 #   tools/android/build.sh --abi arm64-v8a,armeabi-v7a --api 26
 #   tools/android/build.sh --print-link            # audit the manifest link line
-#   tools/android/build.sh --probe --abi arm64-v8a,armeabi-v7a,x86_64
+#   tools/android/build.sh --probe --abi arm64-v8a,armeabi-v7a,x86_64,x86
 #   tools/android/build.sh --verify                # real pki+lz4 build per ABI
 #
 # The generated CMake project links bionic (libc/liblog/libandroid/libm/libdl)

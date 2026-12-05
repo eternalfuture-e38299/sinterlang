@@ -40,7 +40,8 @@
 | Android 链接审计 | `sinter --print-link`：只允许 libc/liblog/libandroid/libm/libdl 以 `.so` 出现，否则 `E_ANDROID_UNSUPPORTED` |
 | Android 工具链 | `tools/android/android.toolchain.cmake` + `tools/android/build.sh --probe`（NDK 28/30，ABI 四选一，API 24） |
 | Android std 分支 | `std/android_asset`、`android_fd`、`android_fd_future`、`android_log`、`android_pki`、`android_process` |
-| Android 静态第三方 | `tools/android/prebuilt/<abi>`（mbedTLS 3.6.7 + LZ4 1.10.0，三 ABI） |
+| Android 静态第三方 | `tools/android/prebuilt/<abi>`（mbedTLS 3.6.7 + LZ4 1.10.0，四 ABI） |
+| Android 真机冒烟 | `tools/android/device_smoke/run.sh`：asset/SAF（content:// 与 file://）/eventfd/timerfd/liblog/CA，JNI 附加线程；`--bench` 成本曲线，`--limit-test` 验证 `E_ANDROID_ASYNC_THREADS` |
 | std-lite Android | `std_lite_android`、`std_lite_android_bad`；`rom_report.sh --android` |
 | std 分层库 | `tests/cases/std/` 下 core/alloc/collections/iter/algo/text/io/fs/net/time/log/crypto/codec/archive/task/sync/process/sys/ffi/libc/test/diag，每组含正向、边界与预期错误 |
 | async / await | 同上（`async`、`async_scale`、`async_await_bad`、`async_export_bad`）；默认 CPS 后端 |
@@ -672,6 +673,7 @@ p.reload()
 | `E_ANDROID_UNSUPPORTED` | Android 链接行出现非 libc/liblog/libandroid/libm/libdl 的 `.so`，或 NDK 缺失 / 平台 API 不可用 |
 | `E_ANDROID_ASSET` | `std.plat.android.asset` 找不到 APK 资产 |
 | `E_ANDROID_SANDBOX` | `std.process.exec` 目标越出 Android app-private 沙箱 |
+| `E_ANDROID_ASYNC_THREADS` | Android thread async 后端的存活 Future 达到上限（默认 256，`SINTER_ANDROID_ASYNC_THREADS` 覆盖） |
 | `E_LITE_VIOLATION` | `// @lite` / std-lite 模块使用堆、线程、FS 或浮点 |
 | `E_ARENA_ESCAPE` / `E_ARENA_FREE` | `@arena` 对象逃出块 / 在块内手动 `del` |
 | `E_SYNC_AWAIT` / `E_SYNC_REENTRY` | 跨 `await` 持锁 / 非重入锁重入 |
@@ -765,11 +767,11 @@ stage2/stage3 固定点仍然逐字节比较。
   `libc`/`liblog`/`libandroid`/`libm`/`libdl` 允许以 `.so` 出现，其他
   `-lfoo`/`libfoo.so` 报 `error[E_ANDROID_UNSUPPORTED]` 并退出非零。
 - `tools/android/android.toolchain.cmake` / `build.sh`：NDK 28/30，
-  `arm64-v8a`/`armeabi-v7a`/`x86_64`（以及 `x86` 源码构建），API 24，
+  `arm64-v8a`/`armeabi-v7a`/`x86_64`/`x86`，API 24，
   显式拒绝 `-static`。
 - 预编译静态第三方：`tools/android/prebuilt/<abi>/lib` 提供 mbedTLS 3.6.7
   （mbedtls/mbedx509/mbedcrypto）与 LZ4 1.10.0，`-fPIC`、API 24、已 strip；
-  `build_prebuilt.sh` 固定版本与 SHA256，`verify_prebuilt.sh` 对三 ABI
+  `build_prebuilt.sh` 固定版本与 SHA256，`verify_prebuilt.sh` 对四个 ABI
   构建真实 PKI+LZ4 工程并通过 `--print-link`。
 - `std.plat.android.asset`：`setContext(JavaVM*, Context)` 后
   `readAsset(name): bytes` 通过 `AAssetManager_fromJava` / `AAsset_read` 读取
@@ -790,8 +792,12 @@ stage2/stage3 固定点仍然逐字节比较。
   app-private 根、`realpath` 限制在根内、清理 loader 环境变量、关闭继承 fd；
   API 34 使用 `posix_spawn` + `POSIX_SPAWN_CLOEXEC_DEFAULT`，更早版本
   fork/chdir/execve；越界或 shell 辅助报 `E_ANDROID_SANDBOX`。
-- `std.async` 在 Android 默认使用 thread 后端（bionic 没有 ucontext 的
-  `getcontext/makecontext/swapcontext`）；`--async-backend` 仍可显式选择。
+- `std.async` 在 Android 默认且只能使用 thread 后端（bionic 没有 ucontext 的
+  `getcontext/makecontext/swapcontext`）；显式 `--async-backend=cps` 报
+  `E_ANDROID_UNSUPPORTED`。thread 后端默认最多 256 个存活 Future，可用
+  `SINTER_ANDROID_ASYNC_THREADS` 调整，超限报 `E_ANDROID_ASYNC_THREADS`。
+  真机 `tools/android/device_smoke/run.sh --bench/--limit-test` 覆盖成本曲线与
+  超限诊断。
 - 用例：`std/android_asset`、`std/android_fd`、`std/android_fd_future`、
   `std/android_log`、`std/android_pki`、`std/android_process` 在 host 上通过；
   asset/log/pki/process 的 Android 分支用 NDK 在 API 24/34 编译链接通过。
@@ -808,8 +814,7 @@ stage2/stage3 固定点仍然逐字节比较。
 - API 24–33 的 `std.process.exec` 走 fork/chdir/execve；进程组/会话/PTY
   未实现。
 - Android 异步只有 thread 后端；1000 并发任务会创建线程，CPS 仅 host。
-- x86 只支持源码构建，不提供预编译归档；APK 打包、instrumentation、
-  backtrace 未验证。
+- APK 打包、instrumentation、backtrace 未验证。
 
 ### 未实现
 

@@ -52,6 +52,7 @@ embed C {
 #ifdef __ANDROID__
     static JavaVM* sinter_android_vm = NULL;
     static jobject sinter_android_context = NULL;
+    static jobject sinter_android_assets = NULL;
     static AAssetManager* sinter_android_manager = NULL;
 
     static JNIEnv* sinter_android_get_env(int* attached) {
@@ -135,27 +136,56 @@ embed C {
             sinter_android_asset_errorf("error[E_ANDROID_ASSET]: setContext requires a non-null JavaVM and Context");
             return 0;
         }
+        // get_env needs the VM pointer, so install it before attaching.
+        sinter_android_vm = (JavaVM*)vm;
         int attached = 0;
         JNIEnv* env = sinter_android_get_env(&attached);
         if (!env) return 0;
-        AAssetManager* manager = AAssetManager_fromJava(env, (jobject)context);
+        // AAssetManager_fromJava requires the Context's AssetManager object,
+        // not the Context itself.  Keep both global references: the AssetManager
+        // for APK assets and the Context for ContentResolver/SAF.
+        jclass context_cls = (*env)->GetObjectClass(env, (jobject)context);
+        jmethodID get_assets = context_cls
+            ? (*env)->GetMethodID(env, context_cls, "getAssets",
+                                  "()Landroid/content/res/AssetManager;")
+            : NULL;
+        jobject assets = get_assets
+            ? (*env)->CallObjectMethod(env, (jobject)context, get_assets)
+            : NULL;
+        if (context_cls) (*env)->DeleteLocalRef(env, context_cls);
+        if (!assets) {
+            sinter_android_clear_exception(env, "Context.getAssets failed");
+            if (sinter_android_asset_error[0] == '\0') {
+                sinter_android_asset_errorf("error[E_ANDROID_ASSET]: Context.getAssets returned null");
+            }
+            sinter_android_release_env(attached);
+            return 0;
+        }
+        AAssetManager* manager = AAssetManager_fromJava(env, assets);
         if (!manager) {
             sinter_android_clear_exception(env, "AAssetManager_fromJava failed");
             if (sinter_android_asset_error[0] == '\0') {
                 sinter_android_asset_errorf("error[E_ANDROID_ASSET]: AAssetManager is unavailable for this Context");
             }
+            (*env)->DeleteLocalRef(env, assets);
             sinter_android_release_env(attached);
             return 0;
         }
         jobject global = (*env)->NewGlobalRef(env, (jobject)context);
-        if (!global) {
-            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: NewGlobalRef(Context) failed");
+        jobject asset_global = (*env)->NewGlobalRef(env, assets);
+        (*env)->DeleteLocalRef(env, assets);
+        if (!global || !asset_global) {
+            if (global) (*env)->DeleteGlobalRef(env, global);
+            if (asset_global) (*env)->DeleteGlobalRef(env, asset_global);
+            sinter_android_asset_errorf("error[E_ANDROID_ASSET]: NewGlobalRef(Context/AssetManager) failed");
             sinter_android_release_env(attached);
             return 0;
         }
         if (sinter_android_context) (*env)->DeleteGlobalRef(env, sinter_android_context);
+        if (sinter_android_assets) (*env)->DeleteGlobalRef(env, sinter_android_assets);
         sinter_android_vm = (JavaVM*)vm;
         sinter_android_context = global;
+        sinter_android_assets = asset_global;
         sinter_android_manager = manager;
         sinter_android_release_env(attached);
         return 1;

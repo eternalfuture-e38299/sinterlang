@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: MIT
+// Device-side Android smoke test.  The Java host app loads this shared
+// library and calls the JNI entry point; the Sinter code exercises the real
+// bionic/JNI APIs instead of the host fallbacks.
+module sintersmoke
+
+import std
+import std.process.env
+import std.log.logger
+import std.plat.android.asset
+import std.plat.android.fd
+import std.crypto.pki
+
+embed C {
+#include <jni.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include "sinter_async_runtime.h"
+
+    void* sinter_smoke_vm(void* envp) {
+        if (!envp) return NULL;
+        JavaVM* vm = NULL;
+        if ((*((JNIEnv*)envp))->GetJavaVM((JNIEnv*)envp, &vm) != JNI_OK) return NULL;
+        return vm;
+    }
+
+    extern sinter_bytes sinter_android_asset_read(sinter_string name);
+
+    static void* sinter_smoke_asset_thread_body(void* p) {
+        sinter_string* name = (sinter_string*)p;
+        sinter_bytes b = sinter_android_asset_read(*name);
+        int ok = (b.len == 11 && b.data && memcmp(b.data, "asset-hello", 11) == 0);
+        sinter_bytes_free(&b);
+        return (void*)(intptr_t)(ok ? 1 : 0);
+    }
+
+    int64_t sinter_smoke_asset_on_thread(sinter_string name) {
+        pthread_t th;
+        void* result = (void*)(intptr_t)0;
+        if (pthread_create(&th, NULL, sinter_smoke_asset_thread_body, &name) != 0) return 0;
+        pthread_join(th, &result);
+        return (intptr_t)result == 1 ? 1 : 0;
+    }
+
+    sinter_string sinter_smoke_read_fd(int64_t fd) {
+        char buf[256];
+        ssize_t n;
+        if (fd < 0) return sinter_string_from_literal("", 0);
+        do {
+            n = read((int)fd, buf, sizeof(buf));
+        } while (n < 0 && errno == EINTR);
+        if (n <= 0) return sinter_string_from_literal("", 0);
+        return sinter_string_from_buf(buf, (int64_t)n);
+    }
+
+    static volatile int sinter_smoke_gate = 0;
+    static void* sinter_smoke_futures[512];
+
+    void sinter_smoke_gate_reset(void) { sinter_smoke_gate = 0; }
+    void sinter_smoke_gate_open(void) { sinter_smoke_gate = 1; }
+    void sinter_smoke_gate_wait(void) {
+        while (!sinter_smoke_gate) sched_yield();
+    }
+    void sinter_smoke_store(int64_t i, void* f) {
+        if (i >= 0 && i < 512) sinter_smoke_futures[i] = f;
+    }
+    void* sinter_smoke_load(int64_t i) {
+        if (i >= 0 && i < 512) return sinter_smoke_futures[i];
+        return NULL;
+    }
+    void* sinter_smoke_wait_future(void* f) {
+        return sinter_future_await((sinter_future*)f);
+    }
+    int64_t sinter_smoke_threads(void) {
+        FILE* fp = fopen("/proc/self/status", "r");
+        char line[256];
+        int64_t n = -1;
+        if (!fp) return -1;
+        while (fgets(line, sizeof(line), fp)) {
+            if (strncmp(line, "Threads:", 8) == 0) {
+                n = (int64_t)strtol(line + 8, NULL, 10);
+                break;
+            }
+        }
+        fclose(fp);
+        return n;
+    }
+}
+
+bind C fun sinter_smoke_vm(env: ptr): ptr
+bind C fun sinter_smoke_asset_on_thread(name: str): i64
+bind C fun sinter_smoke_read_fd(fd: i64): str
+bind C fun sinter_smoke_gate_reset(): void
+bind C fun sinter_smoke_gate_open(): void
+bind C fun sinter_smoke_gate_wait(): void
+bind C fun sinter_smoke_store(i: i64, f: ptr): void
+bind C fun sinter_smoke_load(i: i64): ptr
+bind C fun sinter_smoke_wait_future(f: ptr): ptr
+bind C fun sinter_smoke_threads(): i64
+
+var bench_peak: i64 = 0
+
+async fun held(x: i64): i64 {
+    sinter_smoke_gate_wait()
+    ret x
+}
+
+async fun benchAsync(n: i64): void {
+    sinter_smoke_gate_reset()
+    var i: i64 = 0
+    while i < n {
+        sinter_smoke_store(i, held(i) as ptr)
+        i = i + 1
+    }
+    bench_peak = sinter_smoke_threads()
+    sinter_smoke_gate_open()
+    i = 0
+    while i < n {
+        await (sinter_smoke_load(i) as Future<i64>)
+        i = i + 1
+    }
+}
+
+@export("Java_com_example_sintersmoke_MainActivity_nativeThreadCost")
+fun nativeThreadCost(env: ptr, thiz: ptr, n: i64): i64 {
+    sinter_smoke_wait_future(benchAsync(n) as ptr)
+    ret bench_peak
+}
+
+var failures = 0
+
+fun check(ok: bool, what: str): void {
+    if ok {
+        loggerNew("SinterSmoke").info("PASS " + what)
+    } else {
+        failures = failures + 1
+        loggerNew("SinterSmoke").error("FAIL " + what)
+    }
+}
+
+fun text(b: bytes): str => b.toString("utf8")
+
+@export("Java_com_example_sintersmoke_MainActivity_nativeRun")
+fun nativeRun(env: ptr, thiz: ptr): i64 {
+    failures = 0
+    val vm = sinter_smoke_vm(env)
+    check(vm != null, "JavaVM from JNIEnv")
+    val bound = setContext(vm, thiz)
+    check(bound, "setContext")
+    if !bound { loggerNew("SinterSmoke").error("CONTEXT " + lastAssetError()) }
+    check(hasContext(), "hasContext")
+    check(assetBackend() == "aasset", "asset backend")
+
+    // 1. APK asset through AAssetManager, including listing.
+    val assetText = text(readAsset("smoke.txt"))
+    check(assetText == "asset-hello", "AAssetManager read")
+    var listed = false
+    val names = listAssets("")
+    var i = 0
+    while i < names.size() {
+        if names.get(i) == "smoke.txt" { listed = true }
+        i = i + 1
+    }
+    check(listed, "AAssetManager list")
+    check(sinter_smoke_asset_on_thread("smoke.txt") == 1, "JNI attach on worker thread")
+
+    // 2. SAF over content:// (custom provider) and file:// in the same run.
+    val contentUri = envGet("SINTER_SMOKE_CONTENT_URI")
+    val fileUri = envGet("SINTER_SMOKE_FILE_URI")
+    check(safWriteBytes(contentUri, "content-hello".toBytes()), "SAF content write")
+    check(text(safReadBytes(contentUri)) == "content-hello", "SAF content read")
+    check(safDisplayName(contentUri) == "smoke-doc.txt", "SAF display name")
+    val contentFd = safOpenInputStream(contentUri)
+    check(sinter_smoke_read_fd(contentFd) == "content-hello", "SAF content fd")
+    close(contentFd)
+    check(text(safReadBytes(fileUri)) == "file-hello", "SAF file:// read")
+    val fileFd = safOpenInputStream(fileUri)
+    check(sinter_smoke_read_fd(fileFd) == "file-hello", "SAF file:// fd")
+    close(fileFd)
+
+    // 3. eventfd / timerfd.
+    val ev = eventfdNew(0, 0)
+    check(ev >= 0, "eventfd create")
+    check(eventfdWrite(ev, 7) == 0, "eventfd write")
+    check(eventfdRead(ev) == 7, "eventfd read")
+    close(ev)
+    val tf = timerfdNew()
+    check(tf >= 0, "timerfd create")
+    check(timerfdSet(tf, 5, 0) == 0, "timerfd set")
+    check(timerfdRead(tf) >= 1, "timerfd read")
+    close(tf)
+
+    // 4. liblog backend.
+    loggerNew("SinterSmoke").info("device-smoke-log")
+    check(logBackend() == "android-log", "liblog backend")
+
+    // 5. CA validation against a pinned test CA extracted by the host app.
+    check(envSet("SINTER_ANDROID_CA", envGet("SINTER_SMOKE_CA")), "CA env")
+    check(trustStoreLoaded(), "CA loaded")
+    val leaf = readAsset("leaf.pem")
+    check(certificateVerifyStrict(leaf, "test.example"), "CA leaf verify")
+    check(!certificateVerifyStrict(leaf, "wrong.example"), "CA wrong host rejected")
+
+    if failures == 0 { ret 0 }
+    ret 1
+}
