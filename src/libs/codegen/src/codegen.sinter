@@ -48,6 +48,10 @@ const GEN_MODULE_H: i64 = 3
 pub fun runtimeHeaderText(): str => runtimeHeader()
 pub fun runtimeSourceText(): str => runtimeSource()
 pub fun asyncRuntimeHeaderText(): str => asyncRuntimeHeader()
+pub fun bytesRuntimeHeaderText(): str => bytesRuntimeHeader()
+pub fun bytesRuntimeSourceText(): str => bytesRuntimeSource()
+pub fun arenaRuntimeHeaderText(): str => arenaRuntimeHeader()
+pub fun arenaRuntimeSourceText(): str => arenaRuntimeSource()
 
 /// Default async backend.  `cps` is the cooperative fiber scheduler (no
 /// thread per task); `thread` keeps the old pthread-per-task debug backend.
@@ -92,6 +96,7 @@ fun cBase(t: str): str {
     if t == "f64" || t == "float" { ret "double" }
     if t == "bool" { ret "uint8_t" }
     if t == "str" { ret "sinter_string" }
+    if t == "bytes" { ret "sinter_bytes" }
     if t == "ptr" { ret "void*" }
     if t == "cstr" { ret "const char*" }
     if t == "char" || t == "cchar" { ret "char" }
@@ -245,9 +250,32 @@ pub class CodeGen {
     var pending_label: str
     /// Program uses `async`: emit the pthread-backed future support file.
     var async_support: bool
+    /// Program uses the built-in `bytes` type: emit its runtime include/file.
+    var bytes_support: bool
+    /// Program uses `@arena`: emit the arena runtime include/file and route
+    /// class allocation/free through the arena-aware helpers.
+    var arena_support: bool
+    /// Program uses @sync: emit pthread/stdatomic includes and locking.
+    var sync_support: bool
+    /// True while emitting a method that has already taken __sync_mu.
+    var sync_locked: bool
     /// Non-zero while emitting an async function body; `await` is rejected
     /// when this is zero (E_AWAIT_OUTSIDE_ASYNC).
     var async_depth: i64
+    // ---- @tailcall / @stack emission state -------------------------------
+    /// While emitting a `@tailcall` function, its Sinter name and frame label.
+    var tail_active: bool
+    var tail_fname: str
+    var tail_fn: i64
+    var tail_label: str
+    var tail_counter: i64
+    /// Classes used by at least one `@stack` local.  Only those classes get
+    /// the extra `__stack_owned` flag and the `__stack_init` helper, so C for
+    /// programs without `@stack` stays byte-identical.
+    var stack_class_names: List<str>
+    /// Active `@arena` scopes, innermost last.  `ret` unwinds them after
+    /// normal defer/destructor cleanup.
+    var arena_ids: List<i64>
 
     CodeGen(tree: Ast, errors: Diagnostics, optLevel: i64 = 0) {
         self.ast = tree
@@ -336,10 +364,22 @@ pub class CodeGen {
         self.pending_label = ""
         self.async_support = false
         self.async_depth = 0
+        self.bytes_support = false
+        self.arena_support = false
+        self.sync_support = false
+        self.sync_locked = false
+        self.tail_active = false
+        self.tail_fname = ""
+        self.tail_fn = -1
+        self.tail_label = ""
+        self.tail_counter = 0
+        self.stack_class_names = List<str>()
+        self.arena_ids = List<i64>()
     }
 
     /// Enable the async runtime include/implementation for this compilation.
     pub fun setAsyncSupport(on: bool): void { self.async_support = on }
+    pub fun setArenaSupport(on: bool): void { self.arena_support = on }
 
     fun inModule(n: i64): bool {
         if self.gen_mode != GEN_MODULE_C && self.gen_mode != GEN_MODULE_H { ret true }
@@ -592,7 +632,7 @@ pub class CodeGen {
     fun isExportableType(t0: str): bool {
         val t = self.substType(t0)
         if t.length() == 0 { ret false }
-        if t == "void" || t == "str" || t == "ptr" || t == "cstr" || t == "cfnptr" { ret true }
+        if t == "void" || t == "str" || t == "bytes" || t == "ptr" || t == "cstr" || t == "cfnptr" { ret true }
         if t == "bool" || t == "char" || t == "cchar" { ret true }
         if t == "cint" || t == "clong" || t == "cshort" || t == "csize" { ret true }
         if t == "i8" || t == "i16" || t == "i32" || t == "i64" || t == "i128" { ret true }
@@ -1251,6 +1291,10 @@ pub class CodeGen {
         out.append("#define SINTER_" + up + "_ABI_VERSION 1\n")
         out.append("/* String ABI: `str` is `sinter_string` passed by value (data,len,cap,owned); */\n")
         out.append("/* `cstr` is a NUL-terminated `const char*` valid only for the call.          */\n")
+        if self.bytes_support {
+            out.append("/* Bytes ABI: `bytes` is `sinter_bytes` (uint8_t* data, size_t len, size_t  */\n")
+            out.append("/* cap), not NUL-terminated.  Append-only; free with sinter_bytes_free.     */\n")
+        }
         out.append("/* Class layout: fields in declaration order, then `uint8_t __destroyed`;   */\n")
         out.append("/* natural C alignment.  `_del` is idempotent and must be used by C callers. */\n")
         out.append("typedef void (*sinter_abi_fn)(void);\n\n")
@@ -2396,6 +2440,15 @@ pub class CodeGen {
         while i < self.vars.size() {
             if self.retvar.length() > 0 && self.vars.get(i) == self.retvar { i = i + 1; continue }
             val t = self.vtypes.get(i)
+            if self.isBytesType(t) {
+                val bv = self.vname(self.vars.get(i))
+                self.pad()
+                self.sb.append("sinter_bytes_free(&")
+                self.sb.append(bv)
+                self.sb.append(");\n")
+                i = i + 1
+                continue
+            }
             val cls = self.classForType(t)
             if cls >= 0 && !self.isValueStruct(t) && (t.length() == 0 || t.at(0) != 42) {
                 val vn = self.vname(self.vars.get(i))
@@ -2580,10 +2633,72 @@ pub class CodeGen {
     fun coerce(node: i64, want: str): str {
         val e = self.expr(node)
         val at = self.typeOf(node)
+        if self.isBytesType(want) && at == "str" {
+            self.err(node, "error[E_BYTES_TEXT]: str is text and bytes is binary data; use str.toBytes() explicitly")
+        } else if want == "str" && self.isBytesType(at) {
+            self.err(node, "error[E_BYTES_TEXT]: bytes is binary data; use bytes.toString(\"utf8\") explicitly")
+        }
         if self.classForType(want) >= 0 && self.classForType(at) >= 0 && self.typeBase(at) != self.typeBase(want) {
             if self.isDerived(at, want) { ret "(" + self.classCName(want) + "*)" + e }
         }
         ret e
+    }
+
+    /// True for the built-in binary buffer type (nullable/ref suffixes stripped).
+    fun isBytesType(t0: str): bool {
+        var t = self.substType(t0)
+        while t.length() > 0 && (t.at(t.length() - 1) == 63 || t.at(t.length() - 1) == 38) {
+            t = t.substring(0, t.length() - 1)
+        }
+        ret t == "bytes"
+    }
+
+    /// True when an expression produces a newly-owned `bytes` value (a call to
+    /// a constructor/conversion/function returning bytes).  Identifiers and
+    /// member reads are borrowed: storing/returning them requires a clone.
+    fun isBytesOwned(n: i64): bool {
+        val k = self.ast.kind(n)
+        if k == NodeKind.Call { ret self.isBytesType(self.typeOf(n)) }
+        if k == NodeKind.Group && self.ast.size(n) > 0 { ret self.isBytesOwned(self.ast.child(n, 0)) }
+        if k == NodeKind.Cast { ret self.isBytesType(self.typeOf(n)) }
+        ret false
+    }
+
+    /// Recursive scan used to keep the `bytes` runtime out of programs that do
+    /// not mention the type.  `bytes` is recognised in type positions and as
+    /// the receiver of `bytes.from` / converter `toBytes`.
+    fun treeUsesSync(n: i64): bool {
+        if self.ast.hasAnnotation(n, "sync") { ret true }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.treeUsesSync(self.ast.child(n, i)) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun treeUsesArena(n: i64): bool {
+        if self.ast.hasAnnotation(n, "arena") { ret true }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.treeUsesArena(self.ast.child(n, i)) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun treeUsesBytes(n: i64): bool {
+        if self.ast.auxText(n) == "bytes" { ret true }
+        val bk = self.ast.kind(n)
+        if bk == NodeKind.IdentExpr && self.ast.text(n) == "bytes" { ret true }
+        if bk == NodeKind.Cast && self.ast.text(n) == "bytes" { ret true }
+        if self.ast.text(n) == "toBytes" { ret true }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.treeUsesBytes(self.ast.child(n, i)) { ret true }
+            i = i + 1
+        }
+        ret false
     }
 
     @no_raii
@@ -2620,6 +2735,8 @@ pub class CodeGen {
     /// [hoistStr].  Any other argument that contains a call is evaluated into
     /// a temporary here, so arguments run strictly left to right.
     fun hoistArg(n: i64): str {
+        val hb = self.hoistBytes(n)
+        if hb.length() > 0 { ret hb }
         val hs = self.hoistStr(n)
         if hs.length() > 0 { ret hs }
         // Leaves cannot contain a call, and `loop_cond` has its own temp
@@ -2628,12 +2745,33 @@ pub class CodeGen {
         if !self.containsCall(n) { ret "" }
         val t = self.typeOf(n)
         if t.length() == 0 || t == "void" { ret "" }
+        // `bytes` arguments are borrowed by the callee; a temporary that owns
+        // its buffer is materialised here and freed after the call.
+        if t == "bytes" { ret "" }
         // A `str` that is not a temp is borrowed: hoisting it here would need
         // ownership tracking, so leave it alone rather than risk a leak.
         if t == "str" { ret "" }
         val nm = "__tmparg" + fromInt(self.preid)
         self.preid = self.preid + 1
         self.pre.add(self.declOf(t, nm) + " = " + self.expr(n) + ";")
+        ret nm
+    }
+
+    /// Materialise an owned `bytes` temporary for use as an argument or as the
+    /// receiver of a method, and free it after the surrounding expression.
+    fun hoistBytes(n: i64): str {
+        if !self.isBytesType(self.typeOf(n)) || !self.isBytesOwned(n) { ret "" }
+        val nm = "__tmpbytes" + fromInt(self.preid)
+        self.preid = self.preid + 1
+        val e = self.expr(n)
+        if self.loop_cond {
+            self.cond_decls.add("sinter_bytes " + nm + ";")
+            self.cond_assigns.add(nm + " = " + e)
+            self.cond_frees.add("sinter_bytes_free(&" + nm + ")")
+        } else {
+            self.pre.add("sinter_bytes " + nm + " = " + e + ";")
+            self.post.add("sinter_bytes_free(&" + nm + ");")
+        }
         ret nm
     }
 
@@ -2979,6 +3117,9 @@ pub class CodeGen {
     }
 
     fun scanProgram(root: i64): void {
+        if self.treeUsesBytes(root) { self.bytes_support = true }
+        if self.treeUsesArena(root) { self.arena_support = true }
+        if self.treeUsesSync(root) { self.sync_support = true }
         var i: i64 = 0
         while i < self.ast.size(root) {
             val n = self.ast.child(root, i)
@@ -3144,6 +3285,7 @@ pub class CodeGen {
         var t = self.substType(t0)
         if t.length() > 0 && t.at(t.length() - 1) == 63 { ret "NULL" }
         if t == "str" { ret "sinter_string_from_literal(\"\", 0)" }
+        if t == "bytes" { ret "(sinter_bytes){0, 0, 0}" }
         if self.isArrayType(t) { ret "{0}" }
         if t.length() > 0 && (t.at(0) == 42 || t.at(0) == 38) { ret "NULL" }
         val zen = self.findEnum(self.typeBase(t))
@@ -3157,7 +3299,7 @@ pub class CodeGen {
             val inst = self.ensureInst(t)
             if inst.length() > 0 {
                 val cn = self.classCName(inst)
-                ret "((" + cn + "*)calloc(1, sizeof(" + cn + ")))"
+                ret self.arena_support ? ("((" + cn + "*)sinter_alloc0(sizeof(" + cn + ")))") : ("((" + cn + "*)calloc(1, sizeof(" + cn + ")))")
             }
             ret "NULL"
         }
@@ -3241,7 +3383,7 @@ pub class CodeGen {
             val inst = self.ensureInst(t)
             if inst.length() > 0 {
                 val cn = self.classCName(inst)
-                ret "((" + cn + "*)calloc(1, sizeof(" + cn + ")))"
+                ret self.arena_support ? ("((" + cn + "*)sinter_alloc0(sizeof(" + cn + ")))") : ("((" + cn + "*)calloc(1, sizeof(" + cn + ")))")
             }
         }
         val sfx = self.genTypeSuffix(t)
@@ -3359,6 +3501,11 @@ pub class CodeGen {
             if self.ast.kind(obj) == NodeKind.IdentExpr && self.findEnum(self.ast.text(obj)) >= 0 { ret self.ast.text(obj) }
             val objt = self.typeOf(obj)
             if objt == "str" && self.ast.text(node) == "len" { ret "i64" }
+            if objt == "bytes" {
+                val bm = self.ast.text(node)
+                if bm == "len" { ret "i64" }
+                if bm == "data" || bm == "ptr" { ret "*u8" }
+            }
             if self.classForType(objt) >= 0 { ret self.fieldTypeOf(objt, self.ast.text(node)) }
             val es = self.findCStruct(objt)
             if es >= 0 {
@@ -3392,6 +3539,7 @@ pub class CodeGen {
             ret "i64"
         }
         if k == NodeKind.Index {
+            if self.ast.size(node) > 0 && self.typeOf(self.ast.child(node, 0)) == "bytes" { ret "u8" }
             ret self.arrayElement(self.typeOf(self.ast.child(node, 0)))
         }
         if k == NodeKind.ArrayLit {
@@ -3464,6 +3612,7 @@ pub class CodeGen {
                 if name == "typeName" || name == "classOf" || name == "describe" || name == "toText" { ret "str" }
                 if name == "std_println" || name == "std_print" || name == "std_eprintln" || name == "std_eprint" { ret "void" }
                 if name == "run" && self.ast.size(node) > 1 && self.ast.kind(self.ast.child(node, 1)) == NodeKind.Lambda { ret self.fnTypeReturn(self.lambdaType(self.ast.child(node, 1))) }
+                if name == "bytes" { ret "bytes" }
                 val lv = self.findVar(name)
                 if lv >= 0 && self.isFnType(self.vtypes.get(lv)) {
                     ret self.fnTypeReturn(self.vtypes.get(lv))
@@ -3509,6 +3658,13 @@ pub class CodeGen {
                 }
                 val objt = self.typeOf(ob)
                 val mn0 = self.ast.text(callee)
+                if self.ast.kind(ob) == NodeKind.IdentExpr && self.ast.text(ob) == "bytes" && mn0 == "from" { ret "bytes" }
+                if objt == "str" && mn0 == "toBytes" { ret "bytes" }
+                if objt == "bytes" {
+                    if mn0 == "toString" { ret "str" }
+                    if mn0 == "slice" || mn0 == "clone" { ret "bytes" }
+                    if mn0 == "len" { ret "i64" }
+                }
                 if ((mn0 == "let" || mn0 == "also" || mn0 == "takeIf" || mn0 == "takeUnless") && self.ast.size(node) > 1 && self.ast.kind(self.ast.child(node, 1)) == NodeKind.Lambda) {
                     if mn0 == "let" { ret self.fnTypeReturn(self.lambdaType(self.ast.child(node, 1))) }
                     ret objt
@@ -4147,6 +4303,11 @@ pub class CodeGen {
                 val obj = self.ast.child(node, 0)
                 val idx = self.expr(self.ast.child(node, 1))
                 val ot = self.typeOf(obj)
+                if ot == "bytes" {
+                    var bo = self.expr(obj)
+                    if self.isBytesOwned(obj) { bo = self.hoistBytes(obj) }
+                    ret "(" + bo + ").data[" + idx + "]"
+                }
                 if (!self.no_nullguard) {
                     val om = self.operatorMethod(ot, self.indexOpName(false))
                     if om >= 0 {
@@ -4168,6 +4329,13 @@ pub class CodeGen {
             }
             if self.typeOf(obj) == "str" && self.ast.text(node) == "len" { ret "(" + self.expr(obj) + ").len" }
             val objt = self.typeOf(obj)
+            if objt == "bytes" {
+                val bm = self.ast.text(node)
+                var be = self.expr(obj)
+                if self.isBytesOwned(obj) { be = self.hoistBytes(obj) }
+                if bm == "len" { ret "((int64_t)(" + be + ").len)" }
+                if bm == "data" || bm == "ptr" { ret "(" + be + ").data" }
+            }
             if self.classForType(objt) >= 0 {
                 val o = self.expr(obj)
                 if self.ast.auxText(node) == "?." && !self.isValueStruct(objt) {
@@ -4267,6 +4435,10 @@ pub class CodeGen {
             }
             val ta = self.typeOf(leftNode)
             val tb = self.typeOf(rightNode)
+            if self.isBytesType(ta) || self.isBytesType(tb) {
+                self.err(node, "error[E_BYTES_TEXT]: bytes is binary data and does not mix with text or numbers; use toString(\"utf8\") or the bytes API")
+                ret "0"
+            }
             val opname = self.operatorName(op)
             if opname.length() > 0 {
                 var om = self.operatorMethod(ta, opname)
@@ -4311,6 +4483,16 @@ pub class CodeGen {
             val target = self.ast.child(node, 0)
             val op = self.ast.text(node)
             val valNode = self.ast.size(node) > 1 ? self.expr(self.ast.child(node, 1)) : "0"
+            if self.isBytesType(self.typeOf(target)) {
+                if op != "=" {
+                    self.err(node, "error[E_BYTES_TEXT]: bytes only supports plain assignment; mutate data through .data or use clone()")
+                    ret "0"
+                }
+                val lhs = self.expr(target)
+                val rhsNode = self.ast.child(node, 1)
+                val rhs = self.isBytesOwned(rhsNode) ? valNode : "sinter_bytes_clone(" + valNode + ")"
+                ret "(sinter_bytes_free(&(" + lhs + ")), " + lhs + " = " + rhs + ")"
+            }
             self.no_nullguard = true
             var targetExpr = ""
             if self.ast.kind(target) == NodeKind.Member {
@@ -4395,6 +4577,10 @@ pub class CodeGen {
                 if name == "run" && self.ast.size(node) > 1 && self.ast.kind(self.ast.child(node, 1)) == NodeKind.Lambda {
                     ret self.lambdaName(self.ast.child(node, 1)) + "()"
                 }
+                if name == "bytes" {
+                    if self.ast.size(node) == 0 { ret "sinter_bytes_new(0)" }
+                    ret "sinter_bytes_new((int64_t)(" + self.expr(self.ast.child(node, 1)) + "))"
+                }
                 if name.startsWith("sinter_gen_") {
                     val g = self.genCall(node, name)
                     if g.length() > 0 { ret g }
@@ -4418,6 +4604,10 @@ pub class CodeGen {
                 if name == "describe" || name == "toText" {
                     if self.ast.size(node) > 1 {
                         val dt = self.typeOf(self.ast.child(node, 1))
+                        if self.isBytesType(dt) {
+                            self.err(node, "error[E_BYTES_TEXT]: bytes is binary data; call toString(\"utf8\") explicitly")
+                            ret "sinter_string_from_literal(\"\", 0)"
+                        }
                         ret self.textOfValue(dt, "(" + self.expr(self.ast.child(node, 1)) + ")")
                     }
                     ret "sinter_string_from_literal(\"\", 0)"
@@ -4428,6 +4618,10 @@ pub class CodeGen {
                     if self.ast.size(node) > 1 {
                         val t = self.typeOf(self.ast.child(node, 1))
                         val e = self.expr(self.ast.child(node, 1))
+                        if self.isBytesType(t) {
+                            self.err(node, "error[E_BYTES_TEXT]: bytes is binary data; call toString(\"utf8\") before printing")
+                            ret "0"
+                        }
                         if t == "str" { ret "snt_out" + nl + "_s(" + e + ", " + stream + ")" }
                         if t == "cstr" { ret "snt_out" + nl + "_s(sinter_string_from_cstr(" + e + "), " + stream + ")" }
                         if t == "i128" { ret "snt_out" + nl + "_s(sinter_i128_str(" + e + "), " + stream + ")" }
@@ -4581,6 +4775,53 @@ pub class CodeGen {
                 val objCached = self.expr(obj)
                 val mname = self.ast.text(callee)
                 val objt0 = self.typeOf(obj)
+                if self.ast.kind(obj) == NodeKind.IdentExpr && self.ast.text(obj) == "bytes" && mname == "from" {
+                    if self.ast.size(node) == 0 { ret "sinter_bytes_new(0)" }
+                    val fa = self.ast.child(node, 1)
+                    val fat = self.typeOf(fa)
+                    if fat == "bytes" {
+                        val fe = self.expr(fa)
+                        if self.isBytesOwned(fa) { ret fe }
+                        ret "sinter_bytes_clone(" + fe + ")"
+                    }
+                    if fat == "str" { ret "sinter_bytes_from_string(" + self.expr(fa) + ")" }
+                    if fat == "cstr" {
+                        val fe = self.expr(fa)
+                        ret "sinter_bytes_from_data((const uint8_t*)(" + fe + "), (size_t)strlen(" + fe + "))"
+                    }
+                    self.err(fa, "error[E_BYTES_FROM]: bytes.from needs str, cstr or bytes")
+                    ret "sinter_bytes_new(0)"
+                }
+                if objt0 == "str" && mname == "toBytes" { ret "sinter_bytes_from_string(" + objCached + ")" }
+                if objt0 == "bytes" {
+                    var be = objCached
+                    if self.isBytesOwned(obj) { be = self.hoistBytes(obj) }
+                    if mname == "toString" {
+                        var enc = "sinter_string_from_literal(\"utf8\", 4)"
+                        if self.ast.size(node) > 1 {
+                            val ea = self.ast.child(node, 1)
+                            if self.ast.kind(ea) == NodeKind.StringLit {
+                                val es = self.ast.text(ea)
+                                if es != "utf8" && es != "utf-8" {
+                                    self.err(ea, "error[E_BYTES_ENCODING]: unsupported bytes encoding '" + es + "'; use \"utf8\" or \"utf-8\"")
+                                }
+                            }
+                            enc = self.expr(ea)
+                        }
+                        ret "sinter_bytes_to_string(" + be + ", " + enc + ")"
+                    }
+                    if mname == "slice" {
+                        if self.ast.size(node) >= 3 {
+                            ret "sinter_bytes_slice(" + be + ", (int64_t)(" + self.expr(self.ast.child(node, 1)) + "), (int64_t)(" + self.expr(self.ast.child(node, 2)) + "))"
+                        }
+                        if self.ast.size(node) == 2 {
+                            ret "sinter_bytes_slice(" + be + ", (int64_t)(" + self.expr(self.ast.child(node, 1)) + "), (int64_t)sinter_bytes_len(" + be + "))"
+                        }
+                        ret "sinter_bytes_clone(" + be + ")"
+                    }
+                    if mname == "clone" { ret "sinter_bytes_clone(" + be + ")" }
+                    if mname == "len" { ret "((int64_t)sinter_bytes_len(" + be + "))" }
+                }
                 val extm = self.findExt(objt0, mname)
                 if extm >= 0 {
                     var eargs = objCached
@@ -4750,6 +4991,10 @@ pub class CodeGen {
         if k == NodeKind.Format {
             val t = self.ast.size(node) > 0 ? self.typeOf(self.ast.child(node, 0)) : "i64"
             val e = self.ast.size(node) > 0 ? self.expr(self.ast.child(node, 0)) : "0"
+            if self.isBytesType(t) {
+                self.err(node, "error[E_BYTES_TEXT]: bytes is binary data; call toString(\"utf8\") before formatting")
+                ret "sinter_string_from_literal(\"\", 0)"
+            }
             val spec = self.ast.text(node)
             if spec.length() == 0 {
                 if t == "str" { ret e }
@@ -4800,7 +5045,11 @@ pub class CodeGen {
                 } else {
                     val pt = self.typeOf(part)
                     val pe = self.expr(part)
-                    if pt == "str" { ps = cloneText(pe) }
+                    if self.isBytesType(pt) {
+                        self.err(part, "error[E_BYTES_TEXT]: bytes is binary data; call toString(\"utf8\") before interpolation")
+                        ps = "sinter_string_from_literal(\"\", 0)"
+                    }
+                    else if pt == "str" { ps = cloneText(pe) }
                     else if pt == "f32" || pt == "f64" { ps = "sinter_string_from_num((double)(" + pe + "))" }
                     else { ps = "sinter_string_from_int((int64_t)(" + pe + "))" }
                 }
@@ -4899,6 +5148,166 @@ pub class CodeGen {
     }
 
     // ---- statements --------------------------------------------------------
+    fun tailSelfCall(n: i64): bool {
+        if !self.tail_active { ret false }
+        if self.ast.kind(n) == NodeKind.Group && self.ast.size(n) > 0 { ret self.tailSelfCall(self.ast.child(n, 0)) }
+        if self.ast.kind(n) != NodeKind.Call || self.ast.size(n) == 0 { ret false }
+        val callee = self.ast.child(n, 0)
+        if self.ast.kind(callee) == NodeKind.IdentExpr { ret self.ast.text(callee) == self.tail_fname }
+        if self.ast.kind(callee) == NodeKind.Member && self.ast.text(callee) == self.tail_fname {
+            ret self.ast.size(callee) > 0 && self.ast.kind(self.ast.child(callee, 0)) == NodeKind.ThisExpr
+        }
+        ret false
+    }
+
+    fun tailSiteClean(): bool {
+        if self.defer_nodes.size() > self.fn_defer_base { ret false }
+        if self.err_nodes.size() > self.fn_defer_base { ret false }
+        var i = self.param_mark
+        while i < self.vars.size() {
+            val t = self.vtypes.get(i)
+            if self.isBytesType(t) { ret false }
+            val cls = self.classForType(t)
+            if cls >= 0 && !self.isValueStruct(t) { ret false }
+            i = i + 1
+        }
+        ret true
+    }
+
+    fun emitTailCall(call0: i64): void {
+        var call = call0
+        while self.ast.kind(call) == NodeKind.Group && self.ast.size(call) > 0 { call = self.ast.child(call, 0) }
+        val params = self.paramNodes(self.tail_fn)
+        val argc = self.ast.size(call) - 1
+        if argc != params.size() {
+            self.err(call, "error[E_TAILCALL_SITE]: self-call argument count does not match the function parameters")
+            ret
+        }
+        val base = "__tailarg" + fromInt(self.exc_id)
+        self.exc_id = self.exc_id + 1
+        self.line("{")
+        self.indent = self.indent + 1
+        val temps = List<str>()
+        var i: i64 = 0
+        while i < params.size() {
+            val pt = self.substType(self.ast.auxText(params.get(i)))
+            val tn = base + "_" + fromInt(i)
+            temps.add(tn)
+            val re = self.expr(self.ast.child(call, i + 1))
+            self.emitPre()
+            self.line(self.declOf(pt, tn) + " = " + re + ";")
+            i = i + 1
+        }
+        i = 0
+        while i < params.size() {
+            self.line(self.vname(self.ast.text(params.get(i))) + " = " + temps.get(i) + ";")
+            i = i + 1
+        }
+        self.line("goto " + self.tail_label + ";")
+        self.indent = self.indent - 1
+        self.line("}")
+    }
+
+    fun startTail(frame: str, fn: i64): str {
+        self.tail_counter = self.tail_counter + 1
+        val lab = "__sinter_tail_entry_" + fromInt(self.tail_counter)
+        self.tail_active = true
+        self.tail_fname = frame
+        self.tail_fn = fn
+        self.tail_label = lab
+        ret lab
+    }
+
+    fun endTail(savedActive: bool, savedName: str, savedFn: i64, savedLabel: str): void {
+        self.tail_active = savedActive
+        self.tail_fname = savedName
+        self.tail_fn = savedFn
+        self.tail_label = savedLabel
+    }
+
+    /// Emit a `@stack` local binding.  The object lives in an `alloca` block
+    /// for the lifetime of the enclosing C scope; `_del` still runs (via the
+    /// normal cleanup path) but skips `free()` because `__stack_owned` is set.
+    fun emitStackVar(node: i64, t: str): void {
+        val name = self.ast.text(node)
+        if self.ast.hasAnnotation(node, "arena") {
+            self.err(node, "error[E_ALLOC_CONFLICT]: @stack and @arena cannot be combined on '" + name + "'")
+            ret
+        }
+        val base = self.typeBase(t)
+        val cls = self.findClassAny(base)
+        if cls < 0 || self.isValueStruct(base) || self.isGenericType(t) || self.isArrayType(t) || self.isFnType(t) {
+            self.err(node, "error[E_STACK_UNSUPPORTED]: @stack currently supports class-typed local bindings; '" + t + "' has no stack-backed object layout")
+            ret
+        }
+        val ctor = self.classCtor(cls)
+        val init = self.ast.size(node) > 0 ? self.ast.child(node, 0) : -1
+        if init >= 0 {
+            if self.ast.kind(init) != NodeKind.Call {
+                self.err(node, "error[E_STACK_UNSUPPORTED]: @stack initializer must be a constructor call for '" + base + "'")
+                ret
+            }
+            val callee = self.ast.size(init) > 0 ? self.ast.child(init, 0) : -1
+            if callee < 0 || self.ast.kind(callee) != NodeKind.IdentExpr {
+                self.err(node, "error[E_STACK_UNSUPPORTED]: @stack initializer must be a constructor call for '" + base + "'")
+                ret
+            }
+            val cname = self.ast.text(callee)
+            if cname != self.ast.text(cls) && cname != base && !cname.endsWith("_" + base) {
+                self.err(node, "error[E_STACK_UNSUPPORTED]: @stack initializer constructs '" + cname + "', not '" + base + "'")
+                ret
+            }
+        }
+        if init < 0 && ctor >= 0 && self.paramNodes(ctor).size() > 0 {
+            self.err(node, "error[E_STACK_UNSUPPORTED]: @stack binding '" + name + "' needs constructor arguments")
+            ret
+        }
+        var cargs = ""
+        if init >= 0 {
+            if ctor >= 0 && !self.fnVararg(ctor) { cargs = self.bindArgs(self.paramNodes(ctor), init) }
+            else { cargs = self.plainArgs(init) }
+        }
+        val cn = self.classCName(self.ast.text(cls))
+        val mem = "__sinter_stackmem" + fromInt(self.preid)
+        self.preid = self.preid + 1
+        self.emitPre()
+        self.line("#ifndef SINTER_STACK_ALLOC")
+        self.line("#if defined(_MSC_VER)")
+        self.line("#define SINTER_STACK_ALLOC(n) _alloca(n)")
+        self.line("#else")
+        self.line("#define SINTER_STACK_ALLOC(n) __builtin_alloca(n)")
+        self.line("#endif")
+        self.line("#endif")
+        self.line("void* " + mem + " = SINTER_STACK_ALLOC(sizeof(" + cn + "));")
+        var initCall = cn + "__stack_init((" + cn + "*)" + mem
+        if cargs.length() > 0 { initCall = initCall + ", " + cargs }
+        initCall = initCall + ")"
+        self.line(cn + "* " + self.vname(name) + " = " + initCall + ";")
+        self.pushVar(name, t)
+    }
+
+    fun arenaOpen(): i64 {
+        val id = self.loop_counter
+        self.loop_counter = self.loop_counter + 1
+        self.line("sinter_arena* __arena" + fromInt(id) + " = sinter_arena_new();")
+        self.line("sinter_arena_enter(__arena" + fromInt(id) + ");")
+        self.arena_ids.add(id)
+        ret id
+    }
+
+    fun arenaClose(id: i64): void {
+        self.line("sinter_arena_leave();")
+        self.line("sinter_arena_destroy(__arena" + fromInt(id) + ");")
+    }
+
+    fun emitArenaUnwind(): void {
+        var i = self.arena_ids.size() - 1
+        while i >= 0 {
+            self.arenaClose(self.arena_ids.get(i))
+            i = i - 1
+        }
+    }
+
     fun stmt(node: i64): void {
         val k = self.ast.kind(node)
         if k == NodeKind.AsyncBlock {
@@ -4939,6 +5348,7 @@ pub class CodeGen {
             self.indent = self.indent + 1
             val mark = self.vars.size()
             val dmark = self.defer_nodes.size()
+            val arenaId = self.ast.hasAnnotation(node, "arena") ? self.arenaOpen() : -1
             var i: i64 = 0
             while i < self.ast.size(node) {
                 self.stmt(self.ast.child(node, i))
@@ -4959,6 +5369,10 @@ pub class CodeGen {
             self.emitDefers(dmark)
             self.truncDefers(dmark)
             self.emitCleanup(mark)
+            if arenaId >= 0 {
+                self.arenaClose(arenaId)
+                self.arena_ids.removeLast()
+            }
             self.truncVars(mark)
             self.indent = self.indent - 1
             self.line("}")
@@ -4971,15 +5385,38 @@ pub class CodeGen {
             if t.length() == 0 { t = "i64" }
             val ct = self.resolveType(t)
             if ct.length() == 0 { self.err(node, "unsupported local type '" + t + "'"); ret }
+            val syncPrefix = self.ast.hasAnnotation(node, "sync") ? "_Atomic " : ""
+            if self.ast.hasAnnotation(node, "stack") {
+                val sbase = self.typeBase(t)
+                val scls = self.findClassAny(sbase)
+                if scls >= 0 && !self.isValueStruct(sbase) {
+                    self.emitStackVar(node, t)
+                    ret
+                }
+                // Scalars, value structs, arrays and enums already have
+                // automatic (stack) storage; the annotation is a no-op there.
+            }
             var init = ""
             if self.ast.size(node) > 0 {
-                init = self.expr(self.ast.child(node, 0))
+                val inNode = self.ast.child(node, 0)
+                val inType = self.typeOf(inNode)
+                if t == "str" && self.isBytesType(inType) {
+                    self.err(inNode, "error[E_BYTES_TEXT]: bytes is binary data; use bytes.toString(\"utf8\") explicitly")
+                }
+                if self.isBytesType(t) && inType == "str" {
+                    self.err(inNode, "error[E_BYTES_TEXT]: str is text; use str.toBytes() explicitly")
+                }
+                if self.isBytesType(t) && !self.isBytesOwned(inNode) {
+                    init = "sinter_bytes_clone(" + self.expr(inNode) + ")"
+                } else {
+                    init = self.expr(inNode)
+                }
             } else {
                 init = self.zeroOf(t)
             }
             self.emitPre()
             self.pad()
-            self.sb.append(self.declOf(t, self.vname(name)))
+            self.sb.append(syncPrefix + self.declOf(t, self.vname(name)))
             self.sb.append(" = ")
             self.sb.append(init)
             self.sb.append(";\n")
@@ -5018,6 +5455,13 @@ pub class CodeGen {
             ret
         }
         if k == NodeKind.ExprStmt {
+            if self.tail_active && self.ast.auxText(node) == "tailcall" && self.ast.size(node) > 0 && self.tailSelfCall(self.ast.child(node, 0)) {
+                if self.tailSiteClean() {
+                    self.emitTailCall(self.ast.child(node, 0))
+                    ret
+                }
+                self.err(node, "error[E_TAILCALL_SITE]: self-call is not in tail position: an owned local or defer is still active")
+            }
             if self.ast.size(node) > 0 {
                 val exprNode = self.ast.child(node, 0)
                 if self.ast.kind(exprNode) == NodeKind.Call && self.ast.size(exprNode) > 0 && self.ast.kind(self.ast.child(exprNode, 0)) == NodeKind.IdentExpr {
@@ -5028,7 +5472,14 @@ pub class CodeGen {
                 }
                 val e = self.expr(exprNode)
                 self.emitPre()
-                if e != "0" || self.ast.kind(exprNode) != NodeKind.Unknown { self.line(e + ";") }
+                if self.isBytesType(self.typeOf(exprNode)) && self.isBytesOwned(exprNode) {
+                    val bn = "__tmpbytes" + fromInt(self.preid)
+                    self.preid = self.preid + 1
+                    self.line("sinter_bytes " + bn + " = " + e + ";")
+                    self.line("sinter_bytes_free(&" + bn + ");")
+                } else if e != "0" || self.ast.kind(exprNode) != NodeKind.Unknown {
+                    self.line(e + ";")
+                }
                 self.emitPost()
             }
             ret
@@ -5110,6 +5561,13 @@ pub class CodeGen {
             ret
         }
         if k == NodeKind.Ret {
+            if self.tail_active && self.ast.size(node) > 0 && self.tailSelfCall(self.ast.child(node, 0)) {
+                if self.tailSiteClean() {
+                    self.emitTailCall(self.ast.child(node, 0))
+                    ret
+                }
+                self.err(node, "error[E_TAILCALL_SITE]: self-call is not in tail position: an owned local or defer is still active")
+            }
             if self.currentret == "void" {
                 if self.ast.size(node) > 0 {
                     val ve = self.expr(self.ast.child(node, 0))
@@ -5120,6 +5578,8 @@ pub class CodeGen {
                 self.emitContracts("invariant", "", "")
                 self.emitDefers(self.fn_defer_base)
                 self.emitCleanup(self.param_mark)
+                self.emitArenaUnwind()
+                if self.sync_locked { self.line("pthread_mutex_unlock(&self->__sync_mu);") }
                 self.line("return;")
                 ret
             }
@@ -5131,18 +5591,21 @@ pub class CodeGen {
                 if rt.length() == 0 { tmp = "" } else {
                     tmp = "__ret" + fromInt(self.exc_id)
                     self.exc_id = self.exc_id + 1
-                    val re = self.expr(rn)
+                    var re = self.expr(rn)
+                    if self.isBytesType(rst) && !self.isBytesOwned(rn) { re = "sinter_bytes_clone(" + re + ")" }
                     self.emitPre()
                     self.line(self.declOf(rst, tmp) + " = " + re + ";")
                     self.emitPost()
                 }
-                if self.ast.kind(rn) == NodeKind.IdentExpr { self.retvar = self.ast.text(rn) }
+                if self.ast.kind(rn) == NodeKind.IdentExpr && !self.isBytesType(rst) { self.retvar = self.ast.text(rn) }
             }
             val rv = tmp.length() > 0 ? tmp : self.zeroOf(self.currentret)
             self.emitContracts("invariant", "", "")
             self.emitContracts("post", rv, self.substType(self.currentret))
             self.emitDefers(self.fn_defer_base)
             self.emitCleanup(self.param_mark)
+            self.emitArenaUnwind()
+            if self.sync_locked { self.line("pthread_mutex_unlock(&self->__sync_mu);") }
             self.retvar = ""
             if tmp.length() > 0 {
                 self.line("return " + tmp + ";")
@@ -5159,7 +5622,10 @@ pub class CodeGen {
                     val vi = self.findVar(vn)
                     if vi >= 0 {
                         val vt = self.vtypes.get(vi)
-                        if self.classForType(vt) >= 0 && !self.isValueStruct(vt) {
+                        if self.isBytesType(vt) {
+                            val cv = self.vname(vn)
+                            self.line("sinter_bytes_free(&" + cv + ");")
+                        } else if self.classForType(vt) >= 0 && !self.isValueStruct(vt) {
                             val cv = self.vname(vn)
                             self.line(self.classCName(self.valueType(vt)) + "_del(" + cv + ");")
                             self.line(cv + " = NULL;")
@@ -5566,6 +6032,7 @@ pub class CodeGen {
             i = i + 1
         }
         self.buildTypeIndex()
+        self.collectStackClasses(root)
     }
 
     /// True when `m` is a module imported from a `.sinterlib`; its function
@@ -5599,6 +6066,35 @@ pub class CodeGen {
             if !self.enum_short.containsKey(sh) { self.enum_short.put(sh, n) }
             i = i + 1
         }
+    }
+
+    /// Scan the whole program once for `@stack` locals and remember the
+    /// classes whose object layout needs the stack-ownership flag.
+    fun collectStackClasses(n: i64): void {
+        if self.ast.kind(n) == NodeKind.Var && self.ast.hasAnnotation(n, "stack") {
+            var t = self.ast.auxText(n)
+            if t.length() == 0 && self.ast.size(n) > 0 { t = self.typeOf(self.ast.child(n, 0)) }
+            val base = self.typeBase(t)
+            if !self.isGenericType(t) && !self.isArrayType(t) && !self.isFnType(t) {
+                val cls = self.findClassAny(base)
+                if cls >= 0 && !self.isValueStruct(base) {
+                    val nm = self.ast.text(cls)
+                    if self.stack_class_names.indexOf(nm) < 0 { self.stack_class_names.add(cloneText(nm)) }
+                }
+            }
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.collectStackClasses(self.ast.child(n, i))
+            i = i + 1
+        }
+    }
+
+    fun syncClass(cls: i64): bool => self.ast.hasAnnotation(cls, "sync")
+
+    fun stackClass(cls: i64): bool {
+        if cls < 0 { ret false }
+        ret self.stack_class_names.indexOf(self.ast.text(cls)) >= 0
     }
 
     fun varargsLenName(name: str): str => "v_" + cloneText(name) + "__n"
@@ -5822,7 +6318,7 @@ pub class CodeGen {
                 }
                 var pre = ""
                 if fann >= 0 {
-                    if self.ast.hasAnnotation(fann, "atomic") { pre = pre + "_Atomic " }
+                    if self.ast.hasAnnotation(fann, "atomic") || self.ast.hasAnnotation(fann, "sync") { pre = pre + "_Atomic " }
                     val al = self.ast.annotationArg(fann, "align", 0)
                     if al.length() > 0 { pre = pre + "_Alignas(" + al + ") " }
                     val tl = self.ast.hasAnnotation(fann, "threadlocal")
@@ -5834,6 +6330,10 @@ pub class CodeGen {
         }
         // The destruction guard lives last so the payload keeps its natural
         // layout (and stays byte-identical to a C struct written by hand).
+        // Classes used with `@stack` additionally carry an ownership flag so
+        // `_del` can skip `free()` for an alloca-backed object.
+        if self.stackClass(cls) { self.line("uint8_t __stack_owned;") }
+        if self.syncClass(cls) { self.line("pthread_mutex_t __sync_mu;") }
         self.line("uint8_t __destroyed;")
         self.indent = self.indent - 1
         self.line("};")
@@ -5850,6 +6350,10 @@ pub class CodeGen {
         if cparams.length() == 0 { cparams = "void" }
         val sp = self.classStaticPrefix(cls)
         self.sb.append(sp + (vs ? cn : cn + "*") + " " + cn + "_new(" + cparams + ");\n")
+        if !vs && self.stackClass(cls) {
+            val ip = cparams == "void" ? cn + "* self" : cn + "* self, " + cparams
+            self.sb.append(sp + "" + cn + "* " + cn + "__stack_init(" + ip + ");\n")
+        }
         if !vs { self.sb.append(sp + "void " + cn + "_del(" + cn + "* self);\n") }
         self.sb.append(sp + "sinter_string " + cn + "__to_str(" + cn + "* self);\n")
         var i: i64 = 0
@@ -5882,9 +6386,11 @@ pub class CodeGen {
         self.indent = 1
         if vs { self.line(cn + " self = {0};") }
         else {
-            self.line(cn + "* self = (" + cn + "*)calloc(1, sizeof(" + cn + "));")
+            self.line(cn + "* self = " + (self.arena_support ? "((" + cn + "*)sinter_alloc0(sizeof(" + cn + ")));" : "(" + cn + "*)calloc(1, sizeof(" + cn + "));"))
         self.line("self->__destroyed = 0;")
+        if self.stackClass(cls) { self.line("self->__stack_owned = 0;") }
             if self.ifaceOf(cls) >= 0 { self.line("self->__vptr = " + cn + "_vtable;") }
+            if self.syncClass(cls) { self.line("pthread_mutex_init(&self->__sync_mu, NULL);") }
         }
         self.vars.clear()
         self.vtypes.clear()
@@ -5903,7 +6409,11 @@ pub class CodeGen {
                 if self.ast.kind(p) == NodeKind.Param {
                     val pn = self.ast.text(p)
                     self.pushVar(pn, self.substType(self.ast.auxText(p)))
-                    if self.fieldType(cls, pn).length() > 0 { self.line(dot + pn + " = v_" + pn + ";") }
+                    val fpt = self.fieldType(cls, pn)
+                    if fpt.length() > 0 {
+                        val pexpr = self.isBytesType(fpt) ? "sinter_bytes_clone(v_" + pn + ")" : "v_" + pn
+                        self.line(dot + pn + " = " + pexpr + ";")
+                    }
                 }
                 i = i + 1
             }
@@ -5919,7 +6429,11 @@ pub class CodeGen {
                         if self.ast.kind(pp) == NodeKind.Param && self.ast.text(pp) == self.ast.text(fld) { isparam = true }
                         pi = pi + 1
                     }
-                    if !isparam { self.line(dot + self.ast.text(fld) + " = " + self.expr(self.ast.child(fld, 0)) + ";") }
+                    if !isparam {
+                        val dfe = self.expr(self.ast.child(fld, 0))
+                        val dfv = self.isBytesType(self.ast.auxText(fld)) && !self.isBytesOwned(self.ast.child(fld, 0)) ? "sinter_bytes_clone(" + dfe + ")" : dfe
+                        self.line(dot + self.ast.text(fld) + " = " + dfv + ";")
+                    }
                 }
                 fi = fi + 1
             }
@@ -5936,7 +6450,104 @@ pub class CodeGen {
             while fi < self.ast.size(cls) {
                 val fld = self.ast.child(cls, fi)
                 if self.ast.kind(fld) == NodeKind.Field && self.ast.size(fld) > 0 {
-                    self.line(dot + self.ast.text(fld) + " = " + self.expr(self.ast.child(fld, 0)) + ";")
+                    val dfe = self.expr(self.ast.child(fld, 0))
+                    val dfv = self.isBytesType(self.ast.auxText(fld)) && !self.isBytesOwned(self.ast.child(fld, 0)) ? "sinter_bytes_clone(" + dfe + ")" : dfe
+                    self.line(dot + self.ast.text(fld) + " = " + dfv + ";")
+                }
+                fi = fi + 1
+            }
+        }
+        self.cur_contracts = List<i64>()
+        self.skip_invariant = false
+        self.collectContracts(cls, self.cur_contracts)
+        self.emitContracts("invariant", "", "")
+        self.emitCleanup(self.param_mark)
+        self.line("return self;")
+        self.indent = 0
+        self.clearInst()
+        self.sb.append("}\n\n")
+        if self.stackClass(cls) { self.emitClassStackInit(cls) }
+    }
+
+    /// Initialise an existing (alloca-backed) object without allocating it.
+    /// This mirrors the generated `_new` body; the only difference is the
+    /// destination and the `__stack_owned` marker that makes `_del` skip
+    /// `free()`.
+    fun emitClassStackInit(cls: i64): void {
+        val name = self.ast.text(cls)
+        val ctor = self.classCtor(cls)
+        if self.isValueStruct(name) { ret }
+        val cn = self.classCName(name)
+        var params = ""
+        if ctor >= 0 { params = self.paramList(ctor) }
+        val sigp = params.length() == 0 ? cn + "* self" : cn + "* self, " + params
+        self.sb.append(self.classStaticPrefix(cls) + "" + cn + "* " + cn + "__stack_init(" + sigp + ") {\n")
+        self.indent = 1
+        self.line("memset(self, 0, sizeof(" + cn + "));")
+        self.line("self->__destroyed = 0;")
+        self.line("self->__stack_owned = 1;")
+        if self.ifaceOf(cls) >= 0 { self.line("self->__vptr = " + cn + "_vtable;") }
+        self.vars.clear()
+        self.vtypes.clear()
+        self.curclass = cloneText(name)
+        self.curmangle = cloneText(name)
+        self.cur_params = List<str>()
+        self.cur_args = List<str>()
+        self.pushVar("self", name)
+        self.self_value = false
+        self.param_mark = self.vars.size()
+        val dot = "self->"
+        if ctor >= 0 {
+            var i: i64 = 0
+            while i < self.ast.size(ctor) {
+                val p = self.ast.child(ctor, i)
+                if self.ast.kind(p) == NodeKind.Param {
+                    val pn = self.ast.text(p)
+                    self.pushVar(pn, self.substType(self.ast.auxText(p)))
+                    val fpt = self.fieldType(cls, pn)
+                    if fpt.length() > 0 {
+                        val pexpr = self.isBytesType(fpt) ? "sinter_bytes_clone(v_" + pn + ")" : "v_" + pn
+                        self.line(dot + pn + " = " + pexpr + ";")
+                    }
+                }
+                i = i + 1
+            }
+            self.param_mark = self.vars.size()
+            var fi: i64 = 0
+            while fi < self.ast.size(cls) {
+                val fld = self.ast.child(cls, fi)
+                if self.ast.kind(fld) == NodeKind.Field && self.ast.size(fld) > 0 {
+                    var isparam = false
+                    var pi: i64 = 0
+                    while pi < self.ast.size(ctor) {
+                        val pp = self.ast.child(ctor, pi)
+                        if self.ast.kind(pp) == NodeKind.Param && self.ast.text(pp) == self.ast.text(fld) { isparam = true }
+                        pi = pi + 1
+                    }
+                    if !isparam {
+                        val dfe = self.expr(self.ast.child(fld, 0))
+                        val dfv = self.isBytesType(self.ast.auxText(fld)) && !self.isBytesOwned(self.ast.child(fld, 0)) ? "sinter_bytes_clone(" + dfe + ")" : dfe
+                        self.line(dot + self.ast.text(fld) + " = " + dfv + ";")
+                    }
+                }
+                fi = fi + 1
+            }
+            val body = self.findBody(ctor)
+            if body >= 0 {
+                var j: i64 = 0
+                while j < self.ast.size(body) {
+                    self.stmt(self.ast.child(body, j))
+                    j = j + 1
+                }
+            }
+        } else {
+            var fi: i64 = 0
+            while fi < self.ast.size(cls) {
+                val fld = self.ast.child(cls, fi)
+                if self.ast.kind(fld) == NodeKind.Field && self.ast.size(fld) > 0 {
+                    val dfe = self.expr(self.ast.child(fld, 0))
+                    val dfv = self.isBytesType(self.ast.auxText(fld)) && !self.isBytesOwned(self.ast.child(fld, 0)) ? "sinter_bytes_clone(" + dfe + ")" : dfe
+                    self.line(dot + self.ast.text(fld) + " = " + dfv + ";")
                 }
                 fi = fi + 1
             }
@@ -5992,6 +6603,10 @@ pub class CodeGen {
         if hasFlag(self.ast.flag(f), F_BORROW) { ret }
         val ft = self.substType(self.ast.auxText(f))
         if ft.length() == 0 { ret }
+        if self.isBytesType(ft) {
+            self.line("sinter_bytes_free(&self->" + self.ast.text(f) + ");")
+            ret
+        }
         if self.isValueStruct(ft) { ret }
         if !self.owningType(ft) { ret }
         self.line(self.classCName(self.valueType(ft)) + "_del(self->" + self.ast.text(f) + ");")
@@ -6029,13 +6644,22 @@ pub class CodeGen {
         } else {
             self.emitFieldCleanup(cls)
         }
-        self.line("free(self);")
+        if self.syncClass(cls) { self.line("pthread_mutex_destroy(&self->__sync_mu);") }
+        if self.stackClass(cls) {
+            self.line(self.arena_support ? "if (!self->__stack_owned) sinter_dealloc(self);" : "if (!self->__stack_owned) free(self);")
+        } else {
+            self.line(self.arena_support ? "sinter_dealloc(self);" : "free(self);")
+        }
         self.indent = 0
         self.clearInst()
         self.sb.append("}\n\n")
     }
 
     fun emitMethod(cls: i64, m: i64): void {
+        val savedTailActive = self.tail_active
+        val savedTailName = self.tail_fname
+        val savedTailFn = self.tail_fn
+        val savedTailLabel = self.tail_label
         val cname = self.ast.text(cls)
         val name = self.ast.text(m)
         var rt = self.ast.auxText(m)
@@ -6066,6 +6690,9 @@ pub class CodeGen {
             i = i + 1
         }
         self.param_mark = self.vars.size()
+        val isTailFn = self.ast.hasAnnotation(m, "tailcall")
+        if isTailFn { self.startTail(self.ast.text(m), m) }
+        if isTailFn { self.line(self.tail_label + ": ;") }
         self.indent = 1
         self.currentret = rt
         self.cur_contracts = List<i64>()
@@ -6081,6 +6708,12 @@ pub class CodeGen {
         val checkInv = !self.skip_invariant
         if checkInv { self.emitContracts("invariant", "", "") }
         self.emitContracts("pre", "", "")
+        val savedSyncLocked = self.sync_locked
+        val syncMethod = self.syncClass(cls) && !self.isStatic(m)
+        if syncMethod {
+            self.line("pthread_mutex_lock(&self->__sync_mu);")
+            self.sync_locked = true
+        }
         val body = self.findBody(m)
         val dmark = self.defer_nodes.size()
         self.fn_defer_base = dmark
@@ -6100,11 +6733,14 @@ pub class CodeGen {
         self.emitDefers(dmark)
         self.truncDefers(dmark)
         self.emitCleanup(self.param_mark)
+        if self.sync_locked { self.line("pthread_mutex_unlock(&self->__sync_mu);") }
         if rt == "void" { self.line("return;") } else { self.line("return " + self.zeroOf(rt) + ";") }
+        self.sync_locked = savedSyncLocked
         self.indent = 0
         self.curclass = ""
         self.sb.append("}\n\n")
         self.cur_noraij = false
+        self.endTail(savedTailActive, savedTailName, savedTailFn, savedTailLabel)
     }
 
     fun emitGlobal(g: i64): void {
@@ -6219,6 +6855,10 @@ pub class CodeGen {
         if cparams.length() == 0 { cparams = "void" }
         val sp = self.classStaticPrefix(cls)
         self.sb.append(sp + (vs ? cn : cn + "*") + " " + cn + "_new(" + cparams + ");\n")
+        if !vs && self.stackClass(cls) {
+            val ip = cparams == "void" ? cn + "* self" : cn + "* self, " + cparams
+            self.sb.append(sp + "" + cn + "* " + cn + "__stack_init(" + ip + ");\n")
+        }
         if !vs { self.sb.append(sp + "void " + cn + "_del(" + cn + "* self);\n") }
         self.sb.append(sp + "sinter_string " + cn + "__to_str(" + cn + "* self);\n")
         var i: i64 = 0
@@ -6253,8 +6893,9 @@ pub class CodeGen {
         self.indent = 1
         if vs { self.line(cn + " self = {0};") }
         else {
-            self.line(cn + "* self = (" + cn + "*)calloc(1, sizeof(" + cn + "));")
+            self.line(cn + "* self = " + (self.arena_support ? "((" + cn + "*)sinter_alloc0(sizeof(" + cn + ")));" : "(" + cn + "*)calloc(1, sizeof(" + cn + "));"))
         self.line("self->__destroyed = 0;")
+        if self.stackClass(cls) { self.line("self->__stack_owned = 0;") }
             if self.ifaceOf(cls) >= 0 { self.line("self->__vptr = " + cn + "_vtable;") }
         }
         self.vars.clear()
@@ -6270,7 +6911,11 @@ pub class CodeGen {
                 if self.ast.kind(p) == NodeKind.Param {
                     val pn = self.ast.text(p)
                     self.pushVar(pn, self.substType(self.ast.auxText(p)))
-                    if self.fieldType(cls, pn).length() > 0 { self.line(dot + pn + " = v_" + pn + ";") }
+                    val fpt = self.fieldType(cls, pn)
+                    if fpt.length() > 0 {
+                        val pexpr = self.isBytesType(fpt) ? "sinter_bytes_clone(v_" + pn + ")" : "v_" + pn
+                        self.line(dot + pn + " = " + pexpr + ";")
+                    }
                 }
                 i = i + 1
             }
@@ -6286,7 +6931,11 @@ pub class CodeGen {
                         if self.ast.kind(pp) == NodeKind.Param && self.ast.text(pp) == self.ast.text(fld) { isparam = true }
                         pi = pi + 1
                     }
-                    if !isparam { self.line(dot + self.ast.text(fld) + " = " + self.expr(self.ast.child(fld, 0)) + ";") }
+                    if !isparam {
+                        val dfe = self.expr(self.ast.child(fld, 0))
+                        val dfv = self.isBytesType(self.ast.auxText(fld)) && !self.isBytesOwned(self.ast.child(fld, 0)) ? "sinter_bytes_clone(" + dfe + ")" : dfe
+                        self.line(dot + self.ast.text(fld) + " = " + dfv + ";")
+                    }
                 }
                 fi = fi + 1
             }
@@ -6303,7 +6952,9 @@ pub class CodeGen {
             while fi < self.ast.size(cls) {
                 val fld = self.ast.child(cls, fi)
                 if self.ast.kind(fld) == NodeKind.Field && self.ast.size(fld) > 0 {
-                    self.line(dot + self.ast.text(fld) + " = " + self.expr(self.ast.child(fld, 0)) + ";")
+                    val dfe = self.expr(self.ast.child(fld, 0))
+                    val dfv = self.isBytesType(self.ast.auxText(fld)) && !self.isBytesOwned(self.ast.child(fld, 0)) ? "sinter_bytes_clone(" + dfe + ")" : dfe
+                    self.line(dot + self.ast.text(fld) + " = " + dfv + ";")
                 }
                 fi = fi + 1
             }
@@ -6349,7 +7000,11 @@ pub class CodeGen {
         } else {
             self.emitFieldCleanup(cls)
         }
-        self.line("free(self);")
+        if self.stackClass(cls) {
+            self.line(self.arena_support ? "if (!self->__stack_owned) sinter_dealloc(self);" : "if (!self->__stack_owned) free(self);")
+        } else {
+            self.line(self.arena_support ? "sinter_dealloc(self);" : "free(self);")
+        }
         self.indent = 0
         self.clearInst()
         self.sb.append("}\n\n")
@@ -6512,6 +7167,7 @@ pub class CodeGen {
         val body = self.findBody(fn)
         val dmark = self.defer_nodes.size()
         self.fn_defer_base = dmark
+        val fnArenaId = self.ast.hasAnnotation(fn, "arena") ? self.arenaOpen() : -1
         if body >= 0 {
             var j: i64 = 0
             while j < self.ast.size(body) {
@@ -6528,6 +7184,10 @@ pub class CodeGen {
         self.emitDefers(dmark)
         self.truncDefers(dmark)
         self.emitCleanup(self.param_mark)
+        if fnArenaId >= 0 {
+            self.arenaClose(fnArenaId)
+            self.arena_ids.removeLast()
+        }
         if rt == "void" { self.line("return;") }
         self.indent = 0
         self.clearInst()
@@ -6536,6 +7196,10 @@ pub class CodeGen {
     }
 
     fun emitFunction(fn: i64): void {
+        val savedTailActive = self.tail_active
+        val savedTailName = self.tail_fname
+        val savedTailFn = self.tail_fn
+        val savedTailLabel = self.tail_label
         if self.ast.hasAnnotation(fn, "ct_only") { ret }
         if self.isGenericFn(fn) { ret }
         // A bodyless extern binds to a C symbol defined elsewhere; an extern
@@ -6609,6 +7273,9 @@ pub class CodeGen {
             i = i + 1
         }
         self.param_mark = self.vars.size()
+        val isTailFn = self.ast.hasAnnotation(fn, "tailcall") && !hasFlag(self.ast.flag(fn), F_ASYNC)
+        if isTailFn { self.startTail(name, fn) }
+        if isTailFn { self.line(self.tail_label + ": ;") }
         self.cur_contracts = List<i64>()
         self.collectContracts(fn, self.cur_contracts)
         self.emitContracts("invariant", "", "")
@@ -6616,6 +7283,7 @@ pub class CodeGen {
         val body = self.findBody(fn)
         val dmark = self.defer_nodes.size()
         self.fn_defer_base = dmark
+        val fnArenaId = self.ast.hasAnnotation(fn, "arena") ? self.arenaOpen() : -1
         if body >= 0 {
             var j: i64 = 0
             while j < self.ast.size(body) {
@@ -6632,12 +7300,17 @@ pub class CodeGen {
         self.emitDefers(dmark)
         self.truncDefers(dmark)
         self.emitCleanup(self.param_mark)
+        if fnArenaId >= 0 {
+            self.arenaClose(fnArenaId)
+            self.arena_ids.removeLast()
+        }
         if name == "main" { self.line("return 0;") }
         self.indent = 0
         self.sb.append("}\n\n")
         if isAsync { self.async_depth = self.async_depth - 1 }
         if asyncWrapper { self.emitAsyncWrapper(fn, cfn, rt, params) }
         self.cur_noraij = false
+        self.endTail(savedTailActive, savedTailName, savedTailFn, savedTailLabel)
     }
 
     fun emitTextHelpers(name: str, cls: i64, vs: bool): void {
@@ -6862,6 +7535,7 @@ pub class CodeGen {
 
     fun textOfValue(t0: str, e: str): str {
         val t = self.substType(t0)
+        if self.isBytesType(t) { ret "sinter_string_from_literal(\"<bytes>\", 7)" }
         if t == "str" { ret "sinter_string_clone(" + e + ")" }
         if t == "cstr" { ret "sinter_string_from_cstr(" + e + ")" }
         if t == "bool" { ret "sinter_string_from_bool(" + e + ")" }
@@ -7162,6 +7836,12 @@ pub class CodeGen {
         self.fn_inst_nodes = self.copyI64s(src.fn_inst_nodes)
         self.fn_inst_args = self.copyStrs(src.fn_inst_args)
         self.reflect_used = src.reflect_used
+        self.bytes_support = src.bytes_support
+        self.arena_support = src.arena_support
+        self.sync_support = src.sync_support
+        self.sync_locked = false
+        self.arena_ids = List<i64>()
+        self.stack_class_names = self.copyStrs(src.stack_class_names)
         self.facts_ready = true
     }
 
@@ -7182,7 +7862,11 @@ pub class CodeGen {
         self.sb.append("#ifndef _POSIX_C_SOURCE\n#define _POSIX_C_SOURCE 200809L\n#endif\n")
         if self.gen_mode == GEN_DECLS {
             self.sb.append("#include <stdio.h>\n")
-            self.sb.append("#include \"sinter_runtime.h\"\n\n")
+            self.sb.append("#include \"sinter_runtime.h\"\n")
+            if self.bytes_support { self.sb.append("#include \"sinter_bytes_runtime.h\"\n") }
+            if self.arena_support { self.sb.append("#include \"sinter_arena_runtime.h\"\n") }
+            if self.sync_support { self.sb.append("#include <pthread.h>\n#include <stdatomic.h>\n") }
+            self.sb.append("\n")
             var e: i64 = 0
             while e < self.ast.size(root) {
                 val en = self.ast.child(root, e)
@@ -7197,6 +7881,9 @@ pub class CodeGen {
             // header must have stdio available before anything else.
             self.sb.append("#include <stdio.h>\n")
             self.sb.append("#include \"sinter_runtime.h\"\n")
+            if self.bytes_support { self.sb.append("#include \"sinter_bytes_runtime.h\"\n") }
+            if self.arena_support { self.sb.append("#include \"sinter_arena_runtime.h\"\n") }
+            if self.sync_support { self.sb.append("#include <pthread.h>\n#include <stdatomic.h>\n") }
             if self.async_support { self.sb.append("#include \"sinter_async_runtime.h\"\n") }
             self.sb.append("#include \"sinter_fwd.h\"\n")
             // Only the modules this one imports are pulled in: no shared
@@ -7231,12 +7918,28 @@ pub class CodeGen {
         } else {
             self.sb.append(runtimeHeader())
             self.sb.append("\n")
+            if self.bytes_support {
+                self.sb.append(bytesRuntimeHeader())
+                self.sb.append("\n")
+            }
+            if self.arena_support {
+                self.sb.append(arenaRuntimeHeader())
+                self.sb.append("\n")
+            }
             if self.async_support {
                 self.sb.append(asyncRuntimeHeader())
                 self.sb.append("\n")
             }
             self.sb.append(runtimeSource())
             self.sb.append("\n")
+            if self.bytes_support {
+                self.sb.append(bytesRuntimeSource())
+                self.sb.append("\n")
+            }
+            if self.arena_support {
+                self.sb.append(arenaRuntimeSource())
+                self.sb.append("\n")
+            }
             if self.async_support {
                 self.sb.append(asyncRuntimeSourceFor(async_backend_thread ? "thread" : "cps"))
                 self.sb.append("\n")

@@ -7,10 +7,10 @@ fun main(): void {
     println(sha256("abc"))
     println(sha1("abc"))
     println(hmacSha256("key", "msg"))
-    val key = "0123456789abcdef0123456789abcdef"
-    val nonce = "0123456789ab"
-    val box = aeadEncrypt(key, nonce, "aad", "plain")
-    println(aeadDecrypt(key, nonce, "aad", box))
-    println(poly1305("0123456789abcdef0123456789abcdef", "msg").length())
-    println(randomBytes(8).length())
+    val key = "0123456789abcdef0123456789abcdef".toBytes()
+    val nonce = "0123456789ab".toBytes()
+    val box = aeadEncrypt(key, nonce, "aad".toBytes(), "plain".toBytes())
+    println(aeadDecrypt(key, nonce, "aad".toBytes(), box).toString("utf8"))
+    println(poly1305("0123456789abcdef0123456789abcdef".toBytes(), "msg".toBytes()).len)
+    println(randomBytes(8).len)
 }

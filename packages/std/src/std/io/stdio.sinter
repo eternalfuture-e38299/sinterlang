@@ -76,32 +76,32 @@ embed C {
         return (int64_t)sinter_ftell((FILE*)h);
     }
 
-    int64_t sinter_io_stdio_write(void* h, sinter_string text) {
+    int64_t sinter_io_stdio_write(void* h, sinter_bytes data) {
         if (!h) return -1;
-        if (text.len <= 0) return 0;
-        size_t n = fwrite(text.data, 1, (size_t)text.len, (FILE*)h);
+        if (data.len <= 0) return 0;
+        size_t n = fwrite(data.data, 1, (size_t)data.len, (FILE*)h);
         return (int64_t)n;
     }
 
-    sinter_string sinter_io_stdio_read(void* h, int64_t n) {
-        if (!h || n <= 0) return sinter_string_from_literal("", 0);
-        char* buf = (char*)malloc((size_t)n);
-        if (!buf) return sinter_string_from_literal("", 0);
+    sinter_bytes sinter_io_stdio_read(void* h, int64_t n) {
+        if (!h || n <= 0) return sinter_bytes_new(0);
+        uint8_t* buf = (uint8_t*)malloc((size_t)n);
+        if (!buf) return sinter_bytes_new(0);
         size_t got = fread(buf, 1, (size_t)n, (FILE*)h);
-        sinter_string r = sinter_string_from_buf(buf, (int64_t)got);
+        sinter_bytes r = sinter_bytes_from_data(buf, got);
         free(buf);
         return r;
     }
 
-    sinter_string sinter_io_stdio_read_all(void* h) {
-        if (!h) return sinter_string_from_literal("", 0);
+    sinter_bytes sinter_io_stdio_read_all(void* h) {
+        if (!h) return sinter_bytes_new(0);
         int64_t cap = 4096, n = 0;
-        char* buf = (char*)malloc((size_t)cap);
-        if (!buf) return sinter_string_from_literal("", 0);
+        uint8_t* buf = (uint8_t*)malloc((size_t)cap);
+        if (!buf) return sinter_bytes_new(0);
         for (;;) {
             if (n == cap) {
                 cap *= 2;
-                char* np = (char*)realloc(buf, (size_t)cap);
+                uint8_t* np = (uint8_t*)realloc(buf, (size_t)cap);
                 if (!np) break;
                 buf = np;
             }
@@ -109,7 +109,7 @@ embed C {
             n += (int64_t)got;
             if (got == 0) break;
         }
-        sinter_string r = sinter_string_from_buf(buf, n);
+        sinter_bytes r = sinter_bytes_from_data(buf, (size_t)n);
         free(buf);
         return r;
     }
@@ -154,9 +154,9 @@ bind C fun sinter_io_stdio_eof(h: ptr): i64
 bind C fun sinter_io_stdio_errorflag(h: ptr): i64
 bind C fun sinter_io_stdio_seek(h: ptr, offset: i64, whence: i64): i64
 bind C fun sinter_io_stdio_tell(h: ptr): i64
-bind C fun sinter_io_stdio_write(h: ptr, text: str): i64
-bind C fun sinter_io_stdio_read(h: ptr, n: i64): str
-bind C fun sinter_io_stdio_read_all(h: ptr): str
+bind C fun sinter_io_stdio_write(h: ptr, data: bytes): i64
+bind C fun sinter_io_stdio_read(h: ptr, n: i64): bytes
+bind C fun sinter_io_stdio_read_all(h: ptr): bytes
 bind C fun sinter_io_stdio_read_line(h: ptr): str
 bind C fun sinter_io_stdio_error(): str
 
@@ -192,9 +192,9 @@ pub class StdioFile {
     pub fun hasError(): bool => sinter_io_stdio_errorflag(self.handle) != 0
     pub fun seek(offset: i64, whence: i64): bool => sinter_io_stdio_seek(self.handle, offset, whence) == 0
     pub fun tell(): i64 => sinter_io_stdio_tell(self.handle)
-    pub fun write(text: str): i64 => sinter_io_stdio_write(self.handle, text)
-    pub fun read(n: i64): str => sinter_io_stdio_read(self.handle, n)
-    pub fun readAll(): str => sinter_io_stdio_read_all(self.handle)
+    pub fun write(data: bytes): i64 => sinter_io_stdio_write(self.handle, data)
+    pub fun read(n: i64): bytes => sinter_io_stdio_read(self.handle, n)
+    pub fun readAll(): bytes => sinter_io_stdio_read_all(self.handle)
     pub fun readLine(): str => sinter_io_stdio_read_line(self.handle)
 
     pub fun close(): void {

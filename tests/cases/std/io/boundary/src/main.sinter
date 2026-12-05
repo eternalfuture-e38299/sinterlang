@@ -6,12 +6,12 @@ import std.io.poll
 fun main(): void {
     val p = Pipe()
     p.closeWrite()
-    println(p.readAll())
+    println(p.readAll().toString("utf8"))
     p.close()
     val m = MappedFile()
     println(m.open("/tmp/definitely_missing_sinter_file", false))
     val poller = Poller()
     println(poller.wait(0))
     poller.free()
-    println(readFd(-1, 4))
+    println(readFd(-1, 4).toString("utf8"))
 }

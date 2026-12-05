@@ -1,7 +1,4 @@
 E_NOT_IMPLEMENTED
-@tailcall
-@stack
-@arena
 inline fun is not implemented
 break value is not implemented
 delegated properties is not implemented

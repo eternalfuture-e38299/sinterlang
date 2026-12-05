@@ -1,0 +1,25 @@
+module arena
+import std
+
+class Point(val x: i64, val y: i64) {
+    pub fun sum(): i64 => self.x + self.y
+}
+
+fun build(): i64 {
+    @arena("scratch") {
+        val a = Point(20, 22)
+        val b = Point(1, 2)
+        println(a.sum())
+        println(b.sum())
+    }
+    ret 42
+}
+
+fun main(): void {
+    println(build())
+    @arena("locals") {
+        val p = Point(3, 4)
+        println(p.x)
+    }
+    println("done")
+}

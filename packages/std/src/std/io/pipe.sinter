@@ -70,14 +70,14 @@ embed C {
         free(p);
     }
 
-    int64_t sinter_io_pipe_write_text(int64_t fd, sinter_string text) {
-        if (fd < 0 || text.len <= 0) return text.len <= 0 ? 0 : -1;
+    int64_t sinter_io_pipe_write_text(int64_t fd, sinter_bytes data) {
+        if (fd < 0 || data.len <= 0) return data.len <= 0 ? 0 : -1;
         int64_t done = 0;
-        while (done < text.len) {
+        while (done < (int64_t)data.len) {
 #ifdef _WIN32
-            int n = sinter_pipe_write(fd, text.data + done, (unsigned)(text.len - done));
+            int n = sinter_pipe_write(fd, data.data + done, (unsigned)((int64_t)data.len - done));
 #else
-            ssize_t n = sinter_pipe_write(fd, text.data + done, (size_t)(text.len - done));
+            ssize_t n = sinter_pipe_write(fd, data.data + done, (size_t)((int64_t)data.len - done));
 #endif
             if (n < 0) {
                 if (errno == EINTR) continue;
@@ -89,30 +89,30 @@ embed C {
         return done;
     }
 
-    sinter_string sinter_io_pipe_read_text(int64_t fd, int64_t max) {
-        if (fd < 0 || max <= 0) return sinter_string_from_literal("", 0);
-        char* buf = (char*)malloc((size_t)max);
-        if (!buf) return sinter_string_from_literal("", 0);
+    sinter_bytes sinter_io_pipe_read_text(int64_t fd, int64_t max) {
+        if (fd < 0 || max <= 0) return sinter_bytes_new(0);
+        uint8_t* buf = (uint8_t*)malloc((size_t)max);
+        if (!buf) return sinter_bytes_new(0);
 #ifdef _WIN32
         int n = sinter_pipe_read((int)fd, buf, (unsigned)max);
 #else
         ssize_t n = sinter_pipe_read((int)fd, buf, (size_t)max);
 #endif
-        if (n < 0) { free(buf); return sinter_string_from_literal("", 0); }
-        sinter_string r = sinter_string_from_buf(buf, (int64_t)n);
+        if (n < 0) { free(buf); return sinter_bytes_new(0); }
+        sinter_bytes r = sinter_bytes_from_data(buf, (size_t)n);
         free(buf);
         return r;
     }
 
-    sinter_string sinter_io_pipe_read_all(int64_t fd) {
-        if (fd < 0) return sinter_string_from_literal("", 0);
+    sinter_bytes sinter_io_pipe_read_all(int64_t fd) {
+        if (fd < 0) return sinter_bytes_new(0);
         int64_t cap = 4096, n = 0;
-        char* buf = (char*)malloc((size_t)cap);
-        if (!buf) return sinter_string_from_literal("", 0);
+        uint8_t* buf = (uint8_t*)malloc((size_t)cap);
+        if (!buf) return sinter_bytes_new(0);
         for (;;) {
             if (n == cap) {
                 cap *= 2;
-                char* np = (char*)realloc(buf, (size_t)cap);
+                uint8_t* np = (uint8_t*)realloc(buf, (size_t)cap);
                 if (!np) break;
                 buf = np;
             }
@@ -128,7 +128,7 @@ embed C {
             if (got == 0) break;
             n += got;
         }
-        sinter_string r = sinter_string_from_buf(buf, n);
+        sinter_bytes r = sinter_bytes_from_data(buf, (size_t)n);
         free(buf);
         return r;
     }
@@ -185,9 +185,9 @@ bind C fun sinter_io_pipe_write_fd(h: ptr): i64
 bind C fun sinter_io_pipe_close_read(h: ptr): void
 bind C fun sinter_io_pipe_close_write(h: ptr): void
 bind C fun sinter_io_pipe_free(h: ptr): void
-bind C fun sinter_io_pipe_write_text(fd: i64, text: str): i64
-bind C fun sinter_io_pipe_read_text(fd: i64, max: i64): str
-bind C fun sinter_io_pipe_read_all(fd: i64): str
+bind C fun sinter_io_pipe_write_text(fd: i64, data: bytes): i64
+bind C fun sinter_io_pipe_read_text(fd: i64, max: i64): bytes
+bind C fun sinter_io_pipe_read_all(fd: i64): bytes
 bind C fun sinter_io_pipe_close_fd(fd: i64): i64
 bind C fun sinter_io_popen(command: str, mode: str): ptr
 bind C fun sinter_io_pclose(h: ptr): i64
@@ -209,9 +209,9 @@ pub class Pipe {
     pub fun closeWrite(): void => sinter_io_pipe_close_write(self.handle)
     pub fun closeRead(): void => sinter_io_pipe_close_read(self.handle)
 
-    pub fun write(text: str): i64 => sinter_io_pipe_write_text(self.writeFd(), text)
-    pub fun read(max: i64): str => sinter_io_pipe_read_text(self.readFd(), max)
-    pub fun readAll(): str => sinter_io_pipe_read_all(self.readFd())
+    pub fun write(data: bytes): i64 => sinter_io_pipe_write_text(self.writeFd(), data)
+    pub fun read(max: i64): bytes => sinter_io_pipe_read_text(self.readFd(), max)
+    pub fun readAll(): bytes => sinter_io_pipe_read_all(self.readFd())
 
     pub fun close(): void {
         if self.handle != null { sinter_io_pipe_free(self.handle) }
@@ -230,10 +230,10 @@ pub fun popen(command: str, mode: str): ptr => sinter_io_popen(command, mode)
 pub fun pclose(h: ptr): i64 => sinter_io_pclose(h)
 
 /// Write all bytes to a raw descriptor.
-pub fun writeFd(fd: i64, text: str): i64 => sinter_io_pipe_write_text(fd, text)
+pub fun writeFd(fd: i64, data: bytes): i64 => sinter_io_pipe_write_text(fd, data)
 /// Read at most `max` bytes from a raw descriptor.
-pub fun readFd(fd: i64, max: i64): str => sinter_io_pipe_read_text(fd, max)
+pub fun readFd(fd: i64, max: i64): bytes => sinter_io_pipe_read_text(fd, max)
 /// Read until EOF from a raw descriptor.
-pub fun readFdAll(fd: i64): str => sinter_io_pipe_read_all(fd)
+pub fun readFdAll(fd: i64): bytes => sinter_io_pipe_read_all(fd)
 /// Close a raw descriptor.
 pub fun closeFd(fd: i64): bool => sinter_io_pipe_close_fd(fd) == 0

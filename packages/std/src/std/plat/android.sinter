@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Android / bionic compile-time facts.
+//
+// Every accessor is resolved by the compiler (`if::compilation` /
+// `when::compilation`), so the generated C contains only the selected
+// literal.  There is no `getenv("ANDROID_...")` or runtime `os` string check
+// in the produced binary.  The target comes from the usual `SINTER_TARGET`
+// triple (`aarch64-linux-android24`) and the optional
+// `SINTER_ANDROID_API` override used by tools/android/build.sh.
+//
+// The API-level predicate is evaluated by `src/libs/sem`; `@cfg(
+// target_api = "24")` uses the same value.  See docs/ANDROID.md.
+module std.plat.android
+
+import std
+
+/// True only when the build targets Android (bionic), false everywhere else.
+pub fun isAndroid(): bool {
+    if::compilation (os() == "android") {
+        ret true
+    } else {
+        ret false
+    }
+}
+
+/// Android API level (minSdk) selected for this build, or 0 on other targets.
+///
+/// The default is 24 for an `android` target without an explicit number, which
+/// matches tools/android/build.sh and the NDK 24 default.  The compiler lowers
+/// this function to a single integer literal.
+pub fun apiLevel(): i64 {
+    if::compilation (androidApiLevel() == 36) { ret 36 }
+    if::compilation (androidApiLevel() == 35) { ret 35 }
+    if::compilation (androidApiLevel() == 34) { ret 34 }
+    if::compilation (androidApiLevel() == 33) { ret 33 }
+    if::compilation (androidApiLevel() == 32) { ret 32 }
+    if::compilation (androidApiLevel() == 31) { ret 31 }
+    if::compilation (androidApiLevel() == 30) { ret 30 }
+    if::compilation (androidApiLevel() == 29) { ret 29 }
+    if::compilation (androidApiLevel() == 28) { ret 28 }
+    if::compilation (androidApiLevel() == 27) { ret 27 }
+    if::compilation (androidApiLevel() == 26) { ret 26 }
+    if::compilation (androidApiLevel() == 25) { ret 25 }
+    if::compilation (androidApiLevel() == 24) { ret 24 }
+    if::compilation (androidApiLevel() == 23) { ret 23 }
+    if::compilation (androidApiLevel() == 22) { ret 22 }
+    if::compilation (androidApiLevel() == 21) { ret 21 }
+    ret 0
+}
+
+/// Android ABI name matching the target architecture.
+///
+/// Returns `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, or "" on non-Android
+/// targets.  This is the directory name an APK uses under `lib/`.
+pub fun abi(): str {
+    if::compilation (os() == "android") {
+        when::compilation (arch()) {
+            "aarch64" => { ret "arm64-v8a" }
+            "arm" => { ret "armeabi-v7a" }
+            "x86_64" => { ret "x86_64" }
+            "x86" => { ret "x86" }
+            else => { ret "" }
+        }
+    }
+    ret ""
+}
+
+/// Human-readable target, for diagnostics: "android/arm64-v8a api 24".
+pub fun describe(): str {
+    if::compilation (os() == "android") {
+        when::compilation (arch()) {
+            "aarch64" => { ret "android/arm64-v8a" }
+            "arm" => { ret "android/armeabi-v7a" }
+            "x86_64" => { ret "android/x86_64" }
+            "x86" => { ret "android/x86" }
+            else => { ret "android/unknown" }
+        }
+    }
+    ret "not-android"
+}

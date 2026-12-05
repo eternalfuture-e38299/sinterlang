@@ -1,0 +1,19 @@
+module sync
+import std
+
+@sync class Counter {
+    var value: i64
+    Counter() { self.value = 0 }
+    pub fun add(n: i64): void { self.value = self.value + n }
+    pub fun get(): i64 => self.value
+}
+
+fun main(): void {
+    val c = Counter()
+    c.add(20)
+    c.add(22)
+    println(c.get())
+    @sync var x: i64 = 5
+    x = x + 37
+    println(x)
+}

@@ -4,6 +4,7 @@ import std.net.dns
 import std.net.uri
 import std.net.mime
 import std.net.websocket
+import std.net.unix
 fun main(): void {
     println(uriEncode(""))
     println(uriDecode("", false))
@@ -14,4 +15,6 @@ fun main(): void {
     val frame = WsFrame()
     println(frame.decode("x"))
     println(wsCheckHandshake("", "key"))
+    println(unixSend(-1, bytes(0)))
+    println(unixRecv(-1, 4).len)
 }

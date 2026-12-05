@@ -82,6 +82,13 @@ check_pedantic() {
     for incd in $(find "$1" -type d -name include 2>/dev/null); do
         incs="$incs -I $incd"
     done
+    # Optional native dependencies used by std modules are installed in
+    # versioned system prefixes on some distributions (mbedTLS 3.x).  Feed
+    # those prefixes to the strict syntax check too; nonexistent paths are
+    # harmless and do not change builds that do not import crypto.
+    for incd in /usr/include/mbedtls3 /usr/local/include/mbedtls3; do
+        [ -d "$incd" ] && incs="$incs -I $incd"
+    done
     bad=""
     find "$1/build" -type f -name '*.c' -path '*gen*' 2>/dev/null | sort > "$1/ped_list.txt"
     while IFS= read -r f; do

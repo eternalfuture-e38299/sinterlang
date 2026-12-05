@@ -14,9 +14,22 @@ import std.env
 import syntax
 
 bind C fun sinter_sem_simd_cpu_has(isa: cstr): i64
+bind C fun sinter_sem_stack_limit(): i64
 
 embed C {
 #include <string.h>
+#include <stdlib.h>
+
+/* `@stack` objects are rejected above this byte budget.  The environment
+   override is intentionally simple: a positive decimal number of bytes. */
+int64_t sinter_sem_stack_limit(void) {
+    const char* v = getenv("SINTER_STACK_LIMIT");
+    if (!v || !*v) return 8192;
+    char* end = NULL;
+    long n = strtol(v, &end, 10);
+    if (end == v || n <= 0) return 8192;
+    return (int64_t)n;
+}
 
 #if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
 static int sinter_sem_simd_cpu_has_impl(const char* isa) {
@@ -42,6 +55,49 @@ int64_t sinter_sem_simd_cpu_has(const char* isa) {
 }
 
 const F_EXTERN: i64 = 4096
+
+/// Android API level (minSdk) requested by the build.
+///
+/// The value comes from `SINTER_ANDROID_API` when set, otherwise from the
+/// numeric suffix of an `...-android<api>` target triple.  A native build on
+/// Android (Termux) uses the NDK default, 24.  Non-Android targets return 0.
+/// This is compiler metadata only; it never becomes a runtime string check.
+fun androidApiLevel(): i64 {
+    if std.platform.os() != "android" { ret 0 }
+    val explicit = std.env.getenv("SINTER_ANDROID_API").getOr("")
+    if explicit.length() > 0 {
+        var v: i64 = 0
+        var any = false
+        var i: i64 = 0
+        while i < explicit.length() {
+            val c = explicit.at(i)
+            if c < 48 || c > 57 { break }
+            v = v * 10 + (c - 48)
+            any = true
+            i = i + 1
+        }
+        if any { ret v }
+    }
+    val t = std.platform.target()
+    if t.length() == 0 {
+        if std.platform.os() == "android" { ret 24 }
+        ret 0
+    }
+    val at = t.indexOf("android")
+    if at < 0 { ret 0 }
+    var i = at + 7
+    var v: i64 = 0
+    var any = false
+    while i < t.length() {
+        val c = t.at(i)
+        if c < 48 || c > 57 { break }
+        v = v * 10 + (c - 48)
+        any = true
+        i = i + 1
+    }
+    if any { ret v }
+    ret 24
+}
 
 fun hasFlag(flags: i64, want: i64): bool {
     if want == 0 { ret false }
@@ -503,6 +559,9 @@ pub class Ctfe {
             if f == "hasFeature" || f == "std_platform_hasFeature" {
                 ret self.evalStr(n).length() > 0 ? 1 : 0
             }
+            if f == "androidApiLevel" || f == "std_plat_android_androidApiLevel" {
+                ret androidApiLevel()
+            }
         }
         if k == NodeKind.IdentExpr {
             val t = self.ast.text(n)
@@ -598,6 +657,10 @@ class Transform {
     var comp_params: List<str>
     var comp_bodies: List<i64>
     var unroll_ok: bool
+    /// Top-level `var`/`val` names.  `@stack` escape analysis uses this to
+    /// distinguish a local reassignment from a store into a global.
+    var global_names: List<str>
+    var stack_limit: i64
 
     Transform(tree: Ast, program: i64, entry_mod: str, errors: Diagnostics) {
         self.ast = tree
@@ -618,6 +681,8 @@ class Transform {
         self.comp_params = List<str>()
         self.comp_bodies = List<i64>()
         self.unroll_ok = true
+        self.global_names = List<str>()
+        self.stack_limit = sinter_sem_stack_limit()
     }
 
     /// Configure the compile-time feature set.  Kept as a method rather than a
@@ -931,6 +996,649 @@ class Transform {
         ret false
     }
 
+    // ---- @tailcall / @stack analysis -------------------------------------
+    //
+    // The parser already records annotations on declarations, local bindings
+    // and statements.  These helpers implement the semantic half of the two
+    // annotations: they reject misuse early and make codegen's lowering local.
+
+    fun typeBaseText(t0: str): str {
+        var t = self.trim(t0)
+        if t.length() == 0 { ret "" }
+        val lt = t.indexOf("<")
+        if lt > 0 { t = t.substring(0, lt) }
+        while t.length() > 0 {
+            val c = t.at(t.length() - 1)
+            if c == 63 || c == 42 || c == 38 { t = t.substring(0, t.length() - 1) } else { break }
+        }
+        while t.length() > 0 {
+            val c = t.at(0)
+            if c == 42 || c == 38 { t = t.substring(1, t.length()) } else { break }
+        }
+        ret t
+    }
+
+    fun findClassNode(name0: str): i64 {
+        val name = self.typeBaseText(name0)
+        if name.length() == 0 { ret -1 }
+        var i: i64 = 0
+        while i < self.ast.size(self.root) {
+            val n = self.ast.child(self.root, i)
+            if self.ast.kind(n) == NodeKind.Class {
+                val cn = self.ast.text(n)
+                if cn == name || cn.endsWith("_" + name) || name.endsWith("_" + cn) { ret n }
+            }
+            i = i + 1
+        }
+        ret -1
+    }
+
+    fun sizeOfType(t0: str, depth: i64): i64 {
+        val t = self.trim(t0)
+        if t.length() == 0 { ret 8 }
+        if depth > 12 { ret 8 }
+        if t.endsWith("?") { ret self.sizeOfType(t.substring(0, t.length() - 1), depth) }
+        if t.at(0) == 42 || t.at(0) == 38 { ret 8 }
+        if t.endsWith("]") {
+            val lb = t.lastIndexOf("[")
+            if lb > 0 {
+                val elem = t.substring(0, lb)
+                val countText = self.trim(t.substring(lb + 1, t.length() - 1))
+                var count: i64 = 0
+                var ok = countText.length() > 0
+                var ci: i64 = 0
+                while ci < countText.length() {
+                    val c = countText.at(ci)
+                    if c < 48 || c > 57 { ok = false }
+                    else { count = count * 10 + (c - 48) }
+                    ci = ci + 1
+                }
+                if ok && count > 0 { ret self.sizeOfType(elem, depth + 1) * count }
+            }
+            ret 8
+        }
+        if t.indexOf("<") >= 0 { ret 8 }
+        if t == "i8" || t == "u8" || t == "bool" || t == "char" { ret 1 }
+        if t == "i16" || t == "u16" { ret 2 }
+        if t == "i32" || t == "u32" || t == "f32" { ret 4 }
+        if t == "i64" || t == "u64" || t == "f64" || t == "ptr" || t == "cstr" { ret 8 }
+        if t == "i128" || t == "u128" { ret 16 }
+        if t == "str" { ret 32 }
+        if t == "bytes" { ret 24 }
+        val cls = self.findClassNode(t)
+        if cls >= 0 {
+            if hasFlag(self.ast.flag(cls), 32) { ret self.classSize(cls, depth + 1) }
+            ret 8
+        }
+        ret 8
+    }
+
+    fun classSize(cls: i64, depth: i64): i64 {
+        if depth > 12 { ret 8 }
+        val names = List<str>()
+        // The budget counts the object payload, matching the intuitive
+        // "8 KiB of stack storage" contract; struct flags/padding are minor.
+        var total: i64 = 0
+        val ctor = self.ast.size(cls) > 0 ? self.classCtorNode(cls) : -1
+        if ctor >= 0 {
+            var i: i64 = 0
+            while i < self.ast.size(ctor) {
+                val p = self.ast.child(ctor, i)
+                if self.ast.kind(p) == NodeKind.Param && names.indexOf(self.ast.text(p)) < 0 {
+                    names.add(self.ast.text(p))
+                    total = total + self.sizeOfType(self.ast.auxText(p), depth)
+                }
+                i = i + 1
+            }
+        }
+        var k: i64 = 0
+        while k < self.ast.size(cls) {
+            val f = self.ast.child(cls, k)
+            if self.ast.kind(f) == NodeKind.Field && names.indexOf(self.ast.text(f)) < 0 {
+                names.add(self.ast.text(f))
+                total = total + self.sizeOfType(self.ast.auxText(f), depth)
+            }
+            k = k + 1
+        }
+        ret total
+    }
+
+    fun classCtorNode(cls: i64): i64 {
+        var i: i64 = 0
+        while i < self.ast.size(cls) {
+            val n = self.ast.child(cls, i)
+            if self.ast.kind(n) == NodeKind.Fun && (self.ast.auxText(n) == "ctor" || self.ast.text(n) == self.ast.text(cls)) { ret n }
+            i = i + 1
+        }
+        ret -1
+    }
+
+    fun hasCleanupType(t0: str): bool {
+        val t = self.typeBaseText(t0)
+        if t == "bytes" { ret true }
+        val cls = self.findClassNode(t)
+        if cls >= 0 && !hasFlag(self.ast.flag(cls), 32) { ret true }
+        ret false
+    }
+
+    fun paramNameList(fn: i64): List<str> {
+        val out = List<str>()
+        var i: i64 = 0
+        while i < self.ast.size(fn) {
+            val p = self.ast.child(fn, i)
+            if self.ast.kind(p) == NodeKind.Param { out.add(self.ast.text(p)) }
+            i = i + 1
+        }
+        ret out
+    }
+
+    fun containsIdent(n: i64, name: str): bool {
+        if n < 0 { ret false }
+        if self.ast.kind(n) == NodeKind.IdentExpr && self.ast.text(n) == name { ret true }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.containsIdent(self.ast.child(n, i), name) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun isSelfCallNode(n: i64, fname: str): bool {
+        if self.ast.kind(n) == NodeKind.Group && self.ast.size(n) > 0 { ret self.isSelfCallNode(self.ast.child(n, 0), fname) }
+        if self.ast.kind(n) != NodeKind.Call || self.ast.size(n) == 0 { ret false }
+        val callee = self.ast.child(n, 0)
+        if self.ast.kind(callee) == NodeKind.IdentExpr && self.ast.text(callee) == fname { ret true }
+        if self.ast.kind(callee) == NodeKind.Member && self.ast.text(callee) == fname {
+            if self.ast.size(callee) > 0 && self.ast.kind(self.ast.child(callee, 0)) == NodeKind.ThisExpr { ret true }
+        }
+        ret false
+    }
+
+    fun argTakesParamAddress(arg: i64, params: List<str>): bool {
+        if self.ast.kind(arg) == NodeKind.Unary {
+            if self.ast.size(arg) > 0 && self.ast.kind(self.ast.child(arg, 0)) == NodeKind.IdentExpr && params.indexOf(self.ast.text(self.ast.child(arg, 0))) >= 0 { ret true }
+        }
+        if self.ast.kind(arg) == NodeKind.Call && self.ast.size(arg) > 0 {
+            val callee = self.ast.child(arg, 0)
+            if self.ast.kind(callee) == NodeKind.IdentExpr {
+                val nm = self.ast.text(callee)
+                if nm.endsWith("addrOf") || nm.endsWith("ptrOf") {
+                    var i: i64 = 1
+                    while i < self.ast.size(arg) {
+                        val a = self.ast.child(arg, i)
+                        if self.ast.kind(a) == NodeKind.IdentExpr && params.indexOf(self.ast.text(a)) >= 0 { ret true }
+                        i = i + 1
+                    }
+                }
+            }
+        }
+        ret false
+    }
+
+    fun argMutatesParam(arg: i64, params: List<str>): bool {
+        if self.ast.kind(arg) == NodeKind.Assign { ret true }
+        if self.ast.kind(arg) == NodeKind.Unary {
+            val op = self.ast.text(arg)
+            if op == "++" || op == "--" {
+                if self.ast.size(arg) > 0 && self.containsAnyParam(self.ast.child(arg, 0), params) { ret true }
+            }
+        }
+        var i: i64 = 0
+        while i < self.ast.size(arg) {
+            if self.argMutatesParam(self.ast.child(arg, i), params) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun containsAnyParam(n: i64, params: List<str>): bool {
+        if self.ast.kind(n) == NodeKind.IdentExpr && params.indexOf(self.ast.text(n)) >= 0 { ret true }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.containsAnyParam(self.ast.child(n, i), params) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun checkTailCallArgs(call: i64, fname: str, fn: i64): void {
+        val params = self.paramNameList(fn)
+        var i: i64 = 1
+        while i < self.ast.size(call) {
+            val a = self.ast.child(call, i)
+            if self.argTakesParamAddress(a, params) {
+                self.errorCode(call, "E_TAILCALL_SITE", "self-call to '" + self.declShort(fn, fname) + "' is not a valid tail site: address of a parameter is taken by an argument")
+            }
+            if self.argMutatesParam(a, params) {
+                self.errorCode(call, "E_TAILCALL_SITE", "self-call to '" + self.declShort(fn, fname) + "' is not a valid tail site: mutable argument dependency (an argument modifies a parameter)")
+            }
+            i = i + 1
+        }
+    }
+
+    fun checkTailCandidate(n: i64, fname: str, fn: i64, dactive: bool, cleanup: bool, inTry: bool, inDefer: bool, inLambda: bool, tail: bool): void {
+        if tail && !inLambda {
+            if inTry {
+                self.errorCode(n, "E_TAILCALL_SITE", "self-call to '" + self.declShort(fn, fname) + "' is not a valid tail site: call crosses a try scope")
+            } else if inDefer {
+                self.errorCode(n, "E_TAILCALL_SITE", "self-call to '" + self.declShort(fn, fname) + "' is not a valid tail site: call occurs inside a defer")
+            } else if dactive {
+                self.errorCode(n, "E_TAILCALL_SITE", "self-call to '" + self.declShort(fn, fname) + "' is not a valid tail site: a defer is active")
+            } else if cleanup {
+                self.errorCode(n, "E_TAILCALL_SITE", "self-call to '" + self.declShort(fn, fname) + "' is not a valid tail site: an owned local is still pending destruction")
+            } else {
+                self.checkTailCallArgs(n, fname, fn)
+            }
+        } else {
+            self.errorCode(n, "E_TAILCALL_SITE", "self-call to '" + self.declShort(fn, fname) + "' is not in tail position" + (inLambda ? " (inside a lambda)" : ""))
+        }
+        // Nested self-calls in the arguments are never tail positions.
+        var ai: i64 = 1
+        while ai < self.ast.size(n) {
+            self.walkTailExpr(self.ast.child(n, ai), fname, fn, dactive, cleanup, inTry, inDefer, inLambda, false)
+            ai = ai + 1
+        }
+    }
+
+    fun walkTailExpr(n: i64, fname: str, fn: i64, dactive: bool, cleanup: bool, inTry: bool, inDefer: bool, inLambda: bool, tail: bool): void {
+        if n < 0 { ret }
+        if self.isSelfCallNode(n, fname) {
+            self.checkTailCandidate(n, fname, fn, dactive, cleanup, inTry, inDefer, inLambda, tail)
+            ret
+        }
+        val k = self.ast.kind(n)
+        if k == NodeKind.Lambda {
+            self.walkTailBlock(n, fname, fn, false, false, false, false, true, false)
+            ret
+        }
+        if k == NodeKind.Ret {
+            if self.ast.size(n) > 0 {
+                var e = self.ast.child(n, 0)
+                while self.ast.kind(e) == NodeKind.Group && self.ast.size(e) > 0 { e = self.ast.child(e, 0) }
+                if self.isSelfCallNode(e, fname) && !inLambda {
+                    self.walkTailExpr(e, fname, fn, dactive, cleanup, inTry, inDefer, inLambda, true)
+                } else {
+                    self.walkTailExpr(e, fname, fn, dactive, cleanup, inTry, inDefer, inLambda, false)
+                }
+            }
+            ret
+        }
+        if k == NodeKind.Block {
+            self.walkTailBlock(n, fname, fn, dactive, cleanup, inTry, inDefer, inLambda, tail)
+            ret
+        }
+        if k == NodeKind.ExprStmt && tail && self.ast.size(n) > 0 {
+            var e = self.ast.child(n, 0)
+            while self.ast.kind(e) == NodeKind.Group && self.ast.size(e) > 0 { e = self.ast.child(e, 0) }
+            if self.isSelfCallNode(e, fname) && !inLambda {
+                self.checkTailCandidate(e, fname, fn, dactive, cleanup, inTry, inDefer, inLambda, true)
+                self.ast.setAux(n, "tailcall")
+                ret
+            }
+        }
+        if k == NodeKind.If {
+            if self.ast.size(n) > 0 { self.walkTailExpr(self.ast.child(n, 0), fname, fn, dactive, cleanup, inTry, inDefer, inLambda, false) }
+            if self.ast.size(n) > 1 { self.walkTailExpr(self.ast.child(n, 1), fname, fn, dactive, cleanup, inTry, inDefer, inLambda, tail) }
+            if self.ast.size(n) > 2 { self.walkTailExpr(self.ast.child(n, 2), fname, fn, dactive, cleanup, inTry, inDefer, inLambda, tail) }
+            ret
+        }
+        if k == NodeKind.Try {
+            var ti: i64 = 0
+            while ti < self.ast.size(n) {
+                self.walkTailExpr(self.ast.child(n, ti), fname, fn, dactive, cleanup, true, inDefer, inLambda, false)
+                ti = ti + 1
+            }
+            ret
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.walkTailExpr(self.ast.child(n, i), fname, fn, dactive, cleanup, inTry, inDefer, inLambda, false)
+            i = i + 1
+        }
+    }
+
+    fun walkTailBlock(block: i64, fname: str, fn: i64, dactive0: bool, cleanup0: bool, inTry0: bool, inDefer0: bool, inLambda: bool, tailStmt: bool): void {
+        var dactive = dactive0
+        var cleanup = cleanup0
+        var i: i64 = 0
+        while i < self.ast.size(block) {
+            val st = self.ast.child(block, i)
+            val k = self.ast.kind(st)
+            val stTail = tailStmt && i == self.ast.size(block) - 1
+            if k == NodeKind.Defer {
+                if self.ast.size(st) > 0 { self.walkTailExpr(self.ast.child(st, 0), fname, fn, dactive, cleanup, inTry0, true, inLambda, false) }
+                dactive = true
+            } else if k == NodeKind.Try {
+                self.walkTailExpr(st, fname, fn, dactive, cleanup, true, inDefer0, inLambda, false)
+            } else if k == NodeKind.Var {
+                self.walkTailExpr(st, fname, fn, dactive, cleanup, inTry0, inDefer0, inLambda, false)
+                var vt = self.ast.auxText(st)
+                if vt.length() == 0 && self.ast.size(st) > 0 {
+                    val init = self.ast.child(st, 0)
+                    if self.ast.kind(init) == NodeKind.Call && self.ast.size(init) > 0 && self.ast.kind(self.ast.child(init, 0)) == NodeKind.IdentExpr {
+                        vt = self.ast.text(self.ast.child(init, 0))
+                    }
+                }
+                if self.ast.hasAnnotation(st, "stack") || self.hasCleanupType(vt) { cleanup = true }
+            } else {
+                self.walkTailExpr(st, fname, fn, dactive, cleanup, inTry0, inDefer0, inLambda, stTail)
+            }
+            i = i + 1
+        }
+    }
+
+    fun checkTailcallFunction(fn: i64): void {
+        val fname = self.ast.text(fn)
+        if hasFlag(self.ast.flag(fn), F_ASYNC) {
+            self.errorCode(fn, "E_ANNOTATION_CONFLICT", "@tailcall cannot be combined with async fun: the CPS lowering cannot reuse a frame across an await")
+            ret
+        }
+        if hasFlag(self.ast.flag(fn), F_EXTERN) || hasFlag(self.ast.flag(fn), F_SINTERLIB) {
+            self.errorCode(fn, "E_ANNOTATION_CONFLICT", "@tailcall requires a Sinter function body; extern and .sinterlib declarations have none")
+            ret
+        }
+        val fnm = self.ast.text(fn)
+        if self.ast.auxText(fn) == "ctor" || (fnm.length() > 0 && fnm.at(0) == 126) {
+            self.errorCode(fn, "E_ANNOTATION_CONFLICT", "@tailcall is not supported on constructors or destructors")
+            ret
+        }
+        if self.ast.hasAnnotation(fn, "ct_only") {
+            self.errorCode(fn, "E_ANNOTATION_CONFLICT", "@tailcall is not supported on @ct_only functions: they emit no runtime frame")
+            ret
+        }
+        if !hasFlag(self.ast.flag(fn), F_BODY) {
+            self.errorCode(fn, "E_ANNOTATION_CONFLICT", "@tailcall requires a function body")
+            ret
+        }
+        var i: i64 = 0
+        while i < self.ast.size(fn) {
+            val p = self.ast.child(fn, i)
+            if self.ast.kind(p) == NodeKind.TypeParam {
+                self.errorCode(fn, "E_ANNOTATION_CONFLICT", "@tailcall is not supported on generic functions: instantiation lowering emits a separate C function")
+                ret
+            }
+            if self.ast.kind(p) == NodeKind.Param && hasFlag(self.ast.flag(p), F_VARARG) {
+                self.errorCode(fn, "E_ANNOTATION_CONFLICT", "@tailcall is not supported on variadic functions: the frame layout is not fixed")
+                ret
+            }
+            i = i + 1
+        }
+        var body: i64 = -1
+        i = 0
+        while i < self.ast.size(fn) {
+            val p = self.ast.child(fn, i)
+            if self.ast.kind(p) == NodeKind.Block { body = p; break }
+            i = i + 1
+        }
+        if body >= 0 { self.walkTailBlock(body, fname, fn, false, false, false, false, false, true) }
+    }
+
+    fun collectStackVars(n: i64, out: List<i64>): void {
+        if self.ast.kind(n) == NodeKind.Var && self.ast.hasAnnotation(n, "stack") { out.add(n) }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.collectStackVars(self.ast.child(n, i), out)
+            i = i + 1
+        }
+    }
+
+    fun stackVarType(v: i64): str {
+        val t = self.ast.auxText(v)
+        if t.length() > 0 { ret t }
+        if self.ast.size(v) > 0 {
+            val init = self.ast.child(v, 0)
+            if self.ast.kind(init) == NodeKind.Call && self.ast.size(init) > 0 && self.ast.kind(self.ast.child(init, 0)) == NodeKind.IdentExpr {
+                ret self.ast.text(self.ast.child(init, 0))
+            }
+        }
+        ret ""
+    }
+
+    fun retEscapes(n: i64, name: str, inLambda: bool): bool {
+        val k = self.ast.kind(n)
+        if k == NodeKind.Lambda { ret false }
+        if k == NodeKind.Ret && self.ast.size(n) > 0 {
+            val e = self.ast.child(n, 0)
+            if self.ast.kind(e) == NodeKind.IdentExpr && self.ast.text(e) == name { ret true }
+            if self.ast.kind(e) == NodeKind.Call && self.ast.size(e) > 0 {
+                var ai: i64 = 1
+                while ai < self.ast.size(e) {
+                    if self.containsIdent(self.ast.child(e, ai), name) { ret true }
+                    ai = ai + 1
+                }
+            }
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.retEscapes(self.ast.child(n, i), name, inLambda) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun storeEscapes(n: i64, name: str): bool {
+        if self.ast.kind(n) == NodeKind.Lambda { ret false }
+        if self.ast.kind(n) == NodeKind.Call && self.ast.size(n) > 1 {
+            val callee = self.ast.child(n, 0)
+            if self.ast.kind(callee) == NodeKind.Member {
+                val m = self.ast.text(callee)
+                if m == "add" || m == "push" || m == "append" || m == "insert" || m == "put" || m == "set" || m == "addLast" || m == "addFirst" || m == "enqueue" {
+                    var ai: i64 = 1
+                    while ai < self.ast.size(n) {
+                        if self.containsIdent(self.ast.child(n, ai), name) { ret true }
+                        ai = ai + 1
+                    }
+                }
+            }
+        }
+        if self.ast.kind(n) == NodeKind.Assign && self.ast.size(n) > 1 {
+            val target = self.ast.child(n, 0)
+            val rhs = self.ast.child(n, 1)
+            if self.containsIdent(rhs, name) {
+                val tk = self.ast.kind(target)
+                if tk == NodeKind.Member || tk == NodeKind.Index { ret true }
+                if tk == NodeKind.IdentExpr {
+                    val tn = self.ast.text(target)
+                    if tn != name && self.global_names.indexOf(tn) >= 0 { ret true }
+                }
+            }
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.storeEscapes(self.ast.child(n, i), name) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun lambdaEscapes(n: i64, name: str): bool {
+        if self.ast.kind(n) == NodeKind.Lambda { ret self.containsIdent(n, name) }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.lambdaEscapes(self.ast.child(n, i), name) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun awaitEscapes(n: i64, name: str, afterLine: i64): bool {
+        if self.ast.kind(n) == NodeKind.Lambda { ret false }
+        if self.ast.kind(n) == NodeKind.Await && self.ast.line(n) >= afterLine { ret true }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.awaitEscapes(self.ast.child(n, i), name, afterLine) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun checkStackVar(v: i64, body: i64): void {
+        val name = self.ast.text(v)
+        val t = self.stackVarType(v)
+        val cls = self.findClassNode(t)
+        if cls < 0 { ret }
+        val sz = self.classSize(cls, 0)
+        if sz > self.stack_limit {
+            self.errorCode(v, "E_STACK_TOO_LARGE", "@stack object '" + name + "' needs about " + fromInt(sz) + " bytes; the limit is " + fromInt(self.stack_limit) + " bytes (raise SINTER_STACK_LIMIT to allow it)")
+        }
+        if self.retEscapes(body, name, false) {
+            self.errorCode(v, "E_STACK_ESCAPE", "@stack object '" + name + "' escapes by being returned")
+        }
+        if self.storeEscapes(body, name) {
+            self.errorCode(v, "E_STACK_ESCAPE", "@stack object '" + name + "' escapes into a longer-lived field, container, or global")
+        }
+        if self.lambdaEscapes(body, name) {
+            self.errorCode(v, "E_STACK_ESCAPE", "@stack object '" + name + "' escapes by being captured by a lambda/closure")
+        }
+        if self.awaitEscapes(body, name, self.ast.line(v)) {
+            self.errorCode(v, "E_STACK_ESCAPE", "@stack object '" + name + "' is still alive across an await")
+        }
+    }
+
+    fun bodyHasAwait(n: i64): bool {
+        if self.ast.kind(n) == NodeKind.Await { ret true }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.bodyHasAwait(self.ast.child(n, i)) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun callsNamed(n: i64, name: str): bool {
+        if self.ast.kind(n) == NodeKind.Call && self.ast.size(n) > 0 {
+            val c = self.ast.child(n, 0)
+            if self.ast.kind(c) == NodeKind.IdentExpr && self.ast.text(c) == name { ret true }
+            if self.ast.kind(c) == NodeKind.Member && self.ast.text(c) == name { ret true }
+        }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.callsNamed(self.ast.child(n, i), name) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun checkSyncClass(cls: i64): void {
+        var i: i64 = 0
+        while i < self.ast.size(cls) {
+            val m = self.ast.child(cls, i)
+            if self.ast.kind(m) == NodeKind.Fun {
+                if hasFlag(self.ast.flag(m), F_ASYNC) || self.bodyHasAwait(m) {
+                    self.errorCode(m, "E_SYNC_AWAIT", "@sync method '" + self.ast.text(m) + "' holds the class mutex across await; use std.async Mutex without @sync")
+                }
+                if self.ast.hasAnnotation(m, "tailcall") {
+                    self.errorCode(m, "E_ANNOTATION_CONFLICT", "@sync and @tailcall cannot be combined on '" + self.ast.text(m) + "'")
+                }
+                var body: i64 = -1
+                var bi: i64 = 0
+                while bi < self.ast.size(m) {
+                    val bc = self.ast.child(m, bi)
+                    if self.ast.kind(bc) == NodeKind.Block { body = bc; break }
+                    bi = bi + 1
+                }
+                if body >= 0 && self.callsNamed(body, self.ast.text(m)) {
+                    self.errorCode(m, "E_SYNC_REENTRY", "@sync method '" + self.ast.text(m) + "' calls itself; the default mutex is not reentrant")
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    fun collectArenaVars(n: i64, out: List<i64>): void {
+        if self.ast.kind(n) == NodeKind.Var { out.add(n) }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            self.collectArenaVars(self.ast.child(n, i), out)
+            i = i + 1
+        }
+    }
+
+    fun containsExplicitDel(n: i64, name: str): bool {
+        if self.ast.kind(n) == NodeKind.Del && self.containsIdent(n, name) { ret true }
+        var i: i64 = 0
+        while i < self.ast.size(n) {
+            if self.containsExplicitDel(self.ast.child(n, i), name) { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    fun checkArenaVar(v: i64, body: i64): void {
+        val name = self.ast.text(v)
+        if self.retEscapes(body, name, false) {
+            self.errorCode(v, "E_ARENA_ESCAPE", "@arena object '" + name + "' escapes by being returned")
+        }
+        if self.storeEscapes(body, name) {
+            self.errorCode(v, "E_ARENA_ESCAPE", "@arena object '" + name + "' escapes into a longer-lived field, container, or global")
+        }
+        if self.lambdaEscapes(body, name) {
+            self.errorCode(v, "E_ARENA_ESCAPE", "@arena object '" + name + "' escapes by being captured by a lambda/closure")
+        }
+        if self.containsExplicitDel(body, name) {
+            self.errorCode(v, "E_ARENA_FREE", "@arena object '" + name + "' must not be deleted manually; the arena releases the whole block")
+        }
+    }
+
+    fun analyzeArenaNode(n: i64): void {
+        var body = n
+        if self.ast.kind(n) != NodeKind.Block {
+            body = -1
+            var i: i64 = 0
+            while i < self.ast.size(n) {
+                val c = self.ast.child(n, i)
+                if self.ast.kind(c) == NodeKind.Block { body = c; break }
+                i = i + 1
+            }
+        }
+        if body < 0 { ret }
+        val vars = List<i64>()
+        self.collectArenaVars(body, vars)
+        var i: i64 = 0
+        while i < vars.size() {
+            self.checkArenaVar(vars.get(i), body)
+            i = i + 1
+        }
+    }
+
+    fun analyzeStackFunction(fn: i64): void {
+        val vars = List<i64>()
+        var body: i64 = -1
+        var i: i64 = 0
+        while i < self.ast.size(fn) {
+            val p = self.ast.child(fn, i)
+            if self.ast.kind(p) == NodeKind.Block { body = p; break }
+            i = i + 1
+        }
+        if body < 0 { ret }
+        self.collectStackVars(body, vars)
+        i = 0
+        while i < vars.size() {
+            self.checkStackVar(vars.get(i), body)
+            i = i + 1
+        }
+    }
+
+    fun collectGlobals(): void {
+        var i: i64 = 0
+        while i < self.ast.size(self.root) {
+            val n = self.ast.child(self.root, i)
+            if self.ast.kind(n) == NodeKind.Field { self.global_names.add(self.ast.text(n)) }
+            i = i + 1
+        }
+    }
+
+    fun nodeKindName(k: i64): str {
+        if k == NodeKind.Fun { ret "function" }
+        if k == NodeKind.Class { ret "class" }
+        if k == NodeKind.Enum { ret "enum" }
+        if k == NodeKind.Field { ret "field/global" }
+        if k == NodeKind.Param { ret "parameter" }
+        if k == NodeKind.Var { ret "local" }
+        if k == NodeKind.Block { ret "block" }
+        ret "declaration"
+    }
+
     fun processCompile(n: i64, hidden: bool): void {
         if hidden { ret }
         val k = self.ast.kind(n)
@@ -997,10 +1705,42 @@ class Transform {
                 }
             }
         }
-        if self.ast.hasAnnotation(n, "tailcall") { self.error(n, "E_NOT_IMPLEMENTED", "@tailcall is not implemented (no TCO analysis)") }
-        if self.ast.hasAnnotation(n, "stack") { self.error(n, "E_NOT_IMPLEMENTED", "@stack is not implemented (no escape analysis)") }
-        if self.ast.hasAnnotation(n, "arena") { self.error(n, "E_NOT_IMPLEMENTED", "@arena is not implemented (no allocator abstraction)") }
-        if (self.ast.hasAnnotation(n, "sync") || self.ast.hasAnnotation(n, "nosync") ||
+        if self.ast.hasAnnotation(n, "tailcall") {
+            if k != NodeKind.Fun {
+                self.errorCode(n, "E_TAILCALL_SITE", "@tailcall is only allowed on a function declaration")
+            } else {
+                self.checkTailcallFunction(n)
+            }
+        }
+        if self.ast.hasAnnotation(n, "stack") {
+            if self.ast.hasAnnotation(n, "arena") {
+                self.errorCode(n, "E_ALLOC_CONFLICT", "@stack and @arena cannot be combined on '" + self.ast.text(n) + "'")
+            }
+            if k != NodeKind.Var {
+                self.errorCode(n, "E_STACK_LOCAL", "@stack is only allowed on a local val/var binding, not on a " + self.nodeKindName(k))
+            }
+        }
+        if self.ast.hasAnnotation(n, "arena") {
+            if k != NodeKind.Block && k != NodeKind.Fun {
+                self.errorCode(n, "E_ARENA_ESCAPE", "@arena is only allowed on a block or function body")
+            } else {
+                self.analyzeArenaNode(n)
+            }
+        }
+        if k == NodeKind.Fun {
+            self.analyzeStackFunction(n)
+        }
+        if self.ast.hasAnnotation(n, "sync") {
+            if k == NodeKind.Class {
+                self.checkSyncClass(n)
+            } else if k != NodeKind.Var && k != NodeKind.Field {
+                self.errorCode(n, "E_ANNOTATION_CONFLICT", "@sync is only allowed on a class, field, or local variable")
+            }
+            if self.ast.hasAnnotation(n, "tailcall") {
+                self.errorCode(n, "E_ANNOTATION_CONFLICT", "@sync and @tailcall cannot be combined")
+            }
+        }
+        if (self.ast.hasAnnotation(n, "nosync") ||
            self.ast.hasAnnotation(n, "no_bounds") || self.ast.hasAnnotation(n, "bounds") || self.ast.hasAnnotation(n, "check") ||
            self.ast.hasAnnotation(n, "reflect") || self.ast.hasAnnotation(n, "no_reflect")) {
             self.warn(n, "W_IGNORED", "annotation is parsed but not enforced")
@@ -1369,6 +2109,7 @@ class Transform {
     fun cfgValue(key: str): str {
         if key == "target_os" || key == "os" { ret std.platform.os() }
         if key == "arch" { ret std.platform.arch() }
+        if key == "target_api" || key == "api_level" { ret fromInt(androidApiLevel()) }
         if key == "target" {
             val t = std.platform.target()
             ret t.length() > 0 ? t : std.platform.os()
@@ -1490,9 +2231,12 @@ class Transform {
         if self.ast.hasAnnotation(n, "require_uring") {
             val requested = self.ast.annotationArg(n, "require_uring", 0)
             val targetOs = requested.length() > 0 ? requested : std.platform.os()
-            if targetOs != "linux" {
+            // Android runs a Linux kernel but its seccomp filter rejects the
+            // io_uring syscalls for apps; treat it like a non-Linux target so
+            // the diagnostic is compile-time instead of a runtime ENOSYS.
+            if targetOs != "linux" || std.platform.os() == "android" {
                 self.errorCode(n, "E_URING_UNAVAILABLE",
-                    "io_uring is not available on target " + targetOs)
+                    "io_uring is not available on target " + (std.platform.os() == "android" ? "android" : targetOs))
             }
         }
         var i: i64 = 0
@@ -1503,6 +2247,7 @@ class Transform {
     }
 
     fun run(): void {
+        self.collectGlobals()
         val condNames = List<str>()
         self.collectCondNames(self.root, condNames)
         self.expandCompileLoops(self.root, List<str>(), List<i64>(), condNames)

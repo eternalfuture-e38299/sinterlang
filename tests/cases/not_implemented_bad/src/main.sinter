@@ -1,15 +1,6 @@
 module not_implemented_bad
 import std
 
-@tailcall
-fun loop(n: i64): i64 => loop(n)
-
-@stack
-fun stackOnly(): i64 => 1
-
-@arena("tmp")
-fun arenaAlloc(): i64 => 2
-
 inline fun fast(x: i64): i64 => x + 1
 
 fun breaker(): i64 {
@@ -32,5 +23,4 @@ fun ptrs(p: *i64): i64 {
 }
 
 fun main(): void {
-    println(loop(1))
 }

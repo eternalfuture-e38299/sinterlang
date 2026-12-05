@@ -1,0 +1,1 @@
+>=1|SINTER_STACK_ALLOC(sizeof(stack_boundary_big))

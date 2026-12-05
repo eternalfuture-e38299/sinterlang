@@ -1,0 +1,10 @@
+module sync_reentry_bad
+import std
+
+@sync class Counter {
+    var v: i64
+    Counter() { self.v = 0 }
+    pub fun bump(): void { self.bump() }
+}
+
+fun main(): void {}

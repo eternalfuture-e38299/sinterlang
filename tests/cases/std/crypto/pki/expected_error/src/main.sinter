@@ -1,0 +1,9 @@
+module case_std_crypto_pki_expected_error
+import std
+import std.crypto.pki
+
+fun main(): void {
+    // A hostname is a `str`; passing an integer must be rejected at compile
+    // time rather than silently coercing to "no hostname check".
+    println(certificateVerify("not a certificate".toBytes(), 12345))
+}

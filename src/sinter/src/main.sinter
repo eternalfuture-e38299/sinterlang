@@ -1237,6 +1237,7 @@ fun usage(): void {
     writeLine("  ccheck <file|dir>...        strict C check (unknown function/variable/member)")
     writeLine("  cmake-info [dir]            read CMakeLists.txt and print target/link summary")
     writeLine("  cmake-import [dir]          merge CMake link settings into sinter.toml")
+    writeLine("  --print-link                print the link line (Android audits .so whitelist)")
     writeLine("  --version | --help")
     writeLine("")
     writeLine("environment: SINTER_CC (or CC), SINTER_CMAKE, SINTER_TARGET, SINTER_ZIG")
@@ -1294,6 +1295,165 @@ fun targetTriple(): str {
 }
 fun isWindowsTarget(t: str): bool => t.indexOf("windows") >= 0 || t.indexOf("mingw") >= 0
 fun isAppleTarget(t: str): bool => t.indexOf("darwin") >= 0 || t.indexOf("macos") >= 0
+
+fun isAndroidTarget(t: str): bool {
+    if t.indexOf("android") >= 0 { ret true }
+    // Native Termux build: no cross triple, the compiler itself is bionic.
+    ret t.length() == 0 && std.platform.os() == "android"
+}
+
+/// Shared-library name denoted by a link entry, or "" when the entry is not a
+/// shared library (archives, flags, linker options).  `-lfoo`, `libfoo.so` and
+/// `/path/libfoo.so.1` all yield `foo`.
+fun linkSoName(entry0: str): str {
+    val e = trim(entry0)
+    if e.length() == 0 { ret "" }
+    if e.startsWith("-Wl,") || e.startsWith("-L") || e.startsWith("-l,") { ret "" }
+    if e == "-static" || e == "-shared" || e == "-pie" || e == "-pthread" { ret "" }
+    if e.endsWith(".a") { ret "" }
+    if e.startsWith("-l") {
+        var n = e.substring(2, e.length())
+        if n.length() > 0 && n.at(0) == 58 { n = n.substring(1, n.length()) }
+        if n.endsWith(".a") { ret "" }
+        val so = n.indexOf(".so")
+        if so >= 0 { n = n.substring(0, so) }
+        if n.startsWith("lib") { n = n.substring(3, n.length()) }
+        ret n
+    }
+    val so = e.indexOf(".so")
+    if so >= 0 {
+        val slash = e.lastIndexOf("/")
+        var n = slash >= 0 ? e.substring(slash + 1, e.length()) : e
+        val d = n.indexOf(".so")
+        n = n.substring(0, d)
+        if n.startsWith("lib") { n = n.substring(3, n.length()) }
+        ret n
+    }
+    // A bare CMake library name (`ssl`, `mbedtls`) is resolved by the linker
+    // to lib<name>.so unless it sits in a -Bstatic window.  Report it as a
+    // shared candidate; CMake imported targets and generator expressions are
+    // not statically decidable here.
+    if e.startsWith("-") { ret "" }
+    if e.indexOf("::") >= 0 || e.indexOf("$" + "{") >= 0 { ret "" }
+    ret e
+}
+
+/// Android's bionic only ships these shared libraries to app builds.  Anything
+/// else must be a static archive (`.a`) or a `.sinterlib` payload linked with
+/// `-Wl,-Bstatic`; a second `.so` would not be present on the device.
+fun androidSoAllowed(name: str): bool {
+    if name == "c" || name == "log" || name == "android" || name == "m" || name == "dl" { ret true }
+    ret false
+}
+
+/// Audit a link line for Android.  Returns the number of offending entries.
+/// Non-Android targets are left untouched (zero work, zero output).
+fun androidLinkAudit(entries: List<str>): i64 {
+    var bad: i64 = 0
+    var in_static = false
+    var i: i64 = 0
+    while i < entries.size() {
+        val e = trim(entries.get(i))
+        if e == "-Wl,-Bstatic" || e == "-static" { in_static = true; i = i + 1; continue }
+        if e == "-Wl,-Bdynamic" || e == "-Wl,-Bstatic,-Wl,-Bdynamic" { in_static = false; i = i + 1; continue }
+        // Inside a -Bstatic window the entry must resolve to an archive; the
+        // linker will fail if only a .so exists.  Do not treat it as dynamic.
+        if !in_static {
+            val name = linkSoName(e)
+            if name.length() > 0 && !androidSoAllowed(name) {
+                writeErrLine("error[E_ANDROID_UNSUPPORTED]: Android may only link libc/liblog/libandroid/libm/libdl as shared libraries; '" + e + "' requires lib" + name + ".so")
+                bad = bad + 1
+            }
+        }
+        i = i + 1
+    }
+    if bad > 0 { ret 1 }
+    ret 0
+}
+
+/// `sinter --print-link`: print the link flags the current manifest would use
+/// and, on Android, reject every non-bionic `.so`.  Non-Android output is the
+/// plain flag list; the audit is a no-op there.
+fun printLink(): i64 {
+    val root = cwdPath()
+    val manifest = joinPath(root, "sinter.toml")
+    if !std.file.exists(manifest) {
+        writeErrLine("sinter --print-link: no sinter.toml in " + root)
+        ret 1
+    }
+    val m = loadManifest(manifest)
+    val t = targetTriple()
+    val android = isAndroidTarget(t)
+    val entries = List<str>()
+    entries.add("-lm")
+    if android { entries.add("-ldl") }
+    else {
+        entries.add("-pthread")
+    }
+    var i: i64 = 0
+    while i < m.libs.size() {
+        entries.add(m.libs.get(i))
+        i = i + 1
+    }
+    // Conditional blocks are emitted into CMake guarded by their platform
+    // condition.  `sinter --print-link` has no CMake to evaluate them, so only
+    // the blocks that are live for the current target are audited (ANDROID or
+    // generic UNIX on Android; none on non-Android because the command is
+    // diagnostic-only there).
+    if android {
+        i = 0
+        while i < m.conds.size() {
+            val hint = m.conds.get(i)
+            if hint.indexOf("ANDROID") >= 0 || hint.indexOf("UNIX") >= 0 {
+                val ls = parseAllArrays(m.condBlobs.get(i), "libs")
+                var k: i64 = 0
+                while k < ls.size() {
+                    entries.add(ls.get(k))
+                    k = k + 1
+                }
+            }
+            i = i + 1
+        }
+    }
+    // Mirror writeCMake(): crypto and lz4 are archives, never shared objects.
+    val gd = genDir(root)
+    val srcs = generatedSources(gd)
+    var hasCrypto = false
+    var hasLz4 = false
+    i = 0
+    while i < srcs.size() {
+        val b = baseOfPath(srcs.get(i))
+        if b == "sinter_std_crypto_pki.c" { hasCrypto = true }
+        if b == "sinter_std_archive_lz4.c" { hasLz4 = true }
+        i = i + 1
+    }
+    if hasCrypto {
+        entries.add("-Wl,-Bstatic")
+        entries.add("-lmbedtls")
+        entries.add("-lmbedx509")
+        entries.add("-lmbedcrypto")
+        entries.add("-Wl,-Bdynamic")
+    }
+    if hasLz4 {
+        entries.add("-Wl,-Bstatic")
+        entries.add("-llz4")
+        entries.add("-Wl,-Bdynamic")
+    }
+    var line = "cc -o " + joinPath(buildDir(root), artifactName(m.name))
+    if t.length() > 0 { line = "cc -target " + t + " -o " + joinPath(buildDir(root), artifactName(m.name)) }
+    i = 0
+    while i < entries.size() {
+        line = line + " " + entries.get(i)
+        i = i + 1
+    }
+    writeLine(line)
+    if !android { ret 0 }
+    // Android-only whitelist: libc is implicit in bionic, but tolerate an
+    // explicit -lc; liblog/libandroid are opt-in.  Audit covers both the
+    // defaults above and every manifest/conditional library.
+    ret androidLinkAudit(entries)
+}
+
 
 fun cmakeWorks(cmd: str): bool {
     val probe = "/tmp/sinter-cmake-probe.txt"
@@ -1985,6 +2145,94 @@ fun sinterlibLinkText(name: str, libs: List<str>): str {
     ret out
 }
 
+/// True when the generated source list contains `<stem>.c`.
+fun generatedSourceActive(srcs: List<str>, stem: str): bool {
+    var i: i64 = 0
+    while i < srcs.size() {
+        if baseOfPath(srcs.get(i)) == stem { ret true }
+        i = i + 1
+    }
+    ret false
+}
+
+fun firstExistingPath(paths: List<str>): str {
+    var i: i64 = 0
+    while i < paths.size() {
+        if std.file.exists(paths.get(i)) { ret paths.get(i) }
+        i = i + 1
+    }
+    ret ""
+}
+
+/// Static link settings for the mbedTLS-backed `std.crypto.pki` module.
+///
+/// Only emitted when the generated project actually contains that module, so
+/// builds that do not import crypto never look for mbedTLS.  The archives are
+/// selected explicitly with `-Wl,-Bstatic` to prevent the linker from silently
+/// picking a shared `libmbedtls.so` when both are installed.
+fun cryptoLinkText(name: str, srcs: List<str>): str {
+    if !generatedSourceActive(srcs, "sinter_std_crypto_pki.c") { ret "" }
+    var out = ""
+    val incs = List<str>()
+    incs.add("/usr/include/mbedtls3")
+    incs.add("/usr/include")
+    val inc = firstExistingPath(incs)
+    if inc.length() > 0 {
+        out = out + "target_include_directories(" + name + " PRIVATE \"" + inc + "\")\n"
+    }
+    val dirs = List<str>()
+    dirs.add("/usr/lib/mbedtls3")
+    dirs.add("/usr/lib/x86_64-linux-gnu")
+    dirs.add("/usr/lib")
+    dirs.add("/usr/lib64")
+    dirs.add("/usr/local/lib")
+    var di: i64 = 0
+    while di < dirs.size() {
+        val d = dirs.get(di)
+        if std.file.exists(joinPath(d, "libmbedtls.a")) {
+            if std.file.exists(joinPath(d, "libmbedx509.a")) {
+                if std.file.exists(joinPath(d, "libmbedcrypto.a")) {
+                    out = out + "target_link_directories(" + name + " PRIVATE \"" + d + "\")\n"
+                    out = out + "target_link_libraries(" + name + " PRIVATE -Wl,-Bstatic mbedtls mbedx509 mbedcrypto -Wl,-Bdynamic)\n"
+                    ret out
+                }
+            }
+        }
+        di = di + 1
+    }
+    ret out
+}
+
+/// Static link settings for the optional `std.archive.lz4` module.
+fun lz4LinkText(name: str, srcs: List<str>): str {
+    if !generatedSourceActive(srcs, "sinter_std_archive_lz4.c") { ret "" }
+    val headers = List<str>()
+    headers.add("/usr/include/lz4.h")
+    headers.add("/usr/local/include/lz4.h")
+    val header = firstExistingPath(headers)
+    if header.length() == 0 { ret "" }
+    val dirs = List<str>()
+    dirs.add("/usr/lib/x86_64-linux-gnu")
+    dirs.add("/usr/lib")
+    dirs.add("/usr/lib64")
+    dirs.add("/usr/local/lib")
+    var di: i64 = 0
+    while di < dirs.size() {
+        val d = dirs.get(di)
+        if std.file.exists(joinPath(d, "liblz4.a")) {
+            var out = "target_compile_definitions(" + name + " PRIVATE SINTER_LZ4_STATIC=1)\n"
+            if header != "/usr/include/lz4.h" {
+                out = out + "target_include_directories(" + name + " PRIVATE \"" + parentDir(header) + "\")\n"
+            }
+            out = out + "target_link_directories(" + name + " PRIVATE \"" + d + "\")\n"
+            out = out + "target_link_libraries(" + name + " PRIVATE -Wl,-Bstatic lz4 -Wl,-Bdynamic)\n"
+            ret out
+        }
+        di = di + 1
+    }
+    ret ""
+}
+
 fun writeCMake(bd: str, name: str, srcs: List<str>, stdName: str, opt: str, m: Manifest, root: str, sinterlibs: List<str>): void {
     var cm = "cmake_minimum_required(VERSION 3.20)\n"
     cm = cm + "project(" + name + " VERSION " + m.version + " LANGUAGES C)\n"
@@ -2011,6 +2259,8 @@ fun writeCMake(bd: str, name: str, srcs: List<str>, stdName: str, opt: str, m: M
     }
     cm = cm + ")\n"
 
+    cm = cm + cryptoLinkText(name, srcs)
+    cm = cm + lz4LinkText(name, srcs)
     cm = cm + sinterlibLinkText(name, sinterlibs)
     cm = cm + linkSpecText(name, m.subdirs, m.libs, m.includes, m.defs, m.options, root, bd, "link")
     var ci: i64 = 0
@@ -2259,6 +2509,8 @@ fun emitCMake(outDir: str, stdName: str, opt: str, incs: List<str>): i64 {
     } else if m.artifact != "header" {
         cm = cm + "add_executable(" + m.name + " " + "$" + "{SINTER_GENERATED_SOURCES})\n"
     }
+    cm = cm + cryptoLinkText(m.name, srcs)
+    cm = cm + lz4LinkText(m.name, srcs)
     cm = cm + linkSpecText(m.name, m.subdirs, m.libs, m.includes, m.defs, m.options, root, d, "link")
     var ei: i64 = 0
     while ei < m.conds.size() {
@@ -2386,6 +2638,7 @@ fun main(argc: i32, argv: **u8): i32 {
     if cmd == "ccheck" { ret cmdCCheck(args) }
     if cmd == "cmake-info" { ret cmdCMakeInfo(args) }
     if cmd == "cmake-import" { ret cmdCMakeImport(args) }
+    if cmd == "--print-link" || cmd == "print-link" { ret printLink() as i32 }
 
     val root = cwdPath()
     val m = loadManifest(joinPath(root, "sinter.toml"))

@@ -1,0 +1,12 @@
+module arena_free_bad
+import std
+
+class Box(val v: i64) {}
+
+fun main(): void {
+    @arena("tmp") {
+        val b = Box(7)
+        del b
+        println(b.v)
+    }
+}

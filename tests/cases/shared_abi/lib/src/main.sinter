@@ -19,3 +19,19 @@ pub enum Color(val r: u8, val g: u8, val b: u8) {
 pub fun make_point(x: i32, y: i32): Point => Point(x, y)
 
 pub fun hello(name: str): str => "hello, " + name
+
+pub fun make_bytes(n: i32): bytes {
+    val b = bytes(n as i64)
+    var i: i64 = 0
+    while i < (n as i64) {
+        b.data[i] = (i + 1) as u8
+        i = i + 1
+    }
+    ret b
+}
+
+pub fun bytes_len(b: bytes): i32 => b.len as i32
+
+pub fun bytes_echo(b: bytes): bytes => b
+
+pub fun bytes_slice(b: bytes, start: i32, end: i32): bytes => b.slice(start as i64, end as i64)

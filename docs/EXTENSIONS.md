@@ -24,13 +24,21 @@
 | `@derive` | 同上（`derive`） |
 | `@static_assert` / `@compile_error` | 同上（`static_assert_bad`、`compile_error_bad`） |
 | 未实现注解诊断 | 同上（`not_implemented_bad`） |
+| `@tailcall` 尾递归 | 同上（`tailcall`、`tailcall_boundary`、`tailcall_non_tail_bad`、`tailcall_async_bad`） |
+| `@stack` 栈分配 | 同上（`stack`、`stack_boundary`、`stack_escape_bad`、`stack_too_large_bad`、`stack_conflict_bad`） |
+| `@arena` 区域分配 | 同上（`arena`、`arena_escape_bad`、`arena_free_bad`） |
+| `@sync` 同步 | 同上（`sync`、`sync_await_bad`、`sync_reentry_bad`） |
 | v3 语义钉死 | 同上（`invariant_scope`、`post_return_forms`、`fmt_spec_mismatch`、`unroll_const`、`simd_platform`、`derive_hash_ord`、`rt_only_ctfe`、`embed_c_in_fn`、`named_args_order`） |
 | v3 表达式/解构/范围 | 同上（`if_expr`、`when_expr`、`try_expr`、`trailing_lambda`、`let_destructure`、`with_block`、`range_sugar`） |
 | v3 作用域函数/别名 | 同上（`apply_also`、`typealias`、`fn_ref`、`cfg_attr`、`use_alias`） |
 | v3 属性访问器 | 同上（`accessor`） |
 | 动态库稳定 ABI | 同上（`shared_abi`、`shared_abi_generic_bad`）；C 客户端在 `abi_check.sh` 中编译链接 |
+| 内建 `bytes` 二进制类型 | 同上（`bytes`、`bytes_bad`）；`shared_abi` 覆盖 C ABI 往返 |
 | std.simd | `std/simd`、`std/simd_boundary`、`std/simd_unavailable`（`E_SIMD_UNAVAILABLE`） |
 | std.sys.uring | `std/uring`、`std/uring_boundary`、`std/uring_unavailable`（`E_URING_UNAVAILABLE`） |
+| Android 平台事实 | `std.plat.android`：`isAndroid()` / `apiLevel()` / `abi()` 编译期求值；`@cfg(target_api = "24")` |
+| Android 链接审计 | `sinter --print-link`：只允许 libc/liblog/libandroid/libm/libdl 以 `.so` 出现，否则 `E_ANDROID_UNSUPPORTED` |
+| Android 工具链 | `tools/android/android.toolchain.cmake` + `tools/android/build.sh --probe`（NDK 28/30，ABI 四选一，API 24） |
 | std 分层库 | `tests/cases/std/` 下 core/alloc/collections/iter/algo/text/io/fs/net/time/log/crypto/codec/archive/task/sync/process/sys/ffi/libc/test/diag，每组含正向、边界与预期错误 |
 | async / await | 同上（`async`、`async_scale`、`async_await_bad`、`async_export_bad`）；默认 CPS 后端 |
 | manifest features | 同上（`features_manifest`） |
@@ -53,6 +61,27 @@
 - 元注解：`@deprecated` / `@allow_deprecated`、`@reverse`、`@derive(Eq|Clone|Debug|Hash|Ord)`、
   `@ct_only`、`@static_assert`、`@compile_error`。
 - f-string 宽度/精度/进制：生成 `snprintf` 辅助调用。
+- `@tailcall`：只允许同函数的尾调用；参数先求值到临时变量再写回参数槽并
+  `goto` 函数入口，1,000,000 层递归不增长 C 栈。非尾调用、defer 活跃、
+  仍有待析构局部、跨 `try`、参数取地址/被修改、`async fun`、变参或
+  extern/`.sinterlib` 声明都会报 `E_TAILCALL_SITE` / `E_ANNOTATION_CONFLICT`，
+  不会静默退化为普通递归调用。
+- `@stack`：局部 `val`/`var` 的对象用 `alloca` 存放，作用域退出时照常调用
+  `_del`，但对象带 `__stack_owned` 标记，析构器跳过 `free`；`defer` 先于
+  析构执行。逃逸（返回、存入字段/容器/全局、被 lambda 捕获、跨 `await`）、
+  超过大小上限（默认 8 KiB，可用 `SINTER_STACK_LIMIT` 覆盖）以及
+  `@stack` + `@arena` 分别报 `E_STACK_ESCAPE` / `E_STACK_TOO_LARGE` /
+  `E_ALLOC_CONFLICT`。
+- `@arena`：块或函数体进入独立的区域分配器，类对象由区域一次性分配；
+  块结束时先执行 `defer`/析构，再整块释放。返回、存入字段/容器/全局、
+  被 lambda 捕获报 `E_ARENA_ESCAPE`；块内手动 `del` 报 `E_ARENA_FREE`；
+  与 `@stack` 叠加报 `E_ALLOC_CONFLICT`。
+- `@sync`：类生成 `pthread_mutex_t __sync_mu`，构造/析构初始化和销毁，
+  公开方法进出加锁；方法内 `await` 报 `E_SYNC_AWAIT`，直接递归报
+  `E_SYNC_REENTRY`，与 `@tailcall` 叠加报 `E_ANNOTATION_CONFLICT`。
+  标在局部/字段上时存储类型为 `_Atomic`，读写为原子访问。
+- 内建 `bytes`：堆拥有的二进制缓冲区（`data`/`len`/`cap`），提供构造、切片、
+  `str.toBytes()` / `bytes.toString(enc)` 显式转换与幂等释放；不参与字符串插值。
 - 动态库 ABI：`artifact = "shared"` 的 `.sinterlib` 导出 `pub class` / `struct` /
   `data class` / `enum`（含带载荷枚举），并生成布局稳定的 C 头文件、构造/析构签名、
   方法表序号、枚举 tag 常量与 case 名字符串表。
@@ -67,7 +96,17 @@
   `["full"]`，保持旧工程行为。
 - `std.dl`：`dlopen` / `dlsym` / `dlclose`、`RTLD_*` 标志、带版本符号
   (`dlSymVersion`) 与可热重载的 `Plugin`；失败抛 `E_DL_OPEN` / `E_DL_SYMBOL` /
-  `E_DL_VERSION` / `E_DL_RELOAD`。
+  `E_DL_VERSION` / `E_DL_RELOAD`。它是 std 中唯一允许运行时加载动态库的模块；
+  `std.archive.zstd` / `std.net.tls` 的库加载也复用它。
+- `std.crypto.pki`：RSA / ECDSA 密钥生成、SHA-256 签名与验签、X.509 解析与
+  （链 + 主机名 + 有效期）校验，后端为**静态链接的 mbedTLS 3.x**，
+  `pkiBackend()` 返回 `"mbedtls"`。构建前端只在项目 import 该模块时加入
+  `-Wl,-Bstatic mbedtls mbedx509 mbedcrypto`，未使用 crypto 的工程不受影响。
+  私钥/签名使用 PEM / 原始签名字节，证书解析返回 subject/issuer/serial/有效期；
+  非法密钥或证书抛 `error[E_PKI]`。
+- `std.archive.lz4`：仅在系统存在 `liblz4.a` 时静态链接并定义
+  `SINTER_LZ4_STATIC`；否则 `lz4Available()` 为编译期 false 并抛
+  `error[E_NOT_IMPLEMENTED]`。模块内不再直接使用 `dlopen` / `LoadLibrary`。
 - `std.simd`：`i32` / `f32` 的 4/8 车道 `vector_size` 实现，运行时按
   SSE2 / AVX2 / NEON / scalar 分发；`cpuSupportsSse2` / `cpuSupportsAvx2` /
   `cpuSupportsNeon` 等能力查询。`@simd_require("avx2")` 在构建期校验目标架构
@@ -115,6 +154,10 @@
 ### 语义受限（已生效但见边界）
 
 - CTFE 只支持标量/字符串/平台谓词，不支持任意用户函数。
+- CTFE 求值 `std.plat.android` 时新增 `androidApiLevel()` 内置谓词（见 `sem`）；
+  它只在 `if::compilation` / `@cfg` 中有效，运行时调用不是公开 API。
+- `@cfg(target_api = "N")` / `@cfg(api_level = "N")` 只表达 Android API level；
+  非 Android 目标该值为 `0`，因此不会误命中。
 - CTFE 结果不写入 `<gen>/ctfe.cache`，也不跨构建环境复用；结果只由源码与
   `SINTER_TARGET` 决定。
 - `while::compilation` 只展开能由 CTFE 求值的条件；循环体通过 AST 复制和
@@ -124,6 +167,10 @@
 - `@comptime fun` 目前仍生成普通运行时函数，并报 `W_COMPTIME_RUNTIME`。
 - `@derive(Hash)` 生成 FNV-1a `hash(): u64`；`@derive(Ord)` 生成按字段字典序的
   `compare(other): i32`。不支持字段类型报 `E_DERIVE_UNSUPPORTED`。
+- `bytes` 与 `str` 没有隐式转换：`str + bytes`、`println(bytes)`、字符串插值中的
+  `bytes`、以及把 `bytes` 传给 `str` 参数都会报 `E_BYTES_TEXT`。必须显式调用
+  `toString("utf8")` / `toBytes()`。`bytes.toString` 只接受 `"utf8"` / `"utf-8"`，
+  并按严格 UTF-8 校验输入，不生成替换字符。
 - f-string 的类型与 spec 完全不匹配（如把 `str` 按数字格式化）报 `E_FMT`；
   类型匹配但字段被忽略（如整数用浮点 spec）报 `W_FMT_SPEC_IGNORED` 后回退；
   非法 spec 语法报 `E_FMT_SPEC`。
@@ -136,10 +183,7 @@
 
 ### 仅解析并报错/告警
 
-- `@tailcall` → `E_NOT_IMPLEMENTED`
-- `@stack` → `E_NOT_IMPLEMENTED`
-- `@arena` → `E_NOT_IMPLEMENTED`
-- `@sync` / `@nosync` → `W_IGNORED`
+- `@nosync` / `@bounds` / `@check` / `@reflect` 等建议性注解仍报 `W_IGNORED`（不影响构建）。
 - `@rt_only` 函数在 CTFE 中被调用 → `E_CT_IMPURE`（运行时调用不报）
 - 其他未识别注解：当前仍被忽略；`@allow_unknown` 为后续模块级开关预留。
 
@@ -231,8 +275,10 @@ when::compilation (arch()) {
 | `@align(N)` | 字段/全局 | `_Alignas(N)` |
 | `@threadlocal` | 字段/全局 | `_Thread_local` |
 | `@atomic` | 字段 | `_Atomic` |
+| `@tailcall` | 函数 | 同函数尾调用复用当前栈帧（`goto` 回入口） |
+| `@stack` | 局部 `val`/`var` | 对象存储放在 `alloca` 上，析构不 `free` |
 | `@simd_require("isa", ...)` | 声明 | 目标架构/CPU 不满足时报 `E_SIMD_UNAVAILABLE` |
-| `@require_uring` | 声明 | 非 Linux 目标报 `E_URING_UNAVAILABLE`；可带目标 OS 参数 |
+| `@require_uring` | 声明 | 非 Linux 目标或 Android 报 `E_URING_UNAVAILABLE`；可带目标 OS 参数 |
 | `@deprecated` | 声明 | 调用点 `warning[W_DEPRECATED]` |
 | `@allow_deprecated` | 块 | 块内不报弃用警告 |
 | `@pre(c)` | 函数/方法 | 入口插入 `E_PRE` 检查 |
@@ -242,15 +288,17 @@ when::compilation (arch()) {
 | `@derive(Eq/Clone/Debug/Hash/Ord)` | 类型 | 按项生成 `equals`/`copy`/`toString`/`hash`/`compare` |
 | `@unroll(N)` | 循环 | 生成 `#pragma unroll N` / `#pragma GCC unroll N` |
 | `@simd` | 循环 | GCC/Clang 生成 `#pragma omp simd`，MSVC 生成 `#pragma loop(hint_parallel(0))` |
-| `@tailcall` | 函数 | `E_NOT_IMPLEMENTED` |
-| `@stack` | 局部/类型 | `E_NOT_IMPLEMENTED` |
-| `@arena(name)` | 函数/类型 | `E_NOT_IMPLEMENTED` |
+| `@arena(name)` | 块/函数 | 区域分配，整块释放；逃逸/手动删除报错 |
+| `@sync` | 类/字段/局部 | 类方法互斥、局部原子访问 |
 | `@ct_only` | 函数 | 不生成运行时 C |
 | `@rt_only` | 函数 | CTFE 调用点 `E_CT_IMPURE`；运行时调用不报 |
 | `@comptime` / `comptime fun` | 函数 | 标记为编译期函数（解析/保留） |
 
-`@tailcall` / `@stack` / `@arena` 会明确报 `E_NOT_IMPLEMENTED`；
-`@sync` / `@nosync` 报 `W_IGNORED`；`@rt_only` 在 CTFE 调用点报 `E_CT_IMPURE`。
+`@arena` 的逃逸/手动释放分别报 `E_ARENA_ESCAPE` / `E_ARENA_FREE`；
+`@sync` 的跨 `await`、重入、与 `@tailcall` 冲突分别报
+`E_SYNC_AWAIT` / `E_SYNC_REENTRY` / `E_ANNOTATION_CONFLICT`。
+`@nosync` 等建议性注解仍报 `W_IGNORED`；`@rt_only` 在 CTFE 调用点报 `E_CT_IMPURE`。
+`@tailcall` / `@stack` 的误用分别报 `E_TAILCALL_SITE` / `E_STACK_LOCAL`。
 未知注解目前仍被忽略，`@allow_unknown` 为后续模块级开关预留。
 
 ### 2.2 `@deprecated`
@@ -283,6 +331,87 @@ fun parse(s: str): i64 { ... }
 - 反转后若出现“先使用、后声明”，报 `E_REVERSE_ORDER`。
 - 与 `@unroll` / `@simd` 同块报 `E_MOD_CONFLICT`。
 - 与 `defer` / `errdefer` 组合时，反转的是注册顺序；执行仍遵循 LIFO。
+
+### 2.4 `@tailcall`
+
+```sinter
+@tailcall
+fun sumTo(n: i64, acc: i64): i64 {
+    if n == 0 { ret acc }
+    ret sumTo(n - 1, acc + n)
+}
+```
+
+- 只对**同一函数**的尾位置调用生效。生成的 C 在一个临时块里求出所有实参，
+  写回参数槽后 `goto __sinter_tail_entry_N`；递归路径不再包含对该函数的调用。
+- 非尾位置（赋值、实参、条件等）上的自调用不是优化机会，而是错误：
+  `error[E_TAILCALL_SITE]`，并说明原因（not in tail position / defer active /
+  owned local pending destruction / cross-try / address of parameter / mutable
+  argument dependency / inside lambda）。
+- 不能与 `async fun`、泛型函数、变参函数、extern 或无函数体的 `.sinterlib`
+  声明组合；这些组合报 `error[E_ANNOTATION_CONFLICT]`。`@tailcall` 放在非函数
+  节点上报 `error[E_TAILCALL_SITE]`。
+
+### 2.5 `@stack`
+
+```sinter
+fun render(): void {
+    @stack val scratch = Buffer(256)
+    defer flush()
+    // scratch 在 defer 之后、作用域退出时析构
+}
+```
+
+- 仅允许局部 `val` / `var`；放在函数、类型或字段上报
+  `error[E_STACK_LOCAL]`。当前实现支持类引用类型的局部绑定；泛型实例等
+  没有固定 C 布局的绑定报 `error[E_STACK_UNSUPPORTED]`，不会静默退回堆分配。
+- 存储由 `SINTER_STACK_ALLOC`（GCC/Clang 的 `__builtin_alloca`）提供，对象仍
+  走正常构造/析构路径。生成类结构体时追加 `__stack_owned`；`_del` 在
+  `__stack_owned` 为真时跳过 `free`，因此不会释放 alloca 地址。
+- 逃逸分析在 `sem` 阶段完成：返回、写入字段/容器/全局、lambda 捕获、跨
+  `await` 都报 `error[E_STACK_ESCAPE]`。
+- 大小上限按字段布局估算，默认 8192 字节；超过报
+  `error[E_STACK_TOO_LARGE]`。环境变量 `SINTER_STACK_LIMIT=<bytes>` 可覆盖。
+- `@stack` + `@arena` 报 `error[E_ALLOC_CONFLICT]`。
+
+### 2.6 `@arena`
+
+```sinter
+fun render(): void {
+    @arena("frame") {
+        val a = Buffer(256)
+        val b = Buffer(64)
+        // 退出块时先执行 defer/析构，再一次性释放整个区域
+    }
+}
+```
+
+- 允许标在块或函数上；区域使用生成目录中的 `sinter_arena_runtime.c`，
+  只有使用 `@arena` 的程序才会生成该文件。
+- 区域内的类对象通过 `sinter_alloc0` 分配；`_del` 仍执行析构逻辑，但
+  `sinter_dealloc` 对区域指针是空操作，最终由 `sinter_arena_destroy` 整块释放。
+- 返回、写入字段/容器/全局、lambda 捕获报 `error[E_ARENA_ESCAPE]`；
+  区域内手动 `del` 报 `error[E_ARENA_FREE]`；与 `@stack` 叠加报
+  `error[E_ALLOC_CONFLICT]`。
+
+### 2.7 `@sync`
+
+```sinter
+@sync class Counter {
+    var value: i64
+    Counter() { self.value = 0 }
+    pub fun add(n: i64): void { self.value = self.value + n }
+    pub fun get(): i64 => self.value
+}
+```
+
+- 类结构体追加 `pthread_mutex_t __sync_mu`，构造函数初始化、析构函数销毁；
+  公开方法在入口加锁、所有返回路径解锁。
+- 默认非重入：方法直接递归调用自己报 `error[E_SYNC_REENTRY]`；方法内
+  出现 `await` 报 `error[E_SYNC_AWAIT]`（跨 await 持锁不安全）。
+- `@sync` 与 `@tailcall` 同用报 `error[E_ANNOTATION_CONFLICT]`。
+- 标在局部变量或字段上时，存储类型加 `_Atomic`，读写为原子访问；
+  普通（未标注）读写不报错，因为同一存储的访问全部来自该原子类型。
 
 ## 3. 语句与表达式糖
 
@@ -350,6 +479,34 @@ user?.name ??= "anonymous"
 
 `a..=b` 是闭区间 `a..b` 的别名，可用于 `for`、`when`、`match` 和 `in`。
 
+## 3.4 内建二进制类型 `bytes`
+
+`bytes` 是一等内建类型，不是 `std.bytes` 里的 `ByteArray` 包装类。它的生成 C
+布局固定为：
+
+```c
+typedef struct sinter_bytes {
+    uint8_t* data;
+    size_t   len;
+    size_t   cap;
+} sinter_bytes;
+```
+
+- **不是文本**：没有 NUL 结尾保证，不做 UTF-8 校验；不能用于字符串插值、`+`
+  拼接或直接 `println`。与 `str` 的转换必须显式：`str.toBytes()` 复制原始字节，
+  `bytes.toString("utf8" | "utf-8")` 复制并严格校验 UTF-8；非法编码名或非法
+  UTF-8 序列抛 `E_BYTES_ENCODING` / `E_BYTES_UTF8`，绝不替换为 `U+FFFD`。
+- **构造/访问**：`bytes(len)` 分配并清零 `len` 字节；`bytes.from(str | cstr | bytes)`
+  复制输入；`len`、`data`/`ptr`、`b[i]`、`b.slice(start, end)`、`b.clone()`；
+  `del b` 或运行时 `sinter_bytes_free(&b)` 幂等释放。
+- **所有权**：构造/转换/切片/函数返回的 `bytes` 是拥有者；函数参数是借用，
+  被调方不释放；返回借用值（参数/局部变量/字段）时自动深拷贝，返回临时值时
+  转移所有权。局部变量、类字段以及表达式临时值都会在作用域结束时释放
+  一次（`del` 后再清理也是安全的，因为 `free` 会把字段清零）。
+- **切片边界**：`start` / `end` 必须满足 `0 <= start <= end <= len`；越界和
+  负数长度抛 `E_BYTES_RANGE`，不会 clamp 或静默截断。
+- **零长度**：`len == 0` 时 `data == NULL`；`toString`、切片和释放仍然安全。
+
 ## 3.5 动态库稳定 ABI（`artifact = "shared"`）
 
 `shared` 包除了发布 `<package>.sinterlib`，还在生成目录产出
@@ -377,6 +534,16 @@ user?.name ??= "anonymous"
   （`char* data; int64_t len; int64_t cap; int32_t owned;`），即带长度的
   胖指针，不是裸 `char*`；`cstr` 是 NUL 结尾的 `const char*`，只在本次调用
   内有效。返回的 `str` 由调用方用 `sinter_string_free` 释放。
+- **字节 ABI**：`bytes` 在库边界是**按值传递的 `sinter_bytes` 结构**
+  （`uint8_t* data; size_t len; size_t cap;`），非 NUL 结尾、无 `owned` 位。
+  稳定导出函数：`sinter_bytes_new(int64_t)`、`sinter_bytes_from_data`、
+  `sinter_bytes_from_string`、`sinter_bytes_clone`、`sinter_bytes_len`、
+  `sinter_bytes_data`、`sinter_bytes_slice`、`sinter_bytes_to_string`、
+  `sinter_bytes_free(sinter_bytes*)`。**布局与符号集合只允许追加**：不得改变
+  字段顺序/类型，不得重命名或删除上述函数；新能力只能新增函数或新字段。
+  参数按借用处理，返回的 `bytes` 归调用方所有，必须用 `sinter_bytes_free`
+  释放；该析构函数幂等，重复调用安全。`bytes` 参数/返回类型不会触发
+  `E_EXPORT_GENERIC`。
 - **命名**：C 符号按模块名 + 类型名 snake_case 固定（`shabi_Point` →
   `shabi_point`），不随编译器内部实例名变化；`.sinterlib` 中的类型名使用
   模块内短名（`Point`），调用方重新做模块限定。
@@ -488,13 +655,22 @@ p.reload()
 | `E_DERIVE_UNSUPPORTED` | `@derive(Hash/Ord)` 遇不支持字段 |
 | `E_NAMED_DUP` / `E_NAMED_UNKNOWN` | 命名参数重复 / 未知 |
 | `E_EXPORT_GENERIC` | 共享库导出集合中出现泛型声明/实例，或 async 符号 |
+| `E_BYTES_TEXT` | `bytes` 被隐式当作文本使用（插值、拼接、打印、`str` 参数） |
+| `E_BYTES_ENCODING` | `bytes.toString` 的编码名不是 `"utf8"` / `"utf-8"` |
+| `E_BYTES_UTF8` | 运行时把非法 UTF-8 字节序列转为 `str` |
+| `E_BYTES_RANGE` | 负数长度或切片边界越界 |
+| `E_BYTES_FROM` | `bytes.from` 的实参不是 `str` / `cstr` / `bytes` |
 | `E_AWAIT_OUTSIDE_ASYNC` | `await` 出现在 async 函数或 async 块之外 |
 | `E_AWAIT_NOT_FUTURE` | `await` 的操作数不是 `Future<T>` |
 | `E_AWAIT_BAD_TYPE` | `await` 操作数类型无法解析 |
 | `E_DL_OPEN` / `E_DL_SYMBOL` / `E_DL_VERSION` / `E_DL_RELOAD` | 动态库打开、取符号、版本符号、热重载失败（含加载器原文） |
 | `E_SIMD_UNAVAILABLE` | `@simd_require` 请求的 ISA 在目标架构/CPU 上不可用 |
-| `E_URING_UNAVAILABLE` | `@require_uring` 目标非 Linux，或运行时 `io_uring_setup` 失败 |
+| `E_URING_UNAVAILABLE` | `@require_uring` 目标非 Linux（Android 也拒绝），或运行时 `io_uring_setup` 失败 |
+| `E_ANDROID_UNSUPPORTED` | Android 链接行出现非 libc/liblog/libandroid/libm/libdl 的 `.so`，或 NDK 缺失 |
 | `E_LITE_VIOLATION` | `// @lite` / std-lite 模块使用堆、线程、FS 或浮点 |
+| `E_ARENA_ESCAPE` / `E_ARENA_FREE` | `@arena` 对象逃出块 / 在块内手动 `del` |
+| `E_SYNC_AWAIT` / `E_SYNC_REENTRY` | 跨 `await` 持锁 / 非重入锁重入。`@sync` 变量一律生成 `_Atomic`，所有访问天然原子，因此当前没有非原子访问路径可报 `E_SYNC_RACE`（保留代码位） |
+| `E_TAILCALL_SITE` / `E_STACK_ESCAPE` / `E_STACK_TOO_LARGE` | 尾调用位置非法 / 栈对象逃逸 / 超过上限 |
 | `E_LITE_MIX` | 同一模块同时导入 `std.lite.*` 与 `std` / `std.*` |
 
 ## 6. 测试
@@ -509,8 +685,15 @@ p.reload()
 动态库 ABI 由 `tests/cases/shared_abi/` 覆盖：Sinter 动态库导出
 `Point` / `Buffer` / 带载荷 `Color`，Sinter 消费者调用类型与方法，C 客户端
 链接 `.so` 调用构造/方法/析构并读取 tag 与载荷；`abi_check.sh` 额外断言
-`.sinterlib` 可独立 parse、ABI 头文件可独立编译。泛型导出闸门由
+`.sinterlib` 可独立 parse、ABI 头文件可独立编译。该用例同时覆盖 `bytes`
+往返：Sinter 构造字节缓冲、C 读取并回传、C 侧连续调用 `sinter_bytes_free`
+两次，验证布局与幂等析构。泛型导出闸门由
 `tests/cases/shared_abi_generic_bad/` 覆盖（`E_EXPORT_GENERIC`）。
+
+`bytes` 语言行为由 `tests/cases/bytes/` 覆盖：零长度、构造与 `bytes.from`、
+`str.toBytes` / `bytes.toString("utf8"|"utf-8")`、切片、越界/负长度与非法
+UTF-8/编码的运行时错误、`str`/`bytes` 分离；`tests/cases/bytes_bad/` 断言
+字面量非法编码在编译期报 `E_BYTES_ENCODING`。
 
 async / await 由 `tests/cases/async/` 覆盖：基本 await、并发 join、`when` /
 `if::not` / 循环 / `defer` 中的 await、async 作用域块、async for、超时、
@@ -547,3 +730,58 @@ G1 分层库的每模块正向/边界/预期错误用例位于 `tests/cases/std/
 
 未使用新语法的源码，其生成 C 与扩展前保持一致；`tests/check_sinter.sh` 的
 stage2/stage3 固定点仍然逐字节比较。
+
+## 7. Android 平台适配（Task J）
+
+三态严格按实际代码标注；没有实现的 bionic 专属路径不写成“已生效”。
+
+### 已生效
+
+- `std.plat.android`（`packages/std/src/std/plat/android.sinter`）：
+  `isAndroid()`、`apiLevel()`、`abi()`、`describe()` 全部由
+  `if::compilation` / `when::compilation` 在编译期折叠，生成 C 只含字面量，
+  不含 `getenv` 或运行时 OS 字符串比较。
+- `@cfg(target_os = "android")` 沿用现有 target 支持；
+  `@cfg(target_api = "30")` / `@cfg(api_level = "30")` 由 `sem` 的
+  `cfgValue` 新增，值来自 `SINTER_ANDROID_API` 或 `...-android<api>` 三元组，
+  缺省 24；非 Android 目标为 0。
+- `sinter --print-link`：打印当前 manifest 的链接行。Android 目标下只有
+  `libc`/`liblog`/`libandroid`/`libm`/`libdl` 允许以 `.so` 出现，其他
+  `-lfoo`/`libfoo.so` 报 `error[E_ANDROID_UNSUPPORTED]` 并退出非零；
+  非 Android 目标只打印、不审计，行为不变。
+- `@require_uring` 在 Android 目标构建期报 `E_URING_UNAVAILABLE`（bionic
+  seccomp 拒绝 io_uring 系统调用），不再只按 `target_os == "linux"` 放行。
+- `tools/android/android.toolchain.cmake`：包装 NDK 官方 toolchain，
+  `ANDROID_ABI` 支持 `arm64-v8a`/`armeabi-v7a`/`x86_64`/`x86`，
+  默认 `android-24`；mbedTLS/LZ4 必须提供 `.a`，
+  用 `-Wl,-Bstatic ... -Wl,-Bdynamic` 选择，显式拒绝 `-static`。
+- `tools/android/build.sh`：自动发现 NDK（`ANDROID_NDK_HOME`、
+  `ANDROID_NDK_ROOT` 或 `$HOME/Android/Sdk/ndk` 最新版），
+  `--probe` 用 `liblog` 小程序验证 toolchain；有 `sinter.toml` 时先
+  `emit-cmake` 再配置/构建，`--print-link` 走链接审计。
+
+### 语义受限
+
+- `apiLevel()` 目前枚举 21..36；未知/更高值返回 0，不猜测。
+- `abi()` 只映射四个 NDK ABI；其他架构返回空串。
+- Android 工具链只保证静态第三方库；mbedTLS/LZ4 的 Android 预编译归档不在
+  本仓库内，缺少时对应模块保持 `E_NOT_IMPLEMENTED` 或 capability=false。
+- `std.net.tls` 仍通过 `dlopen` 找 OpenSSL；Android 没有系统
+  `libssl.so`，因此 `tlsAvailable()` 为 false，抛 `E_NOT_IMPLEMENTED`。
+- `std.crypto.pki` 的 CA 路径仍是 Linux/macOS 的 `/etc/ssl/...`；
+  Android 系统证书库未读取，验证退化为调用方提供的链。
+- `std.log` 仍写 stderr，没有 `__android_log_print` 后端；
+  `liblog.so` 虽在链接白名单内，但没有调用方。
+
+### 未实现（J2，明确不声明为 Android std 分支）
+
+- `AAssetManager`（APK assets）与 APK 内资源枚举。
+- SAF / `ContentResolver` / JNI 存储桥。
+- `eventfd` / `timerfd` 的 std 封装（系统调用可用，std 无 API）。
+- `__android_log_print` 的 `std.log` 后端。
+- Android CA store（`/apex/com.android.conscrypt/cacerts`、
+  `/system/etc/security/cacerts`）解析。
+- 系统 TLS 后端或随 APK 打包的 BoringSSL。
+- 四 ABI 的静态 mbedTLS/LZ4 构建配方与产物。
+- Android 上的 `std.process.exec` 沙箱限制、进程组/会话/PTY。
+- 真机 API 21–23 与 instrumentation/backtrace 的验证。

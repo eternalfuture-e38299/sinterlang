@@ -1,0 +1,12 @@
+module tailcall_non_tail_bad
+import std
+
+@tailcall
+fun loop(n: i64): i64 {
+    val x = loop(n - 1)
+    ret x
+}
+
+fun main(): void {
+    println(loop(3))
+}

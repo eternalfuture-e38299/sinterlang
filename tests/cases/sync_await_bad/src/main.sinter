@@ -1,0 +1,10 @@
+module sync_await_bad
+import std
+
+@sync class Holder {
+    var v: i64
+    Holder() { self.v = 1 }
+    pub async fun read(): i64 => self.v
+}
+
+fun main(): void {}

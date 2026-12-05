@@ -1,0 +1,5 @@
+# The recursive tail path is a goto, not a second C call.  Each function has
+# exactly a prototype, a definition and the call from main.
+==3|sh_tailcall_sumTo(
+==3|sh_tailcall_countDown(
+>=1|__sinter_tail_entry_

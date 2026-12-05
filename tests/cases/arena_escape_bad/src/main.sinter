@@ -1,0 +1,14 @@
+module arena_escape_bad
+import std
+
+class Box(val v: i64) {}
+
+fun leak(): Box {
+    @arena("tmp") {
+        val b = Box(7)
+        ret b
+    }
+    ret Box(0)
+}
+
+fun main(): void { println(leak().v) }

@@ -23,11 +23,11 @@ embed C {
         return p;
     }
 
-    int64_t sinter_libc_s_digit(int64_t ch) { return (ch >= 48 && ch <= 57) ? 1 : 0; }
-    int64_t sinter_libc_s_alpha(int64_t ch) { return ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122)) ? 1 : 0; }
-    int64_t sinter_libc_s_space(int64_t ch) { return (ch == 32 || (ch >= 9 && ch <= 13)) ? 1 : 0; }
-    int64_t sinter_libc_s_toupper(int64_t ch) { return (ch >= 97 && ch <= 122) ? ch - 32 : ch; }
-    int64_t sinter_libc_s_tolower(int64_t ch) { return (ch >= 65 && ch <= 90) ? ch + 32 : ch; }
+    SINTER_INLINE int64_t sinter_libc_s_digit(int64_t ch) { return (ch >= 48 && ch <= 57) ? 1 : 0; }
+    SINTER_INLINE int64_t sinter_libc_s_alpha(int64_t ch) { return ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122)) ? 1 : 0; }
+    SINTER_INLINE int64_t sinter_libc_s_space(int64_t ch) { return (ch == 32 || (ch >= 9 && ch <= 13)) ? 1 : 0; }
+    SINTER_INLINE int64_t sinter_libc_s_toupper(int64_t ch) { return (ch >= 97 && ch <= 122) ? ch - 32 : ch; }
+    SINTER_INLINE int64_t sinter_libc_s_tolower(int64_t ch) { return (ch >= 65 && ch <= 90) ? ch + 32 : ch; }
 
     sinter_string sinter_libc_s_reverse(sinter_string s) {
         char* p = sinter_libc_s_cstr(s);

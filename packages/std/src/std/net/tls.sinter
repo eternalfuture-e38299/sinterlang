@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sinter contributors
 
-// TLS client over OpenSSL, loaded at runtime with `dlopen`. No OpenSSL headers
-// or link flags are required at build time. When libssl is absent,
+// TLS client over OpenSSL, loaded through `std.dl`. No OpenSSL headers or
+// link flags are required at build time. When libssl is absent,
 // `tlsAvailable` is false and `tlsWrap` throws `E_NOT_IMPLEMENTED`; nothing is
 // silently downgraded to plaintext.
 //
@@ -12,17 +12,23 @@
 module std.net.tls
 
 import std
+import std.dl
 
 embed C {
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
+
+    /* Provided by std.dl (non-static C entry points). */
+    extern void* sinter_dl_open(sinter_string path);
+    extern void* sinter_dl_sym(void* handle, sinter_string name);
+    extern int sinter_dl_close(void* handle);
+
+    static sinter_string sinter_tls_name(const char* s) {
+        size_t n = strlen(s);
+        return sinter_string_from_literal(s, (int64_t)n);
+    }
 
     typedef struct ssl_ctx_st SSL_CTX;
     typedef struct ssl_st SSL;
@@ -92,37 +98,33 @@ embed C {
         sinter_tls_err[sizeof(sinter_tls_err) - 1] = '\0';
     }
 
-    static void* sinter_tls_dlopen(void) {
-#ifdef _WIN32
-        const char* names[] = { "libssl-3-x64.dll", "libssl-1_1-x64.dll", "libssl.dll" };
-        for (int i = 0; i < 3; ++i) {
-            HMODULE h = LoadLibraryA(names[i]);
-            if (h) return (void*)h;
-        }
-        return NULL;
-#else
+    static void* sinter_tls_open(void) {
         const char* names[] = {
+#ifdef _WIN32
+            "libssl-3-x64.dll", "libssl-1_1-x64.dll", "libssl.dll"
+#else
             "libssl.so.3", "libssl.so.1.1", "libssl.so",
             "libssl.3.dylib", "libssl.1.1.dylib", "libssl.dylib"
+#endif
         };
-        for (int i = 0; i < 6; ++i) {
-            void* h = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
+        int count = (int)(sizeof(names) / sizeof(names[0]));
+        for (int i = 0; i < count; ++i) {
+            void* h = sinter_dl_open(sinter_tls_name(names[i]));
             if (h) return h;
         }
         return NULL;
-#endif
     }
 
     static void* sinter_tls_sym(void* mod, const char* name) {
-#ifdef _WIN32
-        return (void*)GetProcAddress((HMODULE)mod, name);
-#else
-        return dlsym(mod, name);
-#endif
+        return sinter_dl_sym(mod, sinter_tls_name(name));
+    }
+
+    static void sinter_tls_unload(void* mod) {
+        if (mod) sinter_dl_close(mod);
     }
 
     static int sinter_tls_load(sinter_tls* t) {
-        t->mod = sinter_tls_dlopen();
+        t->mod = sinter_tls_open();
         if (!t->mod) { sinter_tls_seterr("libssl not found"); return 0; }
         t->method = sinter_tls_as_method(sinter_tls_sym(t->mod, "TLS_client_method"));
         t->ctx_new = sinter_tls_as_ctx_new(sinter_tls_sym(t->mod, "SSL_CTX_new"));
@@ -148,13 +150,9 @@ embed C {
     }
 
     int64_t sinter_tls_available(void) {
-        void* m = sinter_tls_dlopen();
+        void* m = sinter_tls_open();
         if (!m) return 0;
-#ifndef _WIN32
-        dlclose(m);
-#else
-        FreeLibrary((HMODULE)m);
-#endif
+        sinter_tls_unload(m);
         return 1;
     }
 
@@ -169,13 +167,7 @@ embed C {
         if (!sinter_tls_load(t)) { free(t); return NULL; }
         if (verify && !t->set1_host) {
             sinter_tls_seterr("SSL_set1_host unavailable; refusing unverified hostname");
-            if (t->mod) {
-#ifndef _WIN32
-                dlclose(t->mod);
-#else
-                FreeLibrary((HMODULE)t->mod);
-#endif
-            }
+            if (t->mod) sinter_tls_unload(t->mod);
             free(t);
             return NULL;
         }
@@ -206,12 +198,12 @@ embed C {
         return t;
     }
 
-    int64_t sinter_tls_write(void* h, sinter_string text) {
+    int64_t sinter_tls_write(void* h, sinter_bytes data) {
         sinter_tls* t = (sinter_tls*)h;
-        if (!t || !t->ssl || text.len <= 0) return text.len <= 0 ? 0 : -1;
+        if (!t || !t->ssl || data.len <= 0) return data.len <= 0 ? 0 : -1;
         int64_t done = 0;
-        while (done < text.len) {
-            int n = t->write(t->ssl, text.data + done, (int)(text.len - done));
+        while (done < (int64_t)data.len) {
+            int n = t->write(t->ssl, data.data + done, (int)((int64_t)data.len - done));
             if (n <= 0) {
                 int e = t->get_error ? t->get_error(t->ssl, n) : 0;
                 if (e == 2 /* WANT_READ */ || e == 3 /* WANT_WRITE */) continue;
@@ -223,11 +215,11 @@ embed C {
         return done;
     }
 
-    sinter_string sinter_tls_read(void* h, int64_t max) {
+    sinter_bytes sinter_tls_read(void* h, int64_t max) {
         sinter_tls* t = (sinter_tls*)h;
-        if (!t || !t->ssl || max <= 0) return sinter_string_from_literal("", 0);
-        char* buf = (char*)malloc((size_t)max);
-        if (!buf) return sinter_string_from_literal("", 0);
+        if (!t || !t->ssl || max <= 0) return sinter_bytes_new(0);
+        uint8_t* buf = (uint8_t*)malloc((size_t)max);
+        if (!buf) return sinter_bytes_new(0);
         int n;
         for (;;) {
             n = t->read(t->ssl, buf, (int)max);
@@ -237,9 +229,9 @@ embed C {
             if (n == 0) break;
             sinter_tls_seterr("SSL_read failed");
             free(buf);
-            return sinter_string_from_literal("", 0);
+            return sinter_bytes_new(0);
         }
-        sinter_string r = sinter_string_from_buf(buf, n > 0 ? n : 0);
+        sinter_bytes r = sinter_bytes_from_data(buf, (size_t)(n > 0 ? n : 0));
         free(buf);
         return r;
     }
@@ -252,13 +244,7 @@ embed C {
             t->ssl_free(t->ssl);
         }
         if (t->ctx) t->ctx_free(t->ctx);
-        if (t->mod) {
-#ifndef _WIN32
-            dlclose(t->mod);
-#else
-            FreeLibrary((HMODULE)t->mod);
-#endif
-        }
+        if (t->mod) sinter_tls_unload(t->mod);
         free(t);
     }
 }
@@ -266,8 +252,8 @@ embed C {
 bind C fun sinter_tls_available(): i64
 bind C fun sinter_tls_last_error(): str
 bind C fun sinter_tls_wrap(fd: i64, host: str, verify: i64): ptr
-bind C fun sinter_tls_write(h: ptr, text: str): i64
-bind C fun sinter_tls_read(h: ptr, max: i64): str
+bind C fun sinter_tls_write(h: ptr, data: bytes): i64
+bind C fun sinter_tls_read(h: ptr, max: i64): bytes
 bind C fun sinter_tls_close(h: ptr): void
 
 /// True when a loadable libssl exposing the required symbols was found.
@@ -280,6 +266,6 @@ pub fun tlsLastError(): str => sinter_tls_last_error()
 /// TLS is unavailable or the handshake fails.
 pub fun tlsWrap(fd: i64, host: str, verify: bool): ptr => sinter_tls_wrap(fd, host, verify ? 1 : 0)
 
-pub fun tlsWrite(h: ptr, text: str): i64 => sinter_tls_write(h, text)
-pub fun tlsRead(h: ptr, max: i64): str => sinter_tls_read(h, max)
+pub fun tlsWrite(h: ptr, data: bytes): i64 => sinter_tls_write(h, data)
+pub fun tlsRead(h: ptr, max: i64): bytes => sinter_tls_read(h, max)
 pub fun tlsFree(h: ptr): void => sinter_tls_close(h)

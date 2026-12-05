@@ -1,0 +1,17 @@
+module stack_boundary
+import std
+
+class Big {
+    var data: i64[1023]
+}
+
+fun useBig(): i64 {
+    @stack val b = Big()
+    b.data[0] = 41
+    b.data[1022] = 1
+    ret b.data[0] + b.data[1022]
+}
+
+fun main(): void {
+    println(useBig())
+}

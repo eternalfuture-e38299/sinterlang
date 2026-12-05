@@ -56,6 +56,34 @@ fun astUsesAsync(ast: Ast, n: i64): bool {
     ret false
 }
 
+/// True when the program mentions the built-in `bytes` type or its `toBytes`
+/// converter.  The bytes runtime is only generated in that case so ordinary
+/// programs keep byte-identical runtime files.
+fun astUsesBytes(ast: Ast, n: i64): bool {
+    if ast.auxText(n) == "bytes" { ret true }
+    val bk = ast.kind(n)
+    if bk == NodeKind.IdentExpr && ast.text(n) == "bytes" { ret true }
+    if bk == NodeKind.Cast && ast.text(n) == "bytes" { ret true }
+    if ast.text(n) == "toBytes" { ret true }
+    var i: i64 = 0
+    while i < ast.size(n) {
+        if astUsesBytes(ast, ast.child(n, i)) { ret true }
+        i = i + 1
+    }
+    ret false
+}
+
+/// True when the program annotates a block or function with `@arena`.
+fun astUsesArena(ast: Ast, n: i64): bool {
+    if ast.hasAnnotation(n, "arena") { ret true }
+    var i: i64 = 0
+    while i < ast.size(n) {
+        if astUsesArena(ast, ast.child(n, i)) { ret true }
+        i = i + 1
+    }
+    ret false
+}
+
 fun printDiags(diags: Diagnostics): void {
     var i: i64 = 0
     while i < diags.size() {
@@ -106,6 +134,26 @@ fun importRel(name: str): str {
     ret out
 }
 
+/// True when `path` declares `module want`.  The layered-std fallback uses
+/// this to distinguish a historical flat module (`std.env`) from a layered
+/// module with the same short filename (`std.process.env`).
+fun declaresModule(path: str, want: str): bool {
+    val src = readText(path)
+    val lines = splitLines(src)
+    var li: i64 = 0
+    while li < lines.size() {
+        var line = lines.get(li)
+        while line.length() > 0 && (line.at(0) == 32 || line.at(0) == 9) { line = line.substring(1, line.length()) }
+        if line.startsWith("module ") {
+            var j: i64 = 7
+            while j < line.length() && line.at(j) != 32 && line.at(j) != 9 && line.at(j) != 13 { j = j + 1 }
+            ret line.substring(7, j) == want
+        }
+        li = li + 1
+    }
+    ret false
+}
+
 fun resolveImport(name: str, base: str, incs: List<str>): str {
     val rel = importRel(name)
     var cand = joinPath(base, rel + ".sinter")
@@ -116,7 +164,7 @@ fun resolveImport(name: str, base: str, incs: List<str>): str {
     cand = joinPath(base, rel + ".sinterlib")
     if std.file.exists(cand) { ret cand }
     cand = joinPath(base, rel)
-    if std.file.exists(cand) { ret cand }
+    if std.file.exists(cand) && !std.file.isDir(cand) { ret cand }
     var i: i64 = 0
     while i < incs.size() {
         cand = joinPath(incs.get(i), rel + ".sinter")
@@ -124,8 +172,45 @@ fun resolveImport(name: str, base: str, incs: List<str>): str {
         cand = joinPath(incs.get(i), rel + ".sinterlib")
         if std.file.exists(cand) { ret cand }
         cand = joinPath(incs.get(i), rel)
-        if std.file.exists(cand) { ret cand }
+        if std.file.exists(cand) && !std.file.isDir(cand) { ret cand }
         i = i + 1
+    }
+    // Layered std layout: logical module names stay stable (`std.string`)
+    // while the source lives in a layer directory (`std/text/string.sinter`).
+    // Searching the small fixed layer set preserves the historical module
+    // names, which keeps generated C and `.sinterlib` consumers byte-stable.
+    if rel.startsWith("std/") && rel.lastIndexOf("/") <= 3 {
+        val nm = rel.substring(4, rel.length())
+        val layers = List<str>()
+        layers.add("core"); layers.add("alloc"); layers.add("collections")
+        layers.add("iter"); layers.add("algo"); layers.add("text")
+        layers.add("fs"); layers.add("io"); layers.add("net")
+        layers.add("codec"); layers.add("archive"); layers.add("crypto")
+        layers.add("task"); layers.add("sync"); layers.add("async")
+        layers.add("process"); layers.add("sys"); layers.add("plat")
+        layers.add("ffi"); layers.add("libc"); layers.add("test")
+        layers.add("diag"); layers.add("dl"); layers.add("time")
+        layers.add("log")
+        var li: i64 = 0
+        while li < layers.size() {
+            val d = layers.get(li)
+            // `_compat` first: the legacy flat module (for example
+            // `std.hashmap`) keeps its historical API, while the layered
+            // module with the same short name is a different type.
+            cand = joinPath(base, "std/" + d + "/" + nm + "_compat.sinter")
+            if std.file.exists(cand) && declaresModule(cand, name) { ret cand }
+            cand = joinPath(base, "std/" + d + "/" + nm + ".sinter")
+            if std.file.exists(cand) && declaresModule(cand, name) { ret cand }
+            var ii: i64 = 0
+            while ii < incs.size() {
+                cand = joinPath(incs.get(ii), "std/" + d + "/" + nm + "_compat.sinter")
+                if std.file.exists(cand) && declaresModule(cand, name) { ret cand }
+                cand = joinPath(incs.get(ii), "std/" + d + "/" + nm + ".sinter")
+                if std.file.exists(cand) && declaresModule(cand, name) { ret cand }
+                ii = ii + 1
+            }
+            li = li + 1
+        }
     }
     ret ""
 }
@@ -572,6 +657,8 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
     writeTextIfChanged(joinPath(outDir, "sinterlibs.txt"), libList)
 
     val usesAsync = astUsesAsync(ast, root)
+    val usesBytes = astUsesBytes(ast, root)
+    val usesArena = astUsesArena(ast, root)
     val rtH = runtimeHeaderText()
     val rtPath = joinPath(outDir, "sinter_runtime.c")
     val rtHPath = joinPath(outDir, "sinter_runtime.h")
@@ -580,6 +667,14 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
     if usesAsync {
         writeTextIfChanged(joinPath(outDir, "sinter_async_runtime.h"), asyncRuntimeHeaderText())
         writeTextIfChanged(joinPath(outDir, "sinter_async_runtime.c"), asyncRuntimeHeaderText() + "\n" + asyncRuntimeSourceText())
+    }
+    if usesBytes {
+        writeTextIfChanged(joinPath(outDir, "sinter_bytes_runtime.h"), bytesRuntimeHeaderText())
+        writeTextIfChanged(joinPath(outDir, "sinter_bytes_runtime.c"), bytesRuntimeHeaderText() + "\n" + bytesRuntimeSourceText())
+    }
+    if usesArena {
+        writeTextIfChanged(joinPath(outDir, "sinter_arena_runtime.h"), arenaRuntimeHeaderText())
+        writeTextIfChanged(joinPath(outDir, "sinter_arena_runtime.c"), arenaRuntimeHeaderText() + "\n" + arenaRuntimeSourceText())
     }
 
     // Each module emits its own .c/.h pair.  There is no shared
@@ -596,9 +691,17 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
 
     srcs.add(rtPath)
     srcNames.add("sinter_runtime.c")
+    if usesBytes {
+        srcs.add(joinPath(outDir, "sinter_bytes_runtime.c"))
+        srcNames.add("sinter_bytes_runtime.c")
+    }
     if usesAsync {
         srcs.add(joinPath(outDir, "sinter_async_runtime.c"))
         srcNames.add("sinter_async_runtime.c")
+    }
+    if usesArena {
+        srcs.add(joinPath(outDir, "sinter_arena_runtime.c"))
+        srcNames.add("sinter_arena_runtime.c")
     }
     var mi: i64 = 0
     while mi < mods.size() {
@@ -610,6 +713,7 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
         val hDiags = Diagnostics()
         val hGen = CodeGen(ast, hDiags, optLevel)
         hGen.setAsyncSupport(usesAsync)
+        hGen.setArenaSupport(usesArena)
         val hBody = hGen.generateModuleHeader(root, mod)
         // The entry module is the package's public face: its exported
         // functions are what a `<package>.sinterlib` advertises.

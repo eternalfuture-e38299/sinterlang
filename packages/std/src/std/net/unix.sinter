@@ -79,56 +79,56 @@ embed C {
 #endif
     }
 
-    int64_t sinter_unix_send(int64_t fd, sinter_string text) {
+    int64_t sinter_unix_send(int64_t fd, sinter_bytes data) {
 #ifndef _WIN32
-        if (fd < 0 || text.len <= 0) return text.len <= 0 ? 0 : -1;
+        if (fd < 0 || data.len <= 0) return data.len <= 0 ? 0 : -1;
         int64_t done = 0;
-        while (done < text.len) {
-            ssize_t n = send((int)fd, text.data + done, (size_t)(text.len - done), 0);
+        while (done < (int64_t)data.len) {
+            ssize_t n = send((int)fd, data.data + done, (size_t)((int64_t)data.len - done), 0);
             if (n < 0) { if (errno == EINTR) continue; return -1; }
             if (n == 0) break;
             done += n;
         }
         return done;
 #else
-        (void)fd; (void)text; errno = ENOSYS; return -1;
+        (void)fd; (void)data; errno = ENOSYS; return -1;
 #endif
     }
 
-    sinter_string sinter_unix_recv(int64_t fd, int64_t max) {
+    sinter_bytes sinter_unix_recv(int64_t fd, int64_t max) {
 #ifndef _WIN32
-        if (fd < 0 || max <= 0) return sinter_string_from_literal("", 0);
-        char* buf = (char*)malloc((size_t)max);
-        if (!buf) return sinter_string_from_literal("", 0);
+        if (fd < 0 || max <= 0) return sinter_bytes_new(0);
+        uint8_t* buf = (uint8_t*)malloc((size_t)max);
+        if (!buf) return sinter_bytes_new(0);
         ssize_t n;
         do { n = recv((int)fd, buf, (size_t)max, 0); } while (n < 0 && errno == EINTR);
-        if (n < 0) { free(buf); return sinter_string_from_literal("", 0); }
-        sinter_string r = sinter_string_from_buf(buf, (int64_t)n);
+        if (n < 0) { free(buf); return sinter_bytes_new(0); }
+        sinter_bytes r = sinter_bytes_from_data(buf, (size_t)n);
         free(buf);
         return r;
 #else
-        (void)fd; (void)max; return sinter_string_from_literal("", 0);
+        (void)fd; (void)max; return sinter_bytes_new(0);
 #endif
     }
 
-    sinter_string sinter_unix_recv_all(int64_t fd) {
+    sinter_bytes sinter_unix_recv_all(int64_t fd) {
 #ifndef _WIN32
-        if (fd < 0) return sinter_string_from_literal("", 0);
+        if (fd < 0) return sinter_bytes_new(0);
         int64_t cap = 4096, n = 0;
-        char* buf = (char*)malloc((size_t)cap);
-        if (!buf) return sinter_string_from_literal("", 0);
+        uint8_t* buf = (uint8_t*)malloc((size_t)cap);
+        if (!buf) return sinter_bytes_new(0);
         for (;;) {
-            if (n == cap) { cap *= 2; char* np = (char*)realloc(buf, (size_t)cap); if (!np) break; buf = np; }
+            if (n == cap) { cap *= 2; uint8_t* np = (uint8_t*)realloc(buf, (size_t)cap); if (!np) break; buf = np; }
             ssize_t got = recv((int)fd, buf + n, (size_t)(cap - n), 0);
             if (got < 0) { if (errno == EINTR) continue; break; }
             if (got == 0) break;
             n += got;
         }
-        sinter_string r = sinter_string_from_buf(buf, n);
+        sinter_bytes r = sinter_bytes_from_data(buf, (size_t)n);
         free(buf);
         return r;
 #else
-        (void)fd; return sinter_string_from_literal("", 0);
+        (void)fd; return sinter_bytes_new(0);
 #endif
     }
 
@@ -156,9 +156,9 @@ embed C {
 bind C fun sinter_unix_listen(path: str, backlog: i64): i64
 bind C fun sinter_unix_connect(path: str): i64
 bind C fun sinter_unix_accept(server: i64): i64
-bind C fun sinter_unix_send(fd: i64, text: str): i64
-bind C fun sinter_unix_recv(fd: i64, max: i64): str
-bind C fun sinter_unix_recv_all(fd: i64): str
+bind C fun sinter_unix_send(fd: i64, data: bytes): i64
+bind C fun sinter_unix_recv(fd: i64, max: i64): bytes
+bind C fun sinter_unix_recv_all(fd: i64): bytes
 bind C fun sinter_unix_close(fd: i64): void
 bind C fun sinter_unix_unlink(path: str): i64
 
@@ -168,12 +168,12 @@ pub fun unixListen(path: str, backlog: i64): i64 => sinter_unix_listen(path, bac
 pub fun unixConnect(path: str): i64 => sinter_unix_connect(path)
 /// Accept one connection.
 pub fun unixAccept(server: i64): i64 => sinter_unix_accept(server)
-/// Write all text; returns bytes written or -1.
-pub fun unixSend(fd: i64, text: str): i64 => sinter_unix_send(fd, text)
-/// Read at most `max` bytes; "" on EOF/error.
-pub fun unixRecv(fd: i64, max: i64): str => sinter_unix_recv(fd, max)
+/// Write all bytes; returns bytes written or -1.
+pub fun unixSend(fd: i64, data: bytes): i64 => sinter_unix_send(fd, data)
+/// Read at most `max` bytes; empty on EOF/error.
+pub fun unixRecv(fd: i64, max: i64): bytes => sinter_unix_recv(fd, max)
 /// Read until EOF.
-pub fun unixRecvAll(fd: i64): str => sinter_unix_recv_all(fd)
+pub fun unixRecvAll(fd: i64): bytes => sinter_unix_recv_all(fd)
 pub fun unixClose(fd: i64): void => sinter_unix_close(fd)
 /// Remove a socket path. Returns false for missing paths too.
 pub fun unixUnlink(path: str): bool => sinter_unix_unlink(path) == 0

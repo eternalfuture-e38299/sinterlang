@@ -164,6 +164,9 @@ sh tool/build_release.sh
 | [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md) | 条件编译、注解、`defer`、`match`、f-string 等语法扩展 |
 | [`docs/SELFHOST.md`](docs/SELFHOST.md) | 自编译固定点、编译器分层与工具服务 |
 | [`docs/SELFHOST_PACKAGES.md`](docs/SELFHOST_PACKAGES.md) | `sinter.toml`、相对依赖、可移植 CMake、交叉构建与排错 |
+| [`docs/ANDROID.md`](docs/ANDROID.md) | Android/bionic 差异、NDK 构建、ABI/API、链接白名单与 J2 缺口 |
+| [`docs/PLATFORM.md`](docs/PLATFORM.md) | Linux/macOS/Windows/Android 能力矩阵 |
+| [`docs/STD.md`](docs/STD.md) | `packages/std` 每个子模块的三态清单与平台限制 |
 
 ### 与原初编译器的关系
 
@@ -341,6 +344,9 @@ See the “Release bundles for all platforms” section in
 | [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md) | conditional compilation, annotations, `defer`, `match`, f-strings |
 | [`docs/SELFHOST.md`](docs/SELFHOST.md) | self-compilation fixpoint, compiler layers and tool services |
 | [`docs/SELFHOST_PACKAGES.md`](docs/SELFHOST_PACKAGES.md) | `sinter.toml`, relative deps, portable CMake, cross builds, troubleshooting |
+| [`docs/ANDROID.md`](docs/ANDROID.md) | Android/bionic differences, NDK builds, ABIs/API, link whitelist, J2 gaps |
+| [`docs/PLATFORM.md`](docs/PLATFORM.md) | Linux/macOS/Windows/Android capability matrix |
+| [`docs/STD.md`](docs/STD.md) | per-submodule status and platform constraints for `packages/std` |
 
 ### Relationship to the original compiler
 

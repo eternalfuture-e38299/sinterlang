@@ -8,18 +8,18 @@ fun main(): void {
     println(sha256(""))
     println(sha1(""))
     println(hmacSha256("", ""))
-    val key = "0123456789abcdef0123456789abcdef"
-    val nonce = "0123456789ab"
-    val box = aeadEncrypt(key, nonce, "", "")
-    println(aeadDecrypt(key, nonce, "", box).length())
-    println(randomBytes(0).length())
+    val key = "0123456789abcdef0123456789abcdef".toBytes()
+    val nonce = "0123456789ab".toBytes()
+    val box = aeadEncrypt(key, nonce, bytes(0), bytes(0))
+    println(aeadDecrypt(key, nonce, bytes(0), box).len)
+    println(randomBytes(0).len)
     println(chaChaZero())
     try {
-        rsaSign("", "")
+        rsaSign("", bytes(0))
     } catch (e: str) {
-        println(e.startsWith("error[E_NOT_IMPLEMENTED]"))
+        println(e.startsWith("error[E_PKI]"))
     }
 }
 fun chaChaZero(): i64 {
-    ret poly1305("0123456789abcdef0123456789abcdef", "").length()
+    ret poly1305("0123456789abcdef0123456789abcdef".toBytes(), bytes(0)).len
 }

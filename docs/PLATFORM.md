@@ -1,0 +1,77 @@
+# Platform support matrix
+
+Legend: **yes** = implemented and exercised in this tree, **partial** = implemented
+with documented limits or a runtime capability check, **no** = not implemented
+(the API reports failure or is absent).
+
+Android means bionic via the NDK; see [ANDROID.md](ANDROID.md).
+
+| Capability / module | Linux | macOS | Windows | Android |
+|---|---|---|---|---|
+| Core language + codegen | yes | yes | yes | yes |
+| `std.platform` OS/arch helpers | yes | yes | yes | yes |
+| `std.plat.android` compile-time facts | n/a | n/a | n/a | yes |
+| Filesystem (`std.io.file`, `std.io.dir`, `std.file`) | yes | yes | partial | yes |
+| `std.fs.metadata` stat/chmod/chown/links | yes | yes | partial | partial |
+| `std.fs.walk` | yes | yes | yes | yes |
+| `std.fs.path` | yes | yes | partial | yes |
+| Process spawn (`std.process.exec`) | yes | yes | partial | partial |
+| Environment (`std.process.env`) | yes | yes | yes | yes |
+| Shell / `popen` | yes | yes | partial | partial |
+| Shared memory (`std.process.shm`) | yes | yes | no | yes |
+| Resource limits (`std.process.rlimit`) | yes | partial | no | partial |
+| Threads (`std.thread`, `std.task.*`) | yes | yes | yes | yes |
+| Mutex / RWLock / channel | yes | yes | yes | yes |
+| `std.sync.atomic` 64-bit | yes | yes | yes | yes |
+| CPS async (`async`/`await`) | yes | yes | partial | partial |
+| Process/thread clocks (`std.time.clock`) | yes | yes | yes | yes |
+| Timezone (`std.time.zone`) | yes | yes | partial | partial |
+| TCP/UDP (`std.net`) | yes | yes | yes | yes |
+| DNS (`std.net.dns`) | yes | yes | yes | yes |
+| Unix sockets (`std.net.unix`) | yes | yes | no | yes |
+| Readiness loop (`std.net.event`) | epoll | kqueue | no | epoll |
+| HTTP client/parser | yes | yes | yes | yes |
+| WebSocket | yes | yes | yes | yes |
+| TLS (`std.net.tls`) | partial (OpenSSL) | partial (OpenSSL) | partial | no (no system OpenSSL) |
+| `std.sys.epoll` | yes | no | no | yes |
+| `std.sys.kqueue` | no | yes | no | no |
+| `std.sys.windows` | no | no | yes | no |
+| `std.sys.posix` | yes | yes | no | yes |
+| `std.sys.uring` | partial (kernel) | no | no | no (seccomp) |
+| TTY raw mode (`std.io.tty`) | yes | yes | partial | partial |
+| `poll(2)` set (`std.io.poll`) | yes | yes | partial | yes |
+| `mmap` (`std.io.mmap`) | yes | yes | partial | yes |
+| Advisory file locks (`std.io.lock`) | yes | yes | partial | yes |
+| Dynamic loading (`std.dl`) | yes | yes | yes | yes (libdl) |
+| SHA/MD5/ChaCha/AES/RNG | yes | yes | yes | yes |
+| PKI (`std.crypto.pki`, mbedTLS) | yes | yes | partial | partial (needs static mbedTLS) |
+| gzip/zlib/ZIP/TAR | yes | yes | yes | yes |
+| LZ4 / ZSTD | partial (static lib) | partial | partial | partial (static lib) |
+| POSIX regex / glob | yes | yes | no | yes |
+| ICU (`std.text.icu`) | no | no | no | no |
+| Locale (`std.text.locale`) | yes | yes | partial | partial (C locale only) |
+| Logger (`std.log`) | yes | yes | yes | partial (stderr, not liblog) |
+| Backtrace (`std.diag.backtrace`) | yes | yes | no | partial |
+| Sampling profiler (`std.diag.profiler`) | yes | yes | no | partial |
+| SIMD (`std.simd`, `@simd_require`) | x86/ARM | x86/ARM | x86/ARM | ARM NEON / x86 SSE2 |
+| `std.iter.parallel` | yes | yes | yes | yes |
+| `std.test.*` | yes | yes | yes | yes |
+
+## Build targets
+
+| Host | Output | Toolchain |
+|---|---|---|
+| Linux x86_64/aarch64/arm/x86 | ELF | system `cc` / `zig cc` |
+| macOS x86_64/aarch64 | Mach-O | system `clang` |
+| Windows x86_64/x86/aarch64 | PE/COFF | MinGW / `zig cc` |
+| Android arm64-v8a/armeabi-v7a/x86_64/x86 | PIE ELF for bionic | NDK clang via `tools/android/android.toolchain.cmake` |
+
+## Platform selection
+
+`std.platform.os()` / `arch()` and `std.plat.android.*` are resolved from
+`SINTER_TARGET` at compile time.  For native builds the values come from the C
+preprocessor.  `@cfg(target_os = ...)`, `@cfg(arch = ...)` and (Android only)
+`@cfg(target_api = ...)` prune code before code generation.
+
+Non-Android builds are unaffected by the Android support: the new module is only
+compiled when imported, and the link audit only runs for Android targets.

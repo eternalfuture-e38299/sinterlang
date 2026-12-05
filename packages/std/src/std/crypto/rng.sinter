@@ -51,12 +51,12 @@ embed C {
 #endif
     }
 
-    sinter_string sinter_rng_bytes(int64_t n) {
-        if (n <= 0) return sinter_string_from_literal("", 0);
+    sinter_bytes sinter_rng_bytes(int64_t n) {
+        if (n <= 0) return sinter_bytes_new(0);
         uint8_t* buf = (uint8_t*)malloc((size_t)n);
-        if (!buf) return sinter_string_from_literal("", 0);
-        if (sinter_rng_fill(buf, n) != n) { free(buf); return sinter_string_from_literal("", 0); }
-        sinter_string r = sinter_string_from_buf((const char*)buf, n);
+        if (!buf) return sinter_bytes_new(0);
+        if (sinter_rng_fill(buf, n) != n) { free(buf); return sinter_bytes_new(0); }
+        sinter_bytes r = sinter_bytes_from_data(buf, (size_t)n);
         free(buf);
         return r;
     }
@@ -85,17 +85,17 @@ embed C {
     }
 }
 
-bind C fun sinter_rng_bytes(n: i64): str
+bind C fun sinter_rng_bytes(n: i64): bytes
 bind C fun sinter_rng_u64(ok: *i64): i64
 bind C fun sinter_rng_below(bound: i64, ok: *i64): i64
 
 /// `n` cryptographically secure random bytes. Throws `E_CRYPTO_RNG` when the
 /// OS source is unavailable.
-pub fun randomBytes(n: i64): str {
+pub fun randomBytes(n: i64): bytes {
     if n < 0 { throw "error[E_CRYPTO_RNG]: negative length" }
-    if n == 0 { ret "" }
+    if n == 0 { ret bytes(0) }
     val out = sinter_rng_bytes(n)
-    if out.length() != n { throw "error[E_CRYPTO_RNG]: OS random source unavailable" }
+    if out.len != n { throw "error[E_CRYPTO_RNG]: OS random source unavailable" }
     ret out
 }
 
@@ -122,8 +122,8 @@ pub fun randomHex(n: i64): str {
     val digits = "0123456789abcdef"
     var out = ""
     var i: i64 = 0
-    while i < raw.length() {
-        val b = raw.at(i)
+    while i < raw.len {
+        val b = raw.data[i]
         out = out + digits.substring((b / 16) % 16, (b / 16) % 16 + 1)
         out = out + digits.substring(b % 16, b % 16 + 1)
         i = i + 1

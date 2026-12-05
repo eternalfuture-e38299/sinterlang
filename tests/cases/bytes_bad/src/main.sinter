@@ -1,0 +1,9 @@
+module bytes_bad
+
+import std
+
+fun main(): i32 {
+    val b = "data".toBytes()
+    println(b.toString("utf-16"))
+    ret 0
+}

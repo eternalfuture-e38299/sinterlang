@@ -1,0 +1,19 @@
+module tailcall
+import std
+
+@tailcall
+fun sumTo(n: i64, acc: i64): i64 {
+    if n == 0 { ret acc }
+    ret sumTo(n - 1, acc + n)
+}
+
+@tailcall
+fun countDown(n: i64): i64 {
+    if n <= 0 { ret 0 }
+    ret countDown(n - 1)
+}
+
+fun main(): void {
+    println(sumTo(1000000, 0))
+    println(countDown(1000000))
+}

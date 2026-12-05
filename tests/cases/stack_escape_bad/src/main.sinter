@@ -1,0 +1,16 @@
+module stack_escape_bad
+import std
+
+class Box {
+    var v: i64
+    Box(x: i64) { self.v = x }
+}
+
+fun leak(): Box {
+    @stack val b = Box(1)
+    ret b
+}
+
+fun main(): void {
+    println(1)
+}

@@ -16,6 +16,28 @@ import std.crypto.rng
 import std.net
 import std.net.http
 
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+    /* Adapt the builtin `bytes` value to std.binary's legacy ByteArray. */
+    uint8_t* sinter_ws_dup_bytes(sinter_bytes b) {
+        if (b.len == 0) return NULL;
+        uint8_t* p = (uint8_t*)malloc((size_t)b.len);
+        if (!p) return NULL;
+        memcpy(p, b.data, (size_t)b.len);
+        return p;
+    }
+}
+
+bind C fun sinter_ws_dup_bytes(b: bytes): *u8
+
+fun wsBase64(b: bytes): str {
+    val n = b.len
+    ret base64Encode(ByteArray(sinter_ws_dup_bytes(b), n, true))
+}
+
 /// Fixed handshake GUID from RFC 6455.
 pub fun wsGuid(): str => "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -27,7 +49,7 @@ pub const OP_PING: i64 = 9
 pub const OP_PONG: i64 = 10
 
 /// Compute the `Sec-WebSocket-Accept` value for a client key.
-pub fun wsAcceptKey(key: str): str => base64Encode(bytesOf(sha1Raw(key + wsGuid())))
+pub fun wsAcceptKey(key: str): str => wsBase64(sha1Raw((key + wsGuid()).toBytes()))
 
 /// Build a client handshake request. `key` must be 16 random bytes encoded as
 /// Base64, as produced by `wsNewKey`.
@@ -42,7 +64,7 @@ pub fun wsHandshakeRequest(host: str, path: str, key: str): str {
 }
 
 /// Generate a fresh 16-byte Base64 handshake key.
-pub fun wsNewKey(): str => base64Encode(bytesOf(randomBytes(16)))
+pub fun wsNewKey(): str => wsBase64(randomBytes(16))
 
 /// Check a server handshake response. Returns false unless the status is 101
 /// and `Sec-WebSocket-Accept` matches `key`.
@@ -176,10 +198,10 @@ pub fun wsEncode(opcode: i64, payload: str, fin: bool, mask: bool): str {
     }
     if mask {
         val key = randomBytes(4)
-        val m0 = key.at(0)
-        val m1 = key.at(1)
-        val m2 = key.at(2)
-        val m3 = key.at(3)
+        val m0 = key.data[0]
+        val m1 = key.data[1]
+        val m2 = key.data[2]
+        val m3 = key.data[3]
         sb.appendByte((m0 % 256) as u8)
         sb.appendByte((m1 % 256) as u8)
         sb.appendByte((m2 % 256) as u8)

@@ -16,6 +16,6 @@ fun main(): void {
     println(mr.kind())
     val cr = CborReader("")
     println(cr.readArrayHeader())
-    val pr = ProtobufReader("")
+    val pr = ProtobufReader(bytes(0))
     println(pr.nextField())
 }

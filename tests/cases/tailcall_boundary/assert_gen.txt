@@ -1,0 +1,3 @@
+==7|sh_tailcall_boundary_steps(
+==3|sh_tailcall_boundary_walk(
+>=1|__sinter_tail_entry_

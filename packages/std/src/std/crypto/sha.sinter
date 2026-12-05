@@ -159,15 +159,15 @@ embed C {
     sinter_string sinter_sha1_hex(sinter_string s) {
         return sinter_sha_hex((const uint8_t*)s.data, s.len, 1);
     }
-    sinter_string sinter_sha256_raw(sinter_string s) {
+    sinter_bytes sinter_sha256_raw(sinter_bytes s) {
         uint8_t out[32];
-        sinter_sha256((const uint8_t*)s.data, s.len, out);
-        return sinter_string_from_buf((const char*)out, 32);
+        sinter_sha256(s.data, (int64_t)s.len, out);
+        return sinter_bytes_from_data(out, 32);
     }
-    sinter_string sinter_sha1_raw(sinter_string s) {
+    sinter_bytes sinter_sha1_raw(sinter_bytes s) {
         uint8_t out[20];
-        sinter_sha1((const uint8_t*)s.data, s.len, out);
-        return sinter_string_from_buf((const char*)out, 20);
+        sinter_sha1(s.data, (int64_t)s.len, out);
+        return sinter_bytes_from_data(out, 20);
     }
     sinter_string sinter_hmac_sha256_hex(sinter_string key, sinter_string msg) {
         uint8_t out[32];
@@ -178,38 +178,38 @@ embed C {
         hex[64] = '\0';
         return sinter_string_from_buf(hex, 64);
     }
-    sinter_string sinter_hmac_sha256_raw(sinter_string key, sinter_string msg) {
+    sinter_bytes sinter_hmac_sha256_raw(sinter_bytes key, sinter_bytes msg) {
         uint8_t out[32];
-        sinter_hmac_sha256((const uint8_t*)key.data, key.len, (const uint8_t*)msg.data, msg.len, out);
-        return sinter_string_from_buf((const char*)out, 32);
+        sinter_hmac_sha256(key.data, (int64_t)key.len, msg.data, (int64_t)msg.len, out);
+        return sinter_bytes_from_data(out, 32);
     }
-    int64_t sinter_crypto_const_eq(sinter_string a, sinter_string b) {
+    int64_t sinter_crypto_const_eq(sinter_bytes a, sinter_bytes b) {
         if (a.len != b.len) return 0;
         unsigned char d = 0;
-        for (int64_t i = 0; i < a.len; ++i) d |= (unsigned char)(a.data[i] ^ b.data[i]);
+        for (size_t i = 0; i < a.len; ++i) d |= (unsigned char)(a.data[i] ^ b.data[i]);
         return d == 0 ? 1 : 0;
     }
 }
 
 bind C fun sinter_sha256_hex(s: str): str
 bind C fun sinter_sha1_hex(s: str): str
-bind C fun sinter_sha256_raw(s: str): str
-bind C fun sinter_sha1_raw(s: str): str
+bind C fun sinter_sha256_raw(s: bytes): bytes
+bind C fun sinter_sha1_raw(s: bytes): bytes
 bind C fun sinter_hmac_sha256_hex(key: str, msg: str): str
-bind C fun sinter_hmac_sha256_raw(key: str, msg: str): str
-bind C fun sinter_crypto_const_eq(a: str, b: str): i64
+bind C fun sinter_hmac_sha256_raw(key: bytes, msg: bytes): bytes
+bind C fun sinter_crypto_const_eq(a: bytes, b: bytes): i64
 
 /// SHA-256 as lowercase hex.
 pub fun sha256(text: str): str => sinter_sha256_hex(text)
 /// SHA-256 as 32 raw bytes.
-pub fun sha256Raw(text: str): str => sinter_sha256_raw(text)
+pub fun sha256Raw(data: bytes): bytes => sinter_sha256_raw(data)
 /// SHA-1 as lowercase hex (protocol compatibility only).
 pub fun sha1(text: str): str => sinter_sha1_hex(text)
 /// SHA-1 as 20 raw bytes.
-pub fun sha1Raw(text: str): str => sinter_sha1_raw(text)
+pub fun sha1Raw(data: bytes): bytes => sinter_sha1_raw(data)
 /// HMAC-SHA256 as lowercase hex.
 pub fun hmacSha256(key: str, text: str): str => sinter_hmac_sha256_hex(key, text)
 /// HMAC-SHA256 as 32 raw bytes.
-pub fun hmacSha256Raw(key: str, text: str): str => sinter_hmac_sha256_raw(key, text)
+pub fun hmacSha256Raw(key: bytes, text: bytes): bytes => sinter_hmac_sha256_raw(key, text)
 /// Constant-time equality (no early exit).
-pub fun constantTimeEquals(a: str, b: str): bool => sinter_crypto_const_eq(a, b) != 0
+pub fun constantTimeEquals(a: bytes, b: bytes): bool => sinter_crypto_const_eq(a, b) != 0

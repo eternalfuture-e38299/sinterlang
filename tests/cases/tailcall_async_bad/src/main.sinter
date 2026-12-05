@@ -1,0 +1,12 @@
+module tailcall_async_bad
+import std
+
+@tailcall
+async fun loop(n: i64): i64 {
+    if n <= 0 { ret 0 }
+    ret loop(n - 1)
+}
+
+fun main(): void {
+    println(1)
+}

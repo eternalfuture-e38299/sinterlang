@@ -2,3 +2,8 @@ sum=7
 lum=255
 hello, world
 cap=8
+blen=4
+b0=1
+echo=4
+slice=2
+s0=2

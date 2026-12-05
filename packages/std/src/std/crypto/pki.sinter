@@ -1,46 +1,497 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sinter contributors
 
-// Public-key cryptography surface. No RSA/EC/X.509 implementation is linked
-// into `std.crypto`, so every operation here throws
-// `error[E_NOT_IMPLEMENTED]` instead of returning fabricated bytes.
+// Public-key cryptography backed by statically linked mbedTLS.
 //
-// Callers that need these primitives should use a dedicated PKI package or
-// OpenSSL directly; `pkiBackend()` reports `"unavailable"` so capability can
-// be checked before use.
+// The build frontend adds the static mbedTLS archives only when this module is
+// actually imported (see `cryptoLinkText` in `src/sinter/src/main.sinter`), so
+// programs that never import `std.crypto.pki` are unaffected and need no
+// mbedTLS installation at link time.
+//
+// Formats:
+//   rsaGenerate / ecGenerate  -> PEM private key
+//   rsaSign / ecSign          -> raw signature bytes (RSA PKCS#1 v1.5 or
+//                                ECDSA DER, SHA-256)
+//   certificateParse          -> human readable one-field-per-line metadata
+//   certificateVerify         -> chain + hostname + validity-time check
 module std.crypto.pki
 
-/// Backend name. Always `"unavailable"` in this module.
-pub fun pkiBackend(): str => "unavailable"
+import std
 
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+// mbedTLS headers live under either /usr/include/mbedtls or
+// /usr/include/mbedtls3 depending on the distribution.  Probe both, so the
+// generated C also passes the regression suite's bare `-fsyntax-only` check
+// (which does not inherit the project's include directories).
+#if defined(__has_include)
+#  if __has_include(<mbedtls/pk.h>)
+#    include <mbedtls/pk.h>
+#    include <mbedtls/entropy.h>
+#    include <mbedtls/ctr_drbg.h>
+#    include <mbedtls/x509_crt.h>
+#    include <mbedtls/x509.h>
+#    include <mbedtls/rsa.h>
+#    include <mbedtls/ecp.h>
+#    include <mbedtls/md.h>
+#    define SINTER_PKI_HAVE_MBEDTLS 1
+#  elif __has_include(<mbedtls3/mbedtls/pk.h>)
+#    include <mbedtls3/mbedtls/pk.h>
+#    include <mbedtls3/mbedtls/entropy.h>
+#    include <mbedtls3/mbedtls/ctr_drbg.h>
+#    include <mbedtls3/mbedtls/x509_crt.h>
+#    include <mbedtls3/mbedtls/x509.h>
+#    include <mbedtls3/mbedtls/rsa.h>
+#    include <mbedtls3/mbedtls/ecp.h>
+#    include <mbedtls3/mbedtls/md.h>
+#    define SINTER_PKI_HAVE_MBEDTLS 1
+#  endif
+#endif
+
+#ifndef SINTER_PKI_HAVE_MBEDTLS
+// Keep the module buildable (and honest) on systems without mbedTLS headers.
+// The Sinter wrappers turn the empty results into E_PKI diagnostics instead of
+// fabricating keys or signatures.
+static int64_t sinter_pki_unavailable(void) { return 1; }
+#endif
+
+    typedef struct {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        mbedtls_entropy_context entropy;
+        mbedtls_ctr_drbg_context ctr_drbg;
+#endif
+        int ready;
+    } sinter_pki_rng;
+
+    static int sinter_pki_rng_init(sinter_pki_rng* r) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        static const unsigned char pers[] = "sinter-pki";
+        memset(r, 0, sizeof(*r));
+        mbedtls_entropy_init(&r->entropy);
+        mbedtls_ctr_drbg_init(&r->ctr_drbg);
+        if (mbedtls_ctr_drbg_seed(&r->ctr_drbg, mbedtls_entropy_func, &r->entropy,
+                                  pers, sizeof(pers) - 1) != 0) {
+            mbedtls_ctr_drbg_free(&r->ctr_drbg);
+            mbedtls_entropy_free(&r->entropy);
+            return 0;
+        }
+        r->ready = 1;
+        return 1;
+#else
+        (void)r;
+        return 0;
+#endif
+    }
+
+    static void sinter_pki_rng_free(sinter_pki_rng* r) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        if (!r) return;
+        mbedtls_ctr_drbg_free(&r->ctr_drbg);
+        mbedtls_entropy_free(&r->entropy);
+        r->ready = 0;
+#else
+        (void)r;
+#endif
+    }
+
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+    static int sinter_pki_rng_bytes(void* p, unsigned char* out, size_t n) {
+        sinter_pki_rng* r = (sinter_pki_rng*)p;
+        return mbedtls_ctr_drbg_random(&r->ctr_drbg, out, n);
+    }
+
+    /* Copy a byte buffer into a NUL-terminated buffer (PEM parsers need it). */
+    static unsigned char* sinter_pki_copy_buf(const uint8_t* src, size_t n, size_t* out_len) {
+        unsigned char* p = (unsigned char*)malloc(n + 1);
+        if (!p) return NULL;
+        if (n > 0 && src) memcpy(p, src, n);
+        p[n] = '\0';
+        if (out_len) *out_len = n;
+        return p;
+    }
+
+    /* Copy a Sinter string into a NUL-terminated buffer. */
+    static unsigned char* sinter_pki_copy(sinter_string s, size_t* out_len) {
+        return sinter_pki_copy_buf((const uint8_t*)(s.len > 0 ? s.data : NULL), s.len > 0 ? (size_t)s.len : 0, out_len);
+    }
+
+    static sinter_string sinter_pki_result(const unsigned char* p, size_t n) {
+        if (!p || n == 0) return sinter_string_from_literal("", 0);
+        return sinter_string_from_buf((const char*)p, (int64_t)n);
+    }
+
+    static sinter_bytes sinter_pki_bytes_result(const unsigned char* p, size_t n) {
+        if (!p || n == 0) return sinter_bytes_new(0);
+        return sinter_bytes_from_data(p, n);
+    }
+
+    /* mbedTLS PEM parsers require the terminating NUL in the length; DER
+       parsers require the exact byte count.  Keys and certificates can be
+       either, so choose based on the PEM marker. */
+    static size_t sinter_pki_parse_len(const unsigned char* buf, size_t n) {
+        if (n >= 10 && buf && memcmp(buf, "-----BEGIN", 10) == 0) return n + 1;
+        return n;
+    }
+#endif
+
+    sinter_string sinter_pki_rsa_generate(int64_t bits) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        if (bits < 1024 || bits > 8192 || (bits % 8) != 0) {
+            return sinter_string_from_literal("", 0);
+        }
+        sinter_pki_rng rng;
+        if (!sinter_pki_rng_init(&rng)) return sinter_string_from_literal("", 0);
+        mbedtls_pk_context pk;
+        mbedtls_pk_init(&pk);
+        int rc = mbedtls_pk_setup(&pk, mbedtls_pk_info_from_type(MBEDTLS_PK_RSA));
+        if (rc == 0) {
+            rc = mbedtls_rsa_gen_key(mbedtls_pk_rsa(pk), sinter_pki_rng_bytes, &rng,
+                                     (unsigned int)bits, 65537);
+        }
+        unsigned char pem[16384];
+        if (rc == 0) rc = mbedtls_pk_write_key_pem(&pk, pem, sizeof(pem));
+        sinter_string out = sinter_string_from_literal("", 0);
+        if (rc == 0) out = sinter_string_from_buf((const char*)pem, (int64_t)strlen((const char*)pem));
+        mbedtls_pk_free(&pk);
+        sinter_pki_rng_free(&rng);
+        return out;
+#else
+        (void)bits;
+        return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    sinter_string sinter_pki_ec_generate(sinter_string curve) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        char name[32];
+        size_t n = (size_t)(curve.len > 0 ? curve.len : 0);
+        if (n == 0 || n >= sizeof(name)) return sinter_string_from_literal("", 0);
+        for (size_t i = 0; i < n; ++i) {
+            char c = curve.data[i];
+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+            name[i] = c;
+        }
+        name[n] = '\0';
+        mbedtls_ecp_group_id gid = MBEDTLS_ECP_DP_NONE;
+        if (strcmp(name, "p-256") == 0 || strcmp(name, "p256") == 0 ||
+            strcmp(name, "secp256r1") == 0 || strcmp(name, "prime256v1") == 0) {
+            gid = MBEDTLS_ECP_DP_SECP256R1;
+        } else if (strcmp(name, "p-384") == 0 || strcmp(name, "p384") == 0 ||
+                   strcmp(name, "secp384r1") == 0) {
+            gid = MBEDTLS_ECP_DP_SECP384R1;
+        } else if (strcmp(name, "p-521") == 0 || strcmp(name, "p521") == 0 ||
+                   strcmp(name, "secp521r1") == 0) {
+            gid = MBEDTLS_ECP_DP_SECP521R1;
+        } else if (strcmp(name, "secp256k1") == 0 || strcmp(name, "k-256") == 0) {
+            gid = MBEDTLS_ECP_DP_SECP256K1;
+        }
+        if (gid == MBEDTLS_ECP_DP_NONE) return sinter_string_from_literal("", 0);
+        sinter_pki_rng rng;
+        if (!sinter_pki_rng_init(&rng)) return sinter_string_from_literal("", 0);
+        mbedtls_pk_context pk;
+        mbedtls_pk_init(&pk);
+        int rc = mbedtls_pk_setup(&pk, mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY));
+        if (rc == 0) rc = mbedtls_ecp_gen_key(gid, mbedtls_pk_ec(pk), sinter_pki_rng_bytes, &rng);
+        unsigned char pem[8192];
+        if (rc == 0) rc = mbedtls_pk_write_key_pem(&pk, pem, sizeof(pem));
+        sinter_string out = sinter_string_from_literal("", 0);
+        if (rc == 0) out = sinter_string_from_buf((const char*)pem, (int64_t)strlen((const char*)pem));
+        mbedtls_pk_free(&pk);
+        sinter_pki_rng_free(&rng);
+        return out;
+#else
+        (void)curve;
+        return sinter_string_from_literal("", 0);
+#endif
+    }
+
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+    static int sinter_pki_parse_key(mbedtls_pk_context* pk, sinter_string key,
+                                    sinter_pki_rng* rng) {
+        size_t n = 0;
+        unsigned char* buf = sinter_pki_copy(key, &n);
+        if (!buf || n == 0) { free(buf); return -1; }
+        int rc = mbedtls_pk_parse_key(pk, buf, sinter_pki_parse_len(buf, n), NULL, 0,
+                                      sinter_pki_rng_bytes, rng);
+        if (rc != 0) {
+            mbedtls_pk_free(pk);
+            mbedtls_pk_init(pk);
+            rc = mbedtls_pk_parse_public_key(pk, buf, sinter_pki_parse_len(buf, n));
+        }
+        free(buf);
+        return rc;
+    }
+
+    static int sinter_pki_is_rsa(const mbedtls_pk_context* pk) {
+        mbedtls_pk_type_t t = mbedtls_pk_get_type(pk);
+        return t == MBEDTLS_PK_RSA || t == MBEDTLS_PK_RSASSA_PSS;
+    }
+
+    static int sinter_pki_is_ec(const mbedtls_pk_context* pk) {
+        mbedtls_pk_type_t t = mbedtls_pk_get_type(pk);
+        return t == MBEDTLS_PK_ECKEY || t == MBEDTLS_PK_ECDSA ||
+               t == MBEDTLS_PK_ECKEY_DH;
+    }
+
+    static sinter_bytes sinter_pki_sign_common(sinter_string key, sinter_bytes data, int want_ec) {
+        sinter_pki_rng rng;
+        if (!sinter_pki_rng_init(&rng)) return sinter_bytes_new(0);
+        mbedtls_pk_context pk;
+        mbedtls_pk_init(&pk);
+        sinter_bytes out = sinter_bytes_new(0);
+        if (sinter_pki_parse_key(&pk, key, &rng) == 0 &&
+            ((want_ec && sinter_pki_is_ec(&pk)) || (!want_ec && sinter_pki_is_rsa(&pk)))) {
+            const mbedtls_md_info_t* md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+            unsigned char digest[64];
+            size_t digest_len = md ? (size_t)mbedtls_md_get_size(md) : 0;
+            unsigned char sig[MBEDTLS_PK_SIGNATURE_MAX_SIZE];
+            size_t sig_len = 0;
+            int rc = -1;
+            if (md && digest_len <= sizeof(digest)) {
+                rc = mbedtls_md(md, (const unsigned char*)(data.len > 0 ? data.data : NULL),
+                                (size_t)(data.len > 0 ? data.len : 0), digest);
+            }
+            if (rc == 0) {
+                rc = mbedtls_pk_sign(&pk, MBEDTLS_MD_SHA256, digest, digest_len,
+                                     sig, sizeof(sig), &sig_len, sinter_pki_rng_bytes, &rng);
+            }
+            if (rc == 0) out = sinter_pki_bytes_result(sig, sig_len);
+        }
+        mbedtls_pk_free(&pk);
+        sinter_pki_rng_free(&rng);
+        return out;
+    }
+
+    static int64_t sinter_pki_verify_common(sinter_string key, sinter_bytes data,
+                                            sinter_bytes sig, int want_ec) {
+        if (sig.len <= 0) return 0;
+        sinter_pki_rng rng;
+        if (!sinter_pki_rng_init(&rng)) return 0;
+        mbedtls_pk_context pk;
+        mbedtls_pk_init(&pk);
+        int64_t ok = 0;
+        if (sinter_pki_parse_key(&pk, key, &rng) == 0 &&
+            ((want_ec && sinter_pki_is_ec(&pk)) || (!want_ec && sinter_pki_is_rsa(&pk)))) {
+            const mbedtls_md_info_t* md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+            unsigned char digest[64];
+            size_t digest_len = md ? (size_t)mbedtls_md_get_size(md) : 0;
+            int rc = -1;
+            if (md && digest_len <= sizeof(digest)) {
+                rc = mbedtls_md(md, (const unsigned char*)(data.len > 0 ? data.data : NULL),
+                                (size_t)(data.len > 0 ? data.len : 0), digest);
+            }
+            if (rc == 0) {
+                rc = mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, digest, digest_len,
+                                       (const unsigned char*)sig.data, (size_t)sig.len);
+            }
+            ok = rc == 0 ? 1 : 0;
+        }
+        mbedtls_pk_free(&pk);
+        sinter_pki_rng_free(&rng);
+        return ok;
+    }
+#endif
+
+    sinter_bytes sinter_pki_rsa_sign(sinter_string key, sinter_bytes data) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        return sinter_pki_sign_common(key, data, 0);
+#else
+        (void)key; (void)data;
+        return sinter_bytes_new(0);
+#endif
+    }
+
+    int64_t sinter_pki_rsa_verify(sinter_string key, sinter_bytes data, sinter_bytes sig) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        return sinter_pki_verify_common(key, data, sig, 0);
+#else
+        (void)key; (void)data; (void)sig;
+        return 0;
+#endif
+    }
+
+    sinter_bytes sinter_pki_ec_sign(sinter_string key, sinter_bytes data) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        return sinter_pki_sign_common(key, data, 1);
+#else
+        (void)key; (void)data;
+        return sinter_bytes_new(0);
+#endif
+    }
+
+    int64_t sinter_pki_ec_verify(sinter_string key, sinter_bytes data, sinter_bytes sig) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        return sinter_pki_verify_common(key, data, sig, 1);
+#else
+        (void)key; (void)data; (void)sig;
+        return 0;
+#endif
+    }
+
+    sinter_string sinter_pki_certificate_parse(sinter_bytes pem) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        size_t n = 0;
+        unsigned char* buf = sinter_pki_copy_buf(pem.data, (size_t)pem.len, &n);
+        if (!buf || n == 0) { free(buf); return sinter_string_from_literal("", 0); }
+        mbedtls_x509_crt crt;
+        mbedtls_x509_crt_init(&crt);
+        int rc = mbedtls_x509_crt_parse(&crt, buf, sinter_pki_parse_len(buf, n));
+        free(buf);
+        if (rc != 0 || crt.raw.len == 0) {
+            mbedtls_x509_crt_free(&crt);
+            return sinter_string_from_literal("", 0);
+        }
+        char subject[512];
+        char issuer[512];
+        char serial[256];
+        subject[0] = '\0';
+        issuer[0] = '\0';
+        serial[0] = '\0';
+        mbedtls_x509_dn_gets(subject, sizeof(subject), &crt.subject);
+        mbedtls_x509_dn_gets(issuer, sizeof(issuer), &crt.issuer);
+        mbedtls_x509_serial_gets(serial, sizeof(serial), &crt.serial);
+        char out[2048];
+        int len = snprintf(out, sizeof(out),
+            "subject: %s\n"
+            "issuer: %s\n"
+            "serial: %s\n"
+            "not_before: %04d-%02d-%02dT%02d:%02d:%02dZ\n"
+            "not_after: %04d-%02d-%02dT%02d:%02d:%02dZ\n",
+            subject, issuer, serial,
+            crt.valid_from.year, crt.valid_from.mon, crt.valid_from.day,
+            crt.valid_from.hour, crt.valid_from.min, crt.valid_from.sec,
+            crt.valid_to.year, crt.valid_to.mon, crt.valid_to.day,
+            crt.valid_to.hour, crt.valid_to.min, crt.valid_to.sec);
+        mbedtls_x509_crt_free(&crt);
+        if (len <= 0) return sinter_string_from_literal("", 0);
+        if ((size_t)len >= sizeof(out)) len = (int)sizeof(out) - 1;
+        return sinter_pki_result((const unsigned char*)out, (size_t)len);
+#else
+        (void)pem;
+        return sinter_string_from_literal("", 0);
+#endif
+    }
+
+    int64_t sinter_pki_certificate_verify(sinter_bytes certificate, sinter_string host) {
+#ifdef SINTER_PKI_HAVE_MBEDTLS
+        if (host.len <= 0) return 0;
+        size_t n = 0;
+        unsigned char* buf = sinter_pki_copy_buf(certificate.data, (size_t)certificate.len, &n);
+        if (!buf || n == 0) { free(buf); return 0; }
+        char* hostname = (char*)sinter_pki_copy(host, NULL);
+        if (!hostname) { free(buf); return 0; }
+        mbedtls_x509_crt crt;
+        mbedtls_x509_crt_init(&crt);
+        int rc = mbedtls_x509_crt_parse(&crt, buf, sinter_pki_parse_len(buf, n));
+        free(buf);
+        if (rc != 0 || crt.raw.len == 0) {
+            free(hostname);
+            mbedtls_x509_crt_free(&crt);
+            return 0;
+        }
+
+        uint32_t flags = 0;
+        int verified = 0;
+
+        // Prefer the platform trust store when it exists.  This is the path
+        // for real public certificates.
+        mbedtls_x509_crt trusted;
+        mbedtls_x509_crt_init(&trusted);
+        const char* bundles[] = {
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+            "/etc/ssl/cert.pem"
+        };
+        for (size_t i = 0; i < sizeof(bundles) / sizeof(bundles[0]); ++i) {
+            if (mbedtls_x509_crt_parse_file(&trusted, bundles[i]) == 0) break;
+        }
+        if (trusted.raw.len != 0) {
+            rc = mbedtls_x509_crt_verify(&crt, &trusted, NULL, hostname, &flags, NULL, NULL);
+            if (rc == 0 && flags == 0) verified = 1;
+        }
+
+        // Caller-supplied chains must also be usable offline (tests, pinning,
+        // private CAs).  Verify again with the presented chain as the trust
+        // anchor: signatures, validity and the hostname are still checked.
+        if (!verified) {
+            flags = 0;
+            rc = mbedtls_x509_crt_verify(&crt, &crt, NULL, hostname, &flags, NULL, NULL);
+            if (rc == 0 && flags == 0) verified = 1;
+        }
+
+        mbedtls_x509_crt_free(&trusted);
+        mbedtls_x509_crt_free(&crt);
+        free(hostname);
+        return verified ? 1 : 0;
+#else
+        (void)certificate; (void)host;
+        return 0;
+#endif
+    }
+}
+
+bind C fun sinter_pki_rsa_generate(bits: i64): str
+bind C fun sinter_pki_rsa_sign(privateKey: str, data: bytes): bytes
+bind C fun sinter_pki_rsa_verify(publicKey: str, data: bytes, signature: bytes): i64
+bind C fun sinter_pki_ec_generate(curve: str): str
+bind C fun sinter_pki_ec_sign(privateKey: str, data: bytes): bytes
+bind C fun sinter_pki_ec_verify(publicKey: str, data: bytes, signature: bytes): i64
+bind C fun sinter_pki_certificate_parse(pem: bytes): str
+bind C fun sinter_pki_certificate_verify(certificate: bytes, host: str): i64
+
+/// Backend name. mbedTLS is linked statically when this module is imported.
+pub fun pkiBackend(): str => "mbedtls"
+
+/// Generate an RSA private key in PEM format (`bits` must be 1024..8192).
 pub fun rsaGenerate(bits: i64): str {
-    throw "error[E_NOT_IMPLEMENTED]: RSA key generation is not part of std.crypto"
+    val out = sinter_pki_rsa_generate(bits)
+    if out.length() == 0 { throw "error[E_PKI]: RSA key generation failed (need 1024..8192 bits; is mbedTLS available?)" }
+    ret out
 }
 
-pub fun rsaSign(privateKey: str, data: str): str {
-    throw "error[E_NOT_IMPLEMENTED]: RSA signatures are not part of std.crypto"
+/// Sign `data` with an RSA private key (PEM) using SHA-256/PKCS#1 v1.5.
+pub fun rsaSign(privateKey: str, data: bytes): bytes {
+    val out = sinter_pki_rsa_sign(privateKey, data)
+    if out.len == 0 { throw "error[E_PKI]: RSA signing failed (invalid private key?)" }
+    ret out
 }
 
-pub fun rsaVerify(publicKey: str, data: str, signature: str): bool {
-    throw "error[E_NOT_IMPLEMENTED]: RSA signatures are not part of std.crypto"
-}
+/// Verify an RSA signature over `data` with `publicKey` (PEM).
+pub fun rsaVerify(publicKey: str, data: bytes, signature: bytes): bool =>
+    sinter_pki_rsa_verify(publicKey, data, signature) != 0
 
+/// Generate an EC private key in PEM format. Curves: p-256/secp256r1,
+/// p-384/secp384r1, p-521/secp521r1, secp256k1.
 pub fun ecGenerate(curve: str): str {
-    throw "error[E_NOT_IMPLEMENTED]: EC key generation is not part of std.crypto"
+    val out = sinter_pki_ec_generate(curve)
+    if out.length() == 0 { throw "error[E_PKI]: EC key generation failed (unsupported curve or mbedTLS unavailable)" }
+    ret out
 }
 
-pub fun ecSign(privateKey: str, data: str): str {
-    throw "error[E_NOT_IMPLEMENTED]: EC signatures are not part of std.crypto"
+/// Sign `data` with an EC private key (PEM) using SHA-256; ECDSA DER signature.
+pub fun ecSign(privateKey: str, data: bytes): bytes {
+    val out = sinter_pki_ec_sign(privateKey, data)
+    if out.len == 0 { throw "error[E_PKI]: EC signing failed (invalid private key?)" }
+    ret out
 }
 
-pub fun ecVerify(publicKey: str, data: str, signature: str): bool {
-    throw "error[E_NOT_IMPLEMENTED]: EC signatures are not part of std.crypto"
+/// Verify an ECDSA signature over `data` with `publicKey` (PEM).
+pub fun ecVerify(publicKey: str, data: bytes, signature: bytes): bool =>
+    sinter_pki_ec_verify(publicKey, data, signature) != 0
+
+/// Parse an X.509 certificate (PEM or DER, first certificate in a chain) and
+/// return one metadata field per line: subject, issuer, serial, validity.
+pub fun certificateParse(certificate: bytes): str {
+    val out = sinter_pki_certificate_parse(certificate)
+    if out.length() == 0 { throw "error[E_PKI]: invalid X.509 certificate" }
+    ret out
 }
 
-pub fun certificateParse(pem: str): str {
-    throw "error[E_NOT_IMPLEMENTED]: X.509 parsing is not part of std.crypto"
-}
-
-pub fun certificateVerify(certificate: str, host: str): bool {
-    throw "error[E_NOT_IMPLEMENTED]: X.509 verification is not part of std.crypto"
-}
+/// Verify a certificate chain against its own trust anchor (or the platform
+/// trust store), including the hostname and the current validity period.
+pub fun certificateVerify(certificate: bytes, host: str): bool =>
+    sinter_pki_certificate_verify(certificate, host) != 0

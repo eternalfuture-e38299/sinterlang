@@ -59,21 +59,21 @@ embed C {
     int64_t sinter_io_mmap_size(void* h) { return h ? ((sinter_mmap*)h)->size : -1; }
     int64_t sinter_io_mmap_writable(void* h) { return h ? ((sinter_mmap*)h)->writable : 0; }
 
-    sinter_string sinter_io_mmap_read(void* h, int64_t offset, int64_t n) {
-        if (!h || offset < 0 || n <= 0) return sinter_string_from_literal("", 0);
+    sinter_bytes sinter_io_mmap_read(void* h, int64_t offset, int64_t n) {
+        if (!h || offset < 0 || n <= 0) return sinter_bytes_new(0);
         sinter_mmap* m = (sinter_mmap*)h;
-        if (offset >= m->size) return sinter_string_from_literal("", 0);
+        if (offset >= m->size) return sinter_bytes_new(0);
         if (offset + n > m->size) n = m->size - offset;
-        return sinter_string_from_buf((const char*)m->ptr + offset, n);
+        return sinter_bytes_from_data((const uint8_t*)m->ptr + offset, (size_t)n);
     }
 
-    int64_t sinter_io_mmap_write(void* h, int64_t offset, sinter_string text) {
+    int64_t sinter_io_mmap_write(void* h, int64_t offset, sinter_bytes data) {
         if (!h) return -1;
         sinter_mmap* m = (sinter_mmap*)h;
         if (!m->writable) { errno = EACCES; return -1; }
-        if (offset < 0 || offset + text.len > m->size) { errno = EINVAL; return -1; }
-        if (text.len > 0) memcpy((char*)m->ptr + offset, text.data, (size_t)text.len);
-        return text.len;
+        if (offset < 0 || offset + (int64_t)data.len > m->size) { errno = EINVAL; return -1; }
+        if (data.len > 0) memcpy((uint8_t*)m->ptr + offset, data.data, (size_t)data.len);
+        return (int64_t)data.len;
     }
 
     int64_t sinter_io_mmap_flush(void* h) {
@@ -100,8 +100,8 @@ embed C {
 bind C fun sinter_io_mmap_open(path: str, writable: i64): ptr
 bind C fun sinter_io_mmap_size(h: ptr): i64
 bind C fun sinter_io_mmap_writable(h: ptr): i64
-bind C fun sinter_io_mmap_read(h: ptr, offset: i64, n: i64): str
-bind C fun sinter_io_mmap_write(h: ptr, offset: i64, text: str): i64
+bind C fun sinter_io_mmap_read(h: ptr, offset: i64, n: i64): bytes
+bind C fun sinter_io_mmap_write(h: ptr, offset: i64, data: bytes): i64
 bind C fun sinter_io_mmap_flush(h: ptr): i64
 bind C fun sinter_io_mmap_close(h: ptr): void
 
@@ -123,8 +123,8 @@ pub class MappedFile {
     pub fun isOpen(): bool => self.handle != null
     pub fun size(): i64 => sinter_io_mmap_size(self.handle)
     pub fun isWritable(): bool => sinter_io_mmap_writable(self.handle) != 0
-    pub fun read(offset: i64, n: i64): str => sinter_io_mmap_read(self.handle, offset, n)
-    pub fun writeAt(offset: i64, text: str): i64 => sinter_io_mmap_write(self.handle, offset, text)
+    pub fun read(offset: i64, n: i64): bytes => sinter_io_mmap_read(self.handle, offset, n)
+    pub fun writeAt(offset: i64, data: bytes): i64 => sinter_io_mmap_write(self.handle, offset, data)
     pub fun flush(): bool => sinter_io_mmap_flush(self.handle) == 0
 
     pub fun close(): void {
@@ -133,10 +133,10 @@ pub class MappedFile {
     }
 }
 
-/// Map a whole file and return its text, or "" on failure.
-pub fun readMapped(path: str): str {
+/// Map a whole file and return its bytes, or an empty buffer on failure.
+pub fun readMapped(path: str): bytes {
     val m = MappedFile()
-    if !m.open(path, false) { ret "" }
+    if !m.open(path, false) { ret bytes(0) }
     val out = m.read(0, m.size())
     m.close()
     ret out

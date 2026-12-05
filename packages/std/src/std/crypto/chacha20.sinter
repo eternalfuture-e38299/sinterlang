@@ -49,10 +49,10 @@ embed C {
         for (int i = 0; i < 16; ++i) sinter_ch_store32(out + i*4, x[i] + st[i]);
     }
 
-    sinter_string sinter_chacha20_xor(sinter_string key, sinter_string nonce, int64_t counter, sinter_string data) {
-        if (key.len != 32 || nonce.len != 12 || data.len < 0) return sinter_string_from_literal("", 0);
+    sinter_bytes sinter_chacha20_xor(sinter_bytes key, sinter_bytes nonce, int64_t counter, sinter_bytes data) {
+        if (key.len != 32 || nonce.len != 12) return sinter_bytes_new(0);
         uint8_t* out = (uint8_t*)malloc((size_t)(data.len > 0 ? data.len : 1));
-        if (!out) return sinter_string_from_literal("", 0);
+        if (!out) return sinter_bytes_new(0);
         uint8_t block[64];
         int64_t i = 0;
         uint32_t ctr = (uint32_t)counter;
@@ -64,16 +64,16 @@ embed C {
             i += n;
             ctr++;
         }
-        sinter_string r = sinter_string_from_buf((const char*)out, data.len);
+        sinter_bytes r = sinter_bytes_from_data(out, data.len);
         free(out);
         return r;
     }
 
-    sinter_string sinter_chacha20_block(sinter_string key, sinter_string nonce, int64_t counter) {
-        if (key.len != 32 || nonce.len != 12) return sinter_string_from_literal("", 0);
+    sinter_bytes sinter_chacha20_block(sinter_bytes key, sinter_bytes nonce, int64_t counter) {
+        if (key.len != 32 || nonce.len != 12) return sinter_bytes_new(0);
         uint8_t out[64];
-        sinter_ch_block((const uint8_t*)key.data, (const uint8_t*)nonce.data, (uint32_t)counter, out);
-        return sinter_string_from_buf((const char*)out, 64);
+        sinter_ch_block(key.data, nonce.data, (uint32_t)counter, out);
+        return sinter_bytes_from_data(out, 64);
     }
 
     typedef struct {
@@ -157,25 +157,25 @@ embed C {
         sinter_ch_store32(tag+12, (uint32_t)f);
     }
 
-    sinter_string sinter_poly1305_mac(sinter_string key, sinter_string msg) {
-        if (key.len != 32) return sinter_string_from_literal("", 0);
+    sinter_bytes sinter_poly1305_mac(sinter_bytes key, sinter_bytes msg) {
+        if (key.len != 32) return sinter_bytes_new(0);
         sinter_poly1305 st;
-        sinter_poly1305_init(&st, (const uint8_t*)key.data);
+        sinter_poly1305_init(&st, key.data);
         int64_t i = 0;
-        while (msg.len - i >= 16) {
-            sinter_poly1305_blocks(&st, (const uint8_t*)msg.data + i, 16, 1u << 24);
+        while ((int64_t)msg.len - i >= 16) {
+            sinter_poly1305_blocks(&st, msg.data + i, 16, 1u << 24);
             i += 16;
         }
-        if (i < msg.len) {
+        if (i < (int64_t)msg.len) {
             uint8_t block[16];
             memset(block, 0, sizeof(block));
-            memcpy(block, msg.data + i, (size_t)(msg.len - i));
-            block[msg.len - i] = 1;
+            memcpy(block, msg.data + i, (size_t)((int64_t)msg.len - i));
+            block[(int64_t)msg.len - i] = 1;
             sinter_poly1305_blocks(&st, block, 16, 0);
         }
         uint8_t tag[16];
         sinter_poly1305_finish(&st, tag);
-        return sinter_string_from_buf((const char*)tag, 16);
+        return sinter_bytes_from_data(tag, 16);
     }
 
     static void sinter_aead_mac(const uint8_t* polykey, const uint8_t* aad, int64_t aad_len,
@@ -203,109 +203,109 @@ embed C {
         sinter_poly1305_finish(&st, tag);
     }
 
-    sinter_string sinter_aead_encrypt(sinter_string key, sinter_string nonce, sinter_string aad, sinter_string plaintext) {
-        if (key.len != 32 || nonce.len != 12) return sinter_string_from_literal("", 0);
+    sinter_bytes sinter_aead_encrypt(sinter_bytes key, sinter_bytes nonce, sinter_bytes aad, sinter_bytes plaintext) {
+        if (key.len != 32 || nonce.len != 12) return sinter_bytes_new(0);
         uint8_t block0[64];
-        sinter_ch_block((const uint8_t*)key.data, (const uint8_t*)nonce.data, 0, block0);
+        sinter_ch_block(key.data, nonce.data, 0, block0);
         uint8_t polykey[32];
         memcpy(polykey, block0, 32);
         uint8_t* ct = (uint8_t*)malloc((size_t)(plaintext.len > 0 ? plaintext.len : 1));
-        if (!ct) return sinter_string_from_literal("", 0);
+        if (!ct) return sinter_bytes_new(0);
         uint8_t block[64];
         int64_t i = 0;
         uint32_t ctr = 1;
-        while (i < plaintext.len) {
-            sinter_ch_block((const uint8_t*)key.data, (const uint8_t*)nonce.data, ctr, block);
-            int64_t n = plaintext.len - i;
+        while (i < (int64_t)plaintext.len) {
+            sinter_ch_block(key.data, nonce.data, ctr, block);
+            int64_t n = (int64_t)plaintext.len - i;
             if (n > 64) n = 64;
             for (int64_t k = 0; k < n; ++k) ct[i+k] = (uint8_t)(plaintext.data[i+k] ^ block[k]);
             i += n; ctr++;
         }
         uint8_t tag[16];
-        sinter_aead_mac(polykey, (const uint8_t*)aad.data, aad.len, ct, plaintext.len, tag);
+        sinter_aead_mac(polykey, aad.data, (int64_t)aad.len, ct, (int64_t)plaintext.len, tag);
         uint8_t* out = (uint8_t*)malloc((size_t)plaintext.len + 16);
-        if (!out) { free(ct); return sinter_string_from_literal("", 0); }
+        if (!out) { free(ct); return sinter_bytes_new(0); }
         if (plaintext.len > 0) memcpy(out, ct, (size_t)plaintext.len);
         memcpy(out + plaintext.len, tag, 16);
-        sinter_string r = sinter_string_from_buf((const char*)out, plaintext.len + 16);
+        sinter_bytes r = sinter_bytes_from_data(out, plaintext.len + 16);
         free(ct); free(out);
         return r;
     }
 
     /* Returns plaintext, or NULL when authentication fails. */
-    sinter_string sinter_aead_decrypt(sinter_string key, sinter_string nonce, sinter_string aad, sinter_string box, int64_t* ok) {
+    sinter_bytes sinter_aead_decrypt(sinter_bytes key, sinter_bytes nonce, sinter_bytes aad, sinter_bytes box, int64_t* ok) {
         *ok = 0;
-        if (key.len != 32 || nonce.len != 12 || box.len < 16) return sinter_string_from_literal("", 0);
-        int64_t ctlen = box.len - 16;
-        const uint8_t* ct = (const uint8_t*)box.data;
-        const uint8_t* tag = (const uint8_t*)box.data + ctlen;
+        if (key.len != 32 || nonce.len != 12 || box.len < 16) return sinter_bytes_new(0);
+        int64_t ctlen = (int64_t)box.len - 16;
+        const uint8_t* ct = box.data;
+        const uint8_t* tag = box.data + ctlen;
         uint8_t block0[64];
-        sinter_ch_block((const uint8_t*)key.data, (const uint8_t*)nonce.data, 0, block0);
+        sinter_ch_block(key.data, nonce.data, 0, block0);
         uint8_t polykey[32];
         memcpy(polykey, block0, 32);
         uint8_t expected[16];
-        sinter_aead_mac(polykey, (const uint8_t*)aad.data, aad.len, ct, ctlen, expected);
+        sinter_aead_mac(polykey, aad.data, (int64_t)aad.len, ct, ctlen, expected);
         unsigned char diff = 0;
         for (int i = 0; i < 16; ++i) diff |= (unsigned char)(expected[i] ^ tag[i]);
-        if (diff != 0) return sinter_string_from_literal("", 0);
+        if (diff != 0) return sinter_bytes_new(0);
         uint8_t* out = (uint8_t*)malloc((size_t)(ctlen > 0 ? ctlen : 1));
-        if (!out) return sinter_string_from_literal("", 0);
+        if (!out) return sinter_bytes_new(0);
         uint8_t block[64];
         int64_t i = 0;
         uint32_t ctr = 1;
         while (i < ctlen) {
-            sinter_ch_block((const uint8_t*)key.data, (const uint8_t*)nonce.data, ctr, block);
+            sinter_ch_block(key.data, nonce.data, ctr, block);
             int64_t n = ctlen - i;
             if (n > 64) n = 64;
             for (int64_t k = 0; k < n; ++k) out[i+k] = (uint8_t)(ct[i+k] ^ block[k]);
             i += n; ctr++;
         }
-        sinter_string r = sinter_string_from_buf((const char*)out, ctlen);
+        sinter_bytes r = sinter_bytes_from_data(out, (size_t)ctlen);
         free(out);
         *ok = 1;
         return r;
     }
 }
 
-bind C fun sinter_chacha20_xor(key: str, nonce: str, counter: i64, data: str): str
-bind C fun sinter_chacha20_block(key: str, nonce: str, counter: i64): str
-bind C fun sinter_poly1305_mac(key: str, msg: str): str
-bind C fun sinter_aead_encrypt(key: str, nonce: str, aad: str, plaintext: str): str
-bind C fun sinter_aead_decrypt(key: str, nonce: str, aad: str, box: str, ok: *i64): str
+bind C fun sinter_chacha20_xor(key: bytes, nonce: bytes, counter: i64, data: bytes): bytes
+bind C fun sinter_chacha20_block(key: bytes, nonce: bytes, counter: i64): bytes
+bind C fun sinter_poly1305_mac(key: bytes, msg: bytes): bytes
+bind C fun sinter_aead_encrypt(key: bytes, nonce: bytes, aad: bytes, plaintext: bytes): bytes
+bind C fun sinter_aead_decrypt(key: bytes, nonce: bytes, aad: bytes, box: bytes, ok: *i64): bytes
 
 /// XOR `data` with the ChaCha20 keystream. Key must be 32 bytes, nonce 12.
-pub fun chacha20Xor(key: str, nonce: str, counter: i64, data: str): str {
-    if key.length() != 32 || nonce.length() != 12 {
+pub fun chacha20Xor(key: bytes, nonce: bytes, counter: i64, data: bytes): bytes {
+    if key.len != 32 || nonce.len != 12 {
         throw "error[E_CRYPTO_KEY]: ChaCha20 needs a 32-byte key and 12-byte nonce"
     }
     ret sinter_chacha20_xor(key, nonce, counter, data)
 }
 
 /// One 64-byte ChaCha20 block.
-pub fun chacha20Block(key: str, nonce: str, counter: i64): str {
-    if key.length() != 32 || nonce.length() != 12 {
+pub fun chacha20Block(key: bytes, nonce: bytes, counter: i64): bytes {
+    if key.len != 32 || nonce.len != 12 {
         throw "error[E_CRYPTO_KEY]: ChaCha20 needs a 32-byte key and 12-byte nonce"
     }
     ret sinter_chacha20_block(key, nonce, counter)
 }
 
 /// Poly1305 tag (16 bytes) for a message under a 32-byte one-time key.
-pub fun poly1305(key: str, message: str): str {
-    if key.length() != 32 { throw "error[E_CRYPTO_KEY]: Poly1305 needs a 32-byte key" }
+pub fun poly1305(key: bytes, message: bytes): bytes {
+    if key.len != 32 { throw "error[E_CRYPTO_KEY]: Poly1305 needs a 32-byte key" }
     ret sinter_poly1305_mac(key, message)
 }
 
 /// ChaCha20-Poly1305 encrypt: returns ciphertext followed by the 16-byte tag.
-pub fun aeadEncrypt(key: str, nonce: str, aad: str, plaintext: str): str {
-    if key.length() != 32 || nonce.length() != 12 {
+pub fun aeadEncrypt(key: bytes, nonce: bytes, aad: bytes, plaintext: bytes): bytes {
+    if key.len != 32 || nonce.len != 12 {
         throw "error[E_CRYPTO_KEY]: AEAD needs a 32-byte key and 12-byte nonce"
     }
     ret sinter_aead_encrypt(key, nonce, aad, plaintext)
 }
 
 /// ChaCha20-Poly1305 decrypt. Throws `E_CRYPTO_AUTH` on tag mismatch.
-pub fun aeadDecrypt(key: str, nonce: str, aad: str, box: str): str {
-    if key.length() != 32 || nonce.length() != 12 {
+pub fun aeadDecrypt(key: bytes, nonce: bytes, aad: bytes, box: bytes): bytes {
+    if key.len != 32 || nonce.len != 12 {
         throw "error[E_CRYPTO_KEY]: AEAD needs a 32-byte key and 12-byte nonce"
     }
     var ok: i64 = 0

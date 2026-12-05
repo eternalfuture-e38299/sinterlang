@@ -1,0 +1,24 @@
+module tailcall_boundary
+import std
+
+@tailcall
+fun steps(n: i64, acc: i64): i64 {
+    if n <= 0 { ret acc }
+    ret steps(n - 1, acc + 1)
+}
+
+@tailcall
+fun walk(n: i64): void {
+    if n <= 0 { ret }
+    walk(n - 1)
+}
+
+fun main(): void {
+    println(steps(0, 0))
+    println(steps(1, 0))
+    println(steps(2, 0))
+    println(steps(1000000, 0))
+    println(steps(2000000, 0))
+    walk(1000000)
+    println("done")
+}

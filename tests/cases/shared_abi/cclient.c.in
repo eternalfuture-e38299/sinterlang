@@ -31,6 +31,30 @@ int main(void) {
     int ok = strcmp(sinter_string_to_cstr(s), "hello, world") == 0;
     sinter_string_free(s);
     if (!ok) return 13;
+
+    /* bytes: construct in C, pass to Sinter, read the clone back, free twice. */
+    sinter_bytes raw = sinter_bytes_new(4);
+    if (sinter_bytes_len(raw) != 4) return 14;
+    uint8_t* rp = sinter_bytes_data(raw);
+    if (!rp) return 15;
+    rp[0] = 9; rp[1] = 8; rp[2] = 7; rp[3] = 6;
+    sinter_bytes copy = sh_shabi_bytes_echo(raw);
+    if (sinter_bytes_len(copy) != 4) return 16;
+    if (sinter_bytes_data(copy)[0] != 9 || sinter_bytes_data(copy)[3] != 6) return 17;
+    sinter_bytes part = sh_shabi_bytes_slice(raw, 1, 3);
+    if (sinter_bytes_len(part) != 2) return 18;
+    if (sinter_bytes_data(part)[0] != 8 || sinter_bytes_data(part)[1] != 7) return 19;
+    sinter_bytes_free(&part);
+    sinter_bytes_free(&part); /* idempotent */
+    sinter_bytes_free(&copy);
+    sinter_bytes_free(&raw);
+    sinter_bytes_free(&raw); /* idempotent */
+    sinter_bytes made = sh_shabi_make_bytes(3);
+    if (sinter_bytes_len(made) != 3) return 20;
+    if (sinter_bytes_data(made)[0] != 1 || sinter_bytes_data(made)[2] != 3) return 21;
+    sinter_bytes_free(&made);
+    sinter_bytes_free(&made); /* idempotent */
+
     puts("C ABI OK");
     return 0;
 }

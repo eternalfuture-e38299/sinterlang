@@ -1,0 +1,56 @@
+module bytes
+
+import std
+
+fun main(): i32 {
+    val empty = bytes(0)
+    println("empty.len=" + fromInt(empty.len))
+    println("empty.text=[" + empty.toString("utf8") + "]")
+
+    val zeros = bytes(3)
+    println("zeros.len=" + fromInt(zeros.len))
+    println("zeros.data=" + fromInt(zeros.data[0] as i64) + "," + fromInt(zeros.data[1] as i64) + "," + fromInt(zeros.data[2] as i64))
+    zeros.data[0] = 65 as u8
+    zeros.data[1] = 66 as u8
+    zeros.data[2] = 67 as u8
+    println("zeros.text=" + zeros.toString("utf8"))
+
+    val text = "héllo"
+    val raw = text.toBytes()
+    println("raw.len=" + fromInt(raw.len))
+    println("raw.text=" + raw.toString("utf8"))
+    println("raw.dash=" + raw.toString("utf-8"))
+
+    val slice = raw.slice(1, 4)
+    println("slice=" + slice.toString("utf8"))
+    println("slice.len=" + fromInt(slice.len))
+    val all = raw.slice(0, raw.len)
+    println("all=" + all.toString("utf8"))
+    val none = raw.slice(2, 2)
+    println("none.len=" + fromInt(none.len))
+
+    val copied = bytes.from(text)
+    println("from=" + copied.toString("utf8"))
+    val fromBytes = bytes.from(raw)
+    println("fromBytes=" + fromBytes.toString("utf8"))
+
+    var badenc = "utf16"
+    try { println(raw.toString(badenc)) } catch { println("badenc=error") }
+    val invalid = bytes(2)
+    invalid.data[0] = 255 as u8
+    invalid.data[1] = 65 as u8
+    try { println(invalid.toString("utf8")) } catch { println("badutf8=error") }
+    try { val s = raw.slice(0, 99); println("unreachable=" + fromInt(s.len)) } catch { println("range=error") }
+    try { val n = bytes(-1); println("unreachable=" + fromInt(n.len)) } catch { println("negative=error") }
+
+    del none
+    del all
+    del slice
+    del fromBytes
+    del copied
+    del raw
+    del invalid
+    del zeros
+    del empty
+    ret 0
+}

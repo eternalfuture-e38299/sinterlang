@@ -19,6 +19,6 @@ fun main(): void {
     contents.add("alpha")
     println(zipExtract(zipBuild(names, contents), "a.txt"))
     println(tarExtract(tarBuild(names, contents, 0), "a.txt"))
-    if lz4Available() { println(lz4Decompress(lz4Compress("x")) == "x") } else { println(true) }
-    if zstdAvailable() { println(zstdDecompress(zstdCompress("x", 3)) == "x") } else { println(true) }
+    if lz4Available() { println(lz4Decompress(lz4Compress("x".toBytes())).toString("utf8") == "x") } else { println(true) }
+    if zstdAvailable() { println(zstdDecompress(zstdCompress("x".toBytes(), 3)).toString("utf8") == "x") } else { println(true) }
 }

@@ -1,0 +1,45 @@
+module main
+import std
+import std.crypto.pki
+
+fun main(): void {
+    println(pkiBackend())
+
+    val rsaKey = rsaGenerate(2048)
+    println(rsaKey.indexOf("PRIVATE KEY") >= 0)
+    val rsaSig = rsaSign(rsaKey, "hello".toBytes())
+    println(rsaSig.len > 0)
+    println(rsaVerify(rsaKey, "hello".toBytes(), rsaSig))
+    println(rsaVerify(rsaKey, "tampered".toBytes(), rsaSig))
+
+    val ecKey = ecGenerate("p-256")
+    println(ecKey.indexOf("PRIVATE KEY") >= 0)
+    val ecSig = ecSign(ecKey, "hello".toBytes())
+    println(ecSig.len > 0)
+    println(ecVerify(ecKey, "hello".toBytes(), ecSig))
+    println(ecVerify(ecKey, "tampered".toBytes(), ecSig))
+
+    val cert = readText("cert.pem").toBytes()
+    val info = certificateParse(cert)
+    println(info.indexOf("CN=localhost") >= 0)
+    println(info.indexOf("not_before: 2020-01-01T00:00:00Z") >= 0)
+    println(info.indexOf("not_after: 2040-01-01T00:00:00Z") >= 0)
+    println(certificateVerify(cert, "localhost"))
+    println(certificateVerify(cert, "127.0.0.1"))
+    println(certificateVerify(cert, "wrong.example"))
+    println(certificateVerify("not a certificate".toBytes(), "localhost"))
+
+    try {
+        rsaSign("not a key", "hello".toBytes())
+        println(false)
+    } catch (e: str) {
+        println(e.startsWith("error[E_PKI]"))
+    }
+
+    try {
+        certificateParse("not a certificate".toBytes())
+        println(false)
+    } catch (e: str) {
+        println(e.startsWith("error[E_PKI]"))
+    }
+}

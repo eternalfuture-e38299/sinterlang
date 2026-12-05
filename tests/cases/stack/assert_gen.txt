@@ -1,0 +1,5 @@
+# Backing storage is stack memory and the destructor must not free it.
+>=1|SINTER_STACK_ALLOC
+>=1|__stack_init
+>=1|__stack_owned
+>=1|if (!self->__stack_owned) free(self);

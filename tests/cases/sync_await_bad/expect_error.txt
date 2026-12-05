@@ -1,0 +1,2 @@
+E_SYNC_AWAIT
+holds the class mutex across await

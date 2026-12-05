@@ -11,5 +11,17 @@ fun main(): i32 {
     println(hello("world"))
     val b = Buffer(2, 8)
     println("cap=" + fromInt(b.capacity()))
+
+    val raw = make_bytes(4)
+    println("blen=" + fromInt(raw.len as i64))
+    println("b0=" + fromInt(raw.data[0] as i64))
+    val copy = bytes_echo(raw)
+    println("echo=" + fromInt(copy.len as i64))
+    val sl = bytes_slice(raw, 1, 3)
+    println("slice=" + fromInt(sl.len as i64))
+    println("s0=" + fromInt(sl.data[0] as i64))
+    del sl
+    del copy
+    del raw
     ret 0
 }

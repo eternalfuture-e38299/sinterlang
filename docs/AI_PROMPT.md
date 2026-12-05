@@ -42,8 +42,8 @@ BIN=${BIN:-src/sinter/build/cmake/sinter}
 - 命名参数任意顺序；重复/未知命名参数报错
 
 明确未实现（必须报错/告警，不能静默）：
-- @tailcall -> E_NOT_IMPLEMENTED
-- @stack -> E_NOT_IMPLEMENTED
+- @tailcall -> 已实现（同函数尾调用 goto 复用栈帧；误用报 E_TAILCALL_SITE）
+- @stack -> 已实现（局部对象 alloca；逃逸/超限报 E_STACK_ESCAPE / E_STACK_TOO_LARGE）
 - @arena -> E_NOT_IMPLEMENTED
 - @sync / @nosync / @bounds / @no_bounds / @check / @reflect / @no_reflect -> W_IGNORED
 - @rt_only 函数在 CTFE 中被调用 -> E_CT_IMPURE（运行时调用不报）
@@ -56,7 +56,8 @@ v3 尚未实现（语法可解析，但会报 E_NOT_IMPLEMENTED，不得声称�
 - `@unroll` 现已支持字面量、@const 全局与 @comptime 调用；运行时变量报 E_CT_COND
 
 禁止事项：
-- 不要把 @tailcall / @stack / @arena 静默忽略；必须 E_NOT_IMPLEMENTED。
+- 不要把 @arena 静默忽略；必须 E_NOT_IMPLEMENTED。
+- @tailcall / @stack 只在明确适用的位置生效，误用必须报对应错误。
 - 不要把 @sync / @nosync / @bounds / @no_bounds / @check / @reflect / @no_reflect 当成已生效。
 - 函数内 `embed C { ... }` 只允许语句序列：
   - 含预处理指令报 E_EMBED_PREPROC；

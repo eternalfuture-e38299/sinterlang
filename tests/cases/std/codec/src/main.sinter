@@ -26,7 +26,22 @@ fun main(): void {
     println(cr.readInt())
     val pw = ProtobufWriter()
     pw.fieldVarint(1, 5)
+    pw.fieldBytes(2, "hi".toBytes())
+    pw.fieldText(3, "txt")
+    val raw = bytes(3)
+    raw.data[0] = 0 as u8
+    raw.data[1] = 255 as u8
+    raw.data[2] = 128 as u8
+    pw.fieldBytes(4, raw)
     val pr = ProtobufReader(pw.bytes())
     println(pr.nextField())
     println(pr.readVarintValue())
+    println(pr.nextField())
+    println(pr.readBytesValue().toString("utf8"))
+    println(pr.nextField())
+    println(pr.readTextValue())
+    println(pr.nextField())
+    val got = pr.readBytesValue()
+    println(got.len)
+    println(fromInt(got.data[1] as i64))
 }

@@ -1,0 +1,20 @@
+module stack
+import std
+
+class Res {
+    var v: i64
+    Res(x: i64) { self.v = x }
+    ~Res() { println("del ${self.v}") }
+}
+
+fun useStack(): void {
+    @stack val r = Res(7)
+    defer println("defer-1")
+    defer println("defer-2")
+    println(r.v)
+}
+
+fun main(): void {
+    useStack()
+    println("after")
+}

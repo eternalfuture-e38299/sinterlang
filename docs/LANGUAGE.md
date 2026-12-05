@@ -52,8 +52,21 @@ val s: str = "hello"
 ```
 
 标量类型包括 `i8`、`i16`、`i32`、`i64`、`u8`、`u16`、`u32`、`u64`、`f32`、`f64`、
-`bool`、`char`、`str`、`ptr` 与 `cstr`。复合类型包括定长数组 `T[N]`、指针 `*T`、
+`bool`、`char`、`str`、`bytes`、`ptr` 与 `cstr`。复合类型包括定长数组 `T[N]`、指针 `*T`、
 引用 `T&`、可空 `T?`、函数类型 `(T...) -> R`。
+
+`bytes` 是内建二进制缓冲区：`data: *u8`、`len: i64`，**不是** NUL 结尾字符串，
+也不做 UTF-8 校验。它和 `str` 不隐式互转，不能直接参与字符串插值/拼接：
+
+```sinter
+val b = bytes(4)              // 4 个零字节
+b.data[0] = 65 as u8
+val raw = "hello".toBytes()   // str -> bytes（复制原始字节）
+val text = raw.toString("utf8") // 严格 UTF-8；非法编码/序列报错，不做替换
+val part = raw.slice(1, 4)    // 复制 [1, 4)
+println(bytes.from("abc").toString("utf-8"))
+del b                         // 幂等释放
+```
 
 ```sinter
 var nums: i64[3]
@@ -168,8 +181,9 @@ class Buffer {
 - `@unroll(N)` / `@simd` 分别生成 `#pragma unroll` 与 `#pragma omp simd`。
 - `f"${x:6.2f}"` 等格式化串会生成 `snprintf` 辅助调用。
 - `defer` / `errdefer`、标签循环、`match`、`??` / `??=` 等也已生效。
-- `@tailcall` / `@stack` / `@arena` 尚未实现，会明确报 `E_NOT_IMPLEMENTED`；
-  其余三态说明见 [`EXTENSIONS.md`](EXTENSIONS.md)。
+- `@tailcall` 对同函数尾调用复用栈帧；`@stack` 把局部类对象放在 `alloca` 上；
+  `@arena` 在块/函数内使用一次性区域分配；`@sync` 为类生成互斥锁、为局部/字段
+  生成原子存储。四个注解的边界与诊断见 [`EXTENSIONS.md`](EXTENSIONS.md)。
 
 ### 类型声明与泛型
 
@@ -422,8 +436,21 @@ val s: str = "hello"
 ```
 
 Scalars: `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool`, `char`,
-`str`, `ptr`, `cstr`. Composite forms include fixed arrays `T[N]`, pointers `*T`, references `T&`,
+`str`, `bytes`, `ptr`, `cstr`. Composite forms include fixed arrays `T[N]`, pointers `*T`, references `T&`,
 nullable `T?` and function types `(T...) -> R`.
+
+`bytes` is a built-in binary buffer (`data: *u8`, `len: i64`). It is not NUL-terminated,
+is not UTF-8 validated, and never converts to `str` implicitly:
+
+```sinter
+val b = bytes(4)                 // four zero bytes
+b.data[0] = 65 as u8
+val raw = "hello".toBytes()      // copy the raw text bytes
+val text = raw.toString("utf8")  // strict UTF-8; bad encoding/bytes error, no replacement
+val part = raw.slice(1, 4)       // copy of [1, 4)
+println(bytes.from("abc").toString("utf-8"))
+del b                            // idempotent
+```
 
 ### Literals and expressions
 

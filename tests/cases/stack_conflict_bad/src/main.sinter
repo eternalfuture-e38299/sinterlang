@@ -1,0 +1,16 @@
+module stack_conflict_bad
+import std
+
+class Box {
+    var v: i64
+    Box(x: i64) { self.v = x }
+}
+
+fun bad(): void {
+    @stack @arena("scratch") val b = Box(1)
+    println(b.v)
+}
+
+fun main(): void {
+    bad()
+}

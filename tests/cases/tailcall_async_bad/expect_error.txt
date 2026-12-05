@@ -1,0 +1,2 @@
+E_ANNOTATION_CONFLICT
+@tailcall cannot be combined with async fun
