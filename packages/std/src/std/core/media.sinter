@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Structured binary media views shared by `std.image` and `std.audio`.
+//
+// `bytes` only carries data/len/cap. Images need stride and channel metadata;
+// PCM needs frame/rate/bit-depth metadata.  Both are stable C-layout classes
+// so they can cross a shared-library ABI without inventing magic parameters.
+// The layout is append-only: add fields at the end, never reorder or remove.
+//
+//     val pic = imageFromRgba(bytes, w, h)
+//     val pcm = pcmFromBytes(bytes, frames, channels, 44100, 16)
+module std.core.media
+
+import std
+
+/// Owning RGBA/RGB image view.  `data` is freed by `_del`.
+pub class Image(val data: bytes, val w: i32, val h: i32, val channels: i32, val stride: i32) {
+    pub fun pixels(): i64 => self.data.len()
+
+    pub fun empty(): bool => self.data.len() == 0
+}
+
+/// Borrowed image view.  `data` is owned by the caller and never freed by
+/// `_del`; the caller must keep it alive while the view is in use.
+pub class ImageView(@borrow val data: bytes, val w: i32, val h: i32, val channels: i32, val stride: i32) {
+    // Borrowed view: `data` is owned by the caller.  An explicit destructor
+    // suppresses the automatic field cleanup so `_del` never frees it.
+    ~ImageView() { }
+
+    pub fun pixels(): i64 => self.data.len()
+
+    pub fun empty(): bool => self.data.len() == 0
+}
+
+/// Owning interleaved PCM view.  `data` is freed by `_del`.
+pub class Pcm(val data: bytes, val frames: i32, val channels: i32, val sampleRate: i32, val bits: i32) {
+    pub fun bytesPerFrame(): i32 => self.channels * (self.bits / 8)
+
+    pub fun empty(): bool => self.data.len() == 0
+}
+
+/// Borrowed PCM view.  `_del` never frees `data`.
+pub class PcmView(@borrow val data: bytes, val frames: i32, val channels: i32, val sampleRate: i32, val bits: i32) {
+    // Borrowed view: `data` is owned by the caller.  An explicit destructor
+    // suppresses the automatic field cleanup so `_del` never frees it.
+    ~PcmView() { }
+
+    pub fun bytesPerFrame(): i32 => self.channels * (self.bits / 8)
+
+    pub fun empty(): bool => self.data.len() == 0
+}
+
+pub fun imageFromBytes(data: bytes, w: i32, h: i32, channels: i32, stride: i32): Image => Image(data, w, h, channels, stride)
+
+pub fun imageView(data: bytes, w: i32, h: i32, channels: i32, stride: i32): ImageView => ImageView(data, w, h, channels, stride)
+
+pub fun pcmFromBytes(data: bytes, frames: i32, channels: i32, sampleRate: i32, bits: i32): Pcm => Pcm(data, frames, channels, sampleRate, bits)
+
+pub fun pcmView(data: bytes, frames: i32, channels: i32, sampleRate: i32, bits: i32): PcmView => PcmView(data, frames, channels, sampleRate, bits)

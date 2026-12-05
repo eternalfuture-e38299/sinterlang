@@ -66,6 +66,39 @@ macOS and Android.  See [PLATFORM.md](PLATFORM.md) for the capability matrix and
 | `async.sinter` | `std.async` | yes | future controls over the generated async runtime |
 | `executor.sinter` | `std.async.executor` | yes | POSIX pthreads / Windows threads; Android uses bionic pthreads |
 
+## `audio/`
+
+Vendored miniaudio 0.11.26 is a header-only dependency under
+`std/audio/miniaudio.h`; `miniaudio_impl.c` defines
+`MINIAUDIO_IMPLEMENTATION` and is compiled into the target only when an
+`std.audio.*` implementation module is generated.  No shared miniaudio
+library is downloaded or linked.
+
+| File | Module | Status | Notes |
+|---|---|---|---|
+| `audio.sinter` (facade) | `std.audio` | yes (feature) | `audio` / `audio_mini` / `audio_full`; absent with `features = []` |
+| `audio/context.sinter` | `std.audio.context` | yes | backend/device enumeration; headless-safe |
+| `audio/decode.sinter` | `std.audio.decode` | yes | wav/mp3/flac to interleaved s16 `Pcm`; Vorbis needs external `stb_vorbis.c`, so it reports `E_AUDIO` |
+| `audio/encode.sinter` | `std.audio.encode` | yes | interleaved 16-bit `Pcm` to RIFF/WAVE `bytes`; rejects partial frames |
+| `audio/sound.sinter` | `std.audio.sound` | yes (feature) | `audio`/`audio_full`/`full` uses `ma_engine`; explicit `audio_mini` reports `E_AUDIO` |
+| `audio/capture.sinter` | `std.audio.capture` | yes | `ma_device` capture into `Pcm` |
+| `audio/dsp.sinter` | `std.audio.dsp` | yes | gain/clip/bit-depth conversion, sample/peak inspection |
+
+## `image/`
+
+Vendored stb headers (`stb_image`, `stb_image_write`, `stb_image_resize2`,
+`stb_truetype`, `stb_rect_pack`) live under `std/image/`; `stb_impl.c` enables
+all five implementations.  It is compiled into the target only when an
+`std.image.*` module is generated.
+
+| File | Module | Status | Notes |
+|---|---|---|---|
+| `image.sinter` (facade) | `std.image` | yes (feature) | absent with `features = []` |
+| `image/decode.sinter` | `std.image.decode` | yes | png/jpg/bmp/tga/gif/psd/hdr to RGBA `Image` |
+| `image/encode.sinter` | `std.image.encode` | yes | png/jpg/bmp/tga to `bytes` |
+| `image/resize.sinter` | `std.image.resize` | yes | nearest/linear/cubic |
+| `image/draw.sinter` | `std.image.draw` | yes | stb_truetype glyphs, stb_rect_pack atlases |
+
 ## `codec/`
 
 | File | Module | Status | Notes |
@@ -122,6 +155,7 @@ macOS and Android.  See [PLATFORM.md](PLATFORM.md) for the capability matrix and
 | `bytes.sinter` | `std.bytes` | yes | legacy `ByteArray` wrapper (distinct from built-in `bytes`) |
 | `core.sinter` | `std.core` | yes | object-model root |
 | `layout.sinter` | `std.core.layout` | yes | primitive sizes/alignment |
+| `media.sinter` | `std.core.media` | yes | stable `Image`/`Pcm` views plus borrowing `ImageView`/`PcmView` |
 | `numeric.sinter` | `std.core.numeric` | yes | checked/saturating integer math |
 | `option_compat.sinter` | `std.option` | yes | legacy `Option<T>` |
 | `option.sinter` | `std.core.option` | yes | generic combinators |

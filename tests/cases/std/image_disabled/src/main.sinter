@@ -1,0 +1,11 @@
+module main
+import std
+import std.image
+
+fun main(): void {
+    if::compilation (hasFeature("image")) {
+        println("image-on")
+    } else {
+        println("image-off")
+    }
+}

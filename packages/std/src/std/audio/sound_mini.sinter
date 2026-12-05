@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Playback placeholder for `audio` / `audio_mini`.  It keeps the same public
+// names as `sound_full` but never touches `ma_engine` and never fakes success.
+module std.audio.sound_mini
+
+import std
+
+fun audioFullOnly(): str => "error[E_AUDIO]: audio engine requires features audio_full or full"
+
+/// Mini build placeholder: construction always throws `error[E_AUDIO]`.
+pub class AudioEngine {
+    var handle: ptr
+
+    AudioEngine() {
+        self.handle = null
+        throw audioFullOnly()
+    }
+
+    ~AudioEngine() { self.handle = null }
+
+    pub fun ready(): bool => false
+    pub fun setVolume(volume: f64): void { throw audioFullOnly() }
+    pub fun volume(): f64 { throw audioFullOnly() }
+    pub fun loadSound(path: str): Sound => Sound(self, null)
+    pub fun loadSoundBytes(data: bytes): Sound => Sound(self, null)
+}
+
+/// Mini build placeholder: every operation throws `error[E_AUDIO]`.
+pub class Sound {
+    var handle: ptr
+
+    Sound(engine: AudioEngine, handle: ptr) {
+        self.handle = null
+        throw audioFullOnly()
+    }
+
+    ~Sound() { self.handle = null }
+
+    pub fun play(): void { throw audioFullOnly() }
+    pub fun stop(): void { throw audioFullOnly() }
+    pub fun isPlaying(): bool { throw audioFullOnly() }
+    pub fun atEnd(): bool { throw audioFullOnly() }
+    pub fun setVolume(volume: f64): void { throw audioFullOnly() }
+    pub fun volume(): f64 { throw audioFullOnly() }
+    pub fun setPan(pan: f64): void { throw audioFullOnly() }
+    pub fun pan(): f64 { throw audioFullOnly() }
+    pub fun setLooping(looping: bool): void { throw audioFullOnly() }
+    pub fun isLooping(): bool { throw audioFullOnly() }
+    pub fun lengthFrames(): i64 { throw audioFullOnly() }
+    pub fun seek(frame: i64): void { throw audioFullOnly() }
+}
+
+pub fun soundFromFile(engine: AudioEngine, path: str): Sound { throw audioFullOnly() }
+pub fun soundFromBytes(engine: AudioEngine, data: bytes): Sound { throw audioFullOnly() }

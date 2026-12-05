@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.audio.capture` — synchronous capture into interleaved 16-bit PCM.
+//
+// `captureFrames` opens the default capture device, records exactly the
+// requested number of frames, and closes it.  On a headless machine there is
+// usually no capture device; that is reported honestly as `error[E_AUDIO]`
+// rather than returning silent fake samples.
+//
+//     import std.audio
+//
+//     val pcm = captureFrames(4800, 48000, 1)   // 100 ms mono
+module std.audio.capture
+
+import std
+import std.core.media
+import std.audio.common
+
+bind C fun sinter_audio_capture(frames: i64, sampleRate: i32, channels: i32, out: *bytes, outFrames: *i32): i32
+
+/// Record `frames` interleaved 16-bit samples at `sampleRate`.
+/// Throws `error[E_AUDIO]` when no capture device is available or the device
+/// does not deliver the requested frames before the timeout.
+pub fun captureFrames(frames: i64, sampleRate: i32, channels: i32): Pcm {
+    if frames <= 0 { throw "error[E_AUDIO]: capture frame count must be positive" }
+    if channels <= 0 { throw "error[E_AUDIO]: capture channel count must be positive" }
+    if sampleRate <= 0 { throw "error[E_AUDIO]: capture sample rate must be positive" }
+    var out: bytes
+    var got: i32 = 0
+    val rc = sinter_audio_capture(frames, sampleRate, channels, &out, &got)
+    if rc != 0 { throw audioError() }
+    ret Pcm(out, got, channels, sampleRate, 16)
+}

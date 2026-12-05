@@ -1,0 +1,78 @@
+module main
+import std
+import std.audio
+
+fun main(): void {
+    val raw = audioReadFile("fixture/tone.wav")
+    println("file-bytes=${raw.len}")
+
+    val pcm = decodeBytes(raw)
+    println("wav-frames=${pcm.frames as i64}")
+    println("wav-channels=${pcm.channels as i64}")
+    println("wav-rate=${pcm.sampleRate as i64}")
+    println("wav-bits=${pcm.bits as i64}")
+
+    val fromFile = decodeFile("fixture/tone.wav")
+    println("file-frames=${fromFile.frames as i64}")
+
+    val encoded = encodeWav(pcm)
+    println("encode-wav-bytes=${encoded.len}")
+    val roundTrip = decodeBytes(encoded)
+    println("encode-round-frames=${roundTrip.frames as i64}")
+    println("encode-round-sample1=${pcmSample(roundTrip, 1 as i32, 0 as i32)}")
+
+    println("sample0=${pcmSample(pcm, 0 as i32, 0 as i32)}")
+    println("sample1=${pcmSample(pcm, 1 as i32, 0 as i32)}")
+    println("sample3=${pcmSample(pcm, 3 as i32, 0 as i32)}")
+    println("sample7=${pcmSample(pcm, 7 as i32, 0 as i32)}")
+
+    val gained = pcmGain(pcm, 0.5)
+    val gain1 = pcmSample(gained, 1 as i32, 0 as i32)
+    val gain3 = pcmSample(gained, 3 as i32, 0 as i32)
+    println("gain-sample1-close=${gain1 >= 499 && gain1 <= 500}")
+    println("gain-sample3-close=${gain3 >= -500 && gain3 <= -499}")
+    val gainPeak = pcmPeak(gained)
+    println("gain-peak-close=${gainPeak >= 1999 && gainPeak <= 2000}")
+
+    val clipped = pcmClip(pcm, 0.0, 0.0)
+    println("clip-peak=${pcmPeak(clipped)}")
+
+    val eight = pcmConvert(pcm, 8 as i32)
+    println("convert8-bits=${eight.bits as i64}")
+    println("convert8-len=${eight.data.len}")
+
+    val wide = pcmConvert(pcm, 32 as i32)
+    println("convert32-bits=${wide.bits as i64}")
+    println("convert32-len=${wide.data.len}")
+
+    println("backends-nonzero=${audioBackendCount() > 0}")
+    println("context-backend-set=${audioContextBackend().length() > 0}")
+    println("enumeration-ok=${audioPlaybackDeviceCount() >= 0 && audioCaptureDeviceCount() >= 0}")
+
+    var captureHandled = false
+    try {
+        val captured = captureFrames(64, 8000, 1)
+        captureHandled = captured.frames == 64
+    } catch (e: str) {
+        captureHandled = e.startsWith("error[E_AUDIO]")
+    }
+    println("capture-handled=${captureHandled}")
+
+    var engineHandled = false
+    try {
+        val engine = AudioEngine()
+        val sound = engine.loadSound("fixture/tone.wav")
+        sound.setVolume(0.5)
+        sound.setPan(-0.25)
+        sound.setLooping(true)
+        val ok = sound.lengthFrames() == 8 && sound.isLooping() && sound.pan() < -0.2
+        val fromBytes = engine.loadSoundBytes(raw)
+        val bytesOk = fromBytes.lengthFrames() == 8
+        fromBytes.play()
+        fromBytes.stop()
+        engineHandled = ok && bytesOk
+    } catch (e: str) {
+        engineHandled = e.startsWith("error[E_AUDIO]")
+    }
+    println("engine-handled=${engineHandled}")
+}

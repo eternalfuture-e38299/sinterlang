@@ -1,0 +1,7 @@
+module main
+import std
+import std.image
+
+fun main(): void {
+    @compile_error("error[E_IMAGE]: invalid image bytes: expected PNG/JPEG/BMP/TGA/GIF/PSD/HDR signature")
+}

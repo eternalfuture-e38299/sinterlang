@@ -1,0 +1,4 @@
+# audio_mini must not reference the engine implementation.
+==0|sinter_audio_engine_
+==0|sh_std_audio_sound_full_
+==0|ma_engine

@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Font rasterization (stb_truetype) and rectangle packing (stb_rect_pack).
+module std.image.draw
+
+import std
+import std.string
+import std.arrays
+
+embed C header {
+    #include <stdint.h>
+    void* sinter_image_font_create(sinter_bytes font_data);
+    void sinter_image_font_destroy(void* handle);
+    int32_t sinter_image_font_metrics(void* handle, int32_t pixel_height,
+                                      int32_t* ascent, int32_t* descent,
+                                      int32_t* line_gap);
+    int32_t sinter_image_font_glyph_metrics(void* handle, int32_t codepoint,
+                                            int32_t pixel_height,
+                                            int32_t* advance_width,
+                                            int32_t* left_side_bearing);
+    int32_t sinter_image_font_rasterize(void* handle, int32_t codepoint,
+                                        int32_t pixel_height, int32_t* out_w,
+                                        int32_t* out_h, int32_t* out_xoff,
+                                        int32_t* out_yoff, sinter_bytes* out);
+    int32_t sinter_image_pack_rects(int32_t bin_width, int32_t bin_height,
+                                    int64_t* widths,
+                                    int64_t* heights, int32_t count,
+                                    int64_t* out);
+    const char* sinter_image_last_error(void);
+}
+
+bind C fun sinter_image_font_create(fontData: bytes): ptr
+bind C fun sinter_image_font_destroy(handle: ptr): void
+bind C fun sinter_image_font_metrics(handle: ptr, pixelHeight: i32, ascent: *i32, descent: *i32, lineGap: *i32): i32
+bind C fun sinter_image_font_glyph_metrics(handle: ptr, codepoint: i32, pixelHeight: i32, advanceWidth: *i32, leftSideBearing: *i32): i32
+bind C fun sinter_image_font_rasterize(handle: ptr, codepoint: i32, pixelHeight: i32, outW: *i32, outH: *i32, outXoff: *i32, outYoff: *i32, out: *bytes): i32
+bind C fun sinter_image_pack_rects(binWidth: i32, binHeight: i32, widths: *i64, heights: *i64, count: i32, out: *i64): i32
+bind C fun sinter_image_last_error(): cstr
+
+fun drawError(): str => fromCStr(sinter_image_last_error())
+
+fun drawFailure(): str => "error[E_IMAGE]: " + drawError()
+
+pub class FontMetrics(val ascent: i32, val descent: i32, val lineGap: i32) { }
+
+pub class GlyphMetrics(val advanceWidth: i32, val leftSideBearing: i32) { }
+
+/// A rasterized glyph: `coverage` is `width * height` 8-bit alpha values.
+pub class Glyph(val width: i32, val height: i32, val xOffset: i32, val yOffset: i32, val coverage: bytes) {
+    pub fun empty(): bool => self.coverage.len == 0
+
+    pub fun coverageSum(): i64 {
+        var total: i64 = 0
+        var i: i64 = 0
+        while i < self.coverage.len {
+            total = total + (self.coverage.data[i] as i64)
+            i = i + 1
+        }
+        ret total
+    }
+}
+
+/// An owned TrueType/OpenType font.  The constructor copies the bytes, so the
+/// caller may drop the input buffer immediately after construction.
+pub class Font {
+    var handle: ptr
+
+    Font(fontData: bytes) {
+        self.handle = sinter_image_font_create(fontData)
+        if self.handle == null {
+            throw drawFailure()
+        }
+    }
+
+    ~Font() {
+        if self.handle != null {
+            sinter_image_font_destroy(self.handle)
+            self.handle = null
+        }
+    }
+
+    pub fun isOpen(): bool => self.handle != null
+
+    /// Vertical metrics at `pixelHeight` (ascent is positive, descent negative).
+    pub fun verticalMetrics(pixelHeight: i32): FontMetrics {
+        var ascent: i32 = 0
+        var descent: i32 = 0
+        var lineGap: i32 = 0
+        val rc = sinter_image_font_metrics(self.handle, pixelHeight, &ascent,
+                                           &descent, &lineGap)
+        if rc != 0 {
+            throw drawFailure()
+        }
+        ret FontMetrics(ascent, descent, lineGap)
+    }
+
+    pub fun advanceMetrics(codepoint: i32, pixelHeight: i32): GlyphMetrics {
+        var advance: i32 = 0
+        var lsb: i32 = 0
+        val rc = sinter_image_font_glyph_metrics(self.handle, codepoint,
+                                                 pixelHeight, &advance, &lsb)
+        if rc != 0 {
+            throw drawFailure()
+        }
+        ret GlyphMetrics(advance, lsb)
+    }
+
+    /// Rasterize one Unicode codepoint to 8-bit alpha coverage.  Whitespace and
+    /// glyphs without an outline return an empty (0x0) glyph, not an error.
+    pub fun rasterize(codepoint: i32, pixelHeight: i32): Glyph {
+        var w: i32 = 0
+        var h: i32 = 0
+        var xoff: i32 = 0
+        var yoff: i32 = 0
+        var coverage = bytes(0)
+        val rc = sinter_image_font_rasterize(self.handle, codepoint, pixelHeight,
+                                             &w, &h, &xoff, &yoff, &coverage)
+        if rc != 0 {
+            throw drawFailure()
+        }
+        ret Glyph(w, h, xoff, yoff, coverage)
+    }
+}
+
+pub fun fontFromBytes(fontData: bytes): Font => Font(fontData)
+
+pub fun imageFont(fontData: bytes): Font => fontFromBytes(fontData)
+
+pub fun imageFontMetrics(fontData: bytes, pixelHeight: i32): FontMetrics {
+    val font = fontFromBytes(fontData)
+    ret font.verticalMetrics(pixelHeight)
+}
+
+pub fun imageGlyphMetrics(fontData: bytes, codepoint: i32, pixelHeight: i32): GlyphMetrics {
+    val font = fontFromBytes(fontData)
+    ret font.advanceMetrics(codepoint, pixelHeight)
+}
+
+pub fun imageRasterize(fontData: bytes, codepoint: i32, pixelHeight: i32): Glyph {
+    val font = fontFromBytes(fontData)
+    ret font.rasterize(codepoint, pixelHeight)
+}
+
+pub class Rect(val id: i32, val x: i32, val y: i32, val w: i32, val h: i32, val packed: bool) { }
+
+/// Result of a rectangle packing run.  `rect(i)` returns the coordinates that
+/// stb_rect_pack assigned; `allPacked()` is false when at least one rectangle
+/// did not fit in the target.
+pub class RectPack(val binWidth: i32, val binHeight: i32, val coords: bytes, val packedAll: bool) {
+    pub fun count(): i64 => self.coords.len / 40
+
+    pub fun allPacked(): bool => self.packedAll
+
+    pub fun rect(i: i64): Rect {
+        if i < 0 || i >= self.count() {
+            throw "error[E_IMAGE]: rect index out of range"
+        }
+        val base = i * 5
+        val p = self.coords.data as *i64
+        ret Rect(i as i32, p[base] as i32, p[base + 1] as i32, p[base + 2] as i32, p[base + 3] as i32, p[base + 4] != 0)
+    }
+}
+
+/// Pack rectangles into a `binWidth x binHeight` target.
+///
+/// The returned coordinates use stb_rect_pack's convention (origin top-left).
+/// The input arrays must have the same length; a `-1` return from stb becomes a
+/// `RectPack` whose `allPacked()` is false rather than an exception.
+pub fun packRects(binWidth: i32, binHeight: i32, widths: Array<i64>, heights: Array<i64>): RectPack {
+    if binWidth <= 0 || binHeight <= 0 {
+        throw "error[E_IMAGE]: packing target must have positive dimensions"
+    }
+    if widths.size != heights.size {
+        throw "error[E_IMAGE]: width and height arrays must have the same length"
+    }
+    if widths.size == 0 {
+        throw "error[E_IMAGE]: rect list is empty"
+    }
+    if widths.size > 2147483647 {
+        throw "error[E_IMAGE]: too many rectangles"
+    }
+    val count = widths.size as i32
+    val coords = bytes(widths.size * 40)
+    val rc = sinter_image_pack_rects(binWidth, binHeight, widths.data, heights.data, count, coords.data as *i64)
+    if rc < 0 {
+        throw drawFailure()
+    }
+    ret RectPack(binWidth, binHeight, coords, rc != 0)
+}
+
+pub fun imagePackRects(binWidth: i32, binHeight: i32, widths: Array<i64>, heights: Array<i64>): RectPack => packRects(binWidth, binHeight, widths, heights)

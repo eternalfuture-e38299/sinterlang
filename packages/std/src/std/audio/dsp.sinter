@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.audio.dsp` — small, allocation-owning PCM transforms.
+//
+// Every function returns a new `Pcm` with the same frame/channel/rate metadata
+// unless the operation changes the bit depth.  Input bytes are never mutated.
+// Supported bit depths are 8 (unsigned), 16, 24 (packed) and 32-bit signed;
+// decoded `std.audio.decode` data is always 16-bit.
+//
+//     import std.audio
+//
+//     val quiet = pcmGain(pcm, 0.5)
+//     val clipped = pcmClip(pcm, -0.25, 0.25)
+//     val eight = pcmConvert(pcm, 8)
+module std.audio.dsp
+
+import std
+import std.core.media
+import std.audio.common
+
+bind C fun sinter_audio_dsp_gain(data: bytes, bits: i32, gain: f64, out: *bytes): i32
+bind C fun sinter_audio_dsp_clip(data: bytes, bits: i32, low: f64, high: f64, out: *bytes): i32
+bind C fun sinter_audio_dsp_convert(data: bytes, bitsIn: i32, bitsOut: i32, out: *bytes): i32
+bind C fun sinter_audio_pcm_sample(data: bytes, bits: i32, channels: i32, frame: i32, channel: i32): i64
+
+/// Multiply every sample by `gain` and clip to full scale.
+pub fun pcmGain(pcm: Pcm, gain: f64): Pcm {
+    if pcm.empty() { ret Pcm(bytes(0), pcm.frames, pcm.channels, pcm.sampleRate, pcm.bits) }
+    var out: bytes
+    val rc = sinter_audio_dsp_gain(pcm.data, pcm.bits, gain, &out)
+    if rc != 0 { throw audioError() }
+    ret Pcm(out, pcm.frames, pcm.channels, pcm.sampleRate, pcm.bits)
+}
+
+/// Clip every sample to the normalised range `[low, high]`.
+pub fun pcmClip(pcm: Pcm, low: f64, high: f64): Pcm {
+    if pcm.empty() { ret Pcm(bytes(0), pcm.frames, pcm.channels, pcm.sampleRate, pcm.bits) }
+    var out: bytes
+    val rc = sinter_audio_dsp_clip(pcm.data, pcm.bits, low, high, &out)
+    if rc != 0 { throw audioError() }
+    ret Pcm(out, pcm.frames, pcm.channels, pcm.sampleRate, pcm.bits)
+}
+
+/// Convert to another integer bit depth (8/16/24/32).
+pub fun pcmConvert(pcm: Pcm, bits: i32): Pcm {
+    if pcm.empty() { ret Pcm(bytes(0), pcm.frames, pcm.channels, pcm.sampleRate, bits) }
+    var out: bytes
+    val rc = sinter_audio_dsp_convert(pcm.data, pcm.bits, bits, &out)
+    if rc != 0 { throw audioError() }
+    ret Pcm(out, pcm.frames, pcm.channels, pcm.sampleRate, bits)
+}
+
+/// Read one sample as a signed integer (8-bit samples are offset by 128).
+/// Out-of-range frame/channel indices return 0 instead of reading past the
+/// buffer, which keeps boundary callers crash-free.
+pub fun pcmSample(pcm: Pcm, frame: i32, channel: i32): i64 =>
+    sinter_audio_pcm_sample(pcm.data, pcm.bits, pcm.channels, frame, channel)
+
+/// Peak absolute sample value across all frames/channels (0 for empty PCM).
+pub fun pcmPeak(pcm: Pcm): i64 {
+    if pcm.empty() || pcm.frames <= 0 || pcm.channels <= 0 { ret 0 }
+    var peak: i64 = 0
+    var f: i32 = 0
+    while f < pcm.frames {
+        var c: i32 = 0
+        while c < pcm.channels {
+            val v = pcmSample(pcm, f, c)
+            val a = v < 0 ? -v : v
+            if a > peak { peak = a }
+            c = c + 1
+        }
+        f = f + 1
+    }
+    ret peak
+}

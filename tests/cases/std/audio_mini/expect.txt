@@ -1,0 +1,4 @@
+mini-frames=8
+mini-rate=8000
+mini-gain-close=1
+mini-engine-handled=1

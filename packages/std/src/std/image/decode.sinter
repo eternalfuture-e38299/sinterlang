@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// PNG/JPEG/BMP/TGA/GIF/PSD/HDR decoding through the vendored stb_image.
+//
+// The generated C only sees the `sinter_image_*` facade; stb itself lives in
+// one hand-written translation unit (`stb_impl.c`) linked by the build tool.
+module std.image.decode
+
+import std
+import std.string
+import std.core.media
+
+embed C header {
+    #include <stdint.h>
+    int32_t sinter_image_decode(sinter_bytes data, int32_t desired_channels,
+                                int32_t* out_w, int32_t* out_h,
+                                int32_t* out_channels, sinter_bytes* out_pixels);
+    int32_t sinter_image_load(const char* path, int32_t desired_channels,
+                              int32_t* out_w, int32_t* out_h,
+                              int32_t* out_channels, sinter_bytes* out_pixels);
+    const char* sinter_image_last_error(void);
+}
+
+bind C fun sinter_image_decode(data: bytes, desiredChannels: i32, outW: *i32, outH: *i32, outChannels: *i32, outPixels: *bytes): i32
+bind C fun sinter_image_load(path: cstr, desiredChannels: i32, outW: *i32, outH: *i32, outChannels: *i32, outPixels: *bytes): i32
+bind C fun sinter_image_last_error(): cstr
+
+fun imageDecodeError(): str => fromCStr(sinter_image_last_error())
+
+fun imageDecodeFailure(): str => "error[E_IMAGE]: " + imageDecodeError()
+
+fun imageFromDecoded(pixels: bytes, w: i32, h: i32, channels: i32): Image {
+    if w <= 0 || h <= 0 || channels <= 0 || channels > 4 {
+        throw "error[E_IMAGE]: decoded image has invalid dimensions or channel count"
+    }
+    ret Image(pixels, w, h, channels, w * channels)
+}
+
+/// Decode in-memory PNG/JPEG/BMP/TGA/GIF/PSD/HDR bytes.
+///
+/// `channels == 0` keeps the file's native channel count (1/2/3/4);
+/// otherwise 1..4 asks stb_image for exactly that many interleaved channels.
+pub fun imageDecode(data: bytes, channels: i32 = 4): Image {
+    if channels < 0 || channels > 4 {
+        throw "error[E_IMAGE]: channel count must be 0 (native) or 1..4"
+    }
+    var w: i32 = 0
+    var h: i32 = 0
+    var ch: i32 = 0
+    var pixels = bytes(0)
+    val rc = sinter_image_decode(data, channels, &w, &h, &ch, &pixels)
+    if rc != 0 {
+        throw imageDecodeFailure()
+    }
+    ret imageFromDecoded(pixels, w, h, ch)
+}
+
+/// Decode an image file.  Missing files and unsupported/corrupt encodings
+/// throw `error[E_IMAGE]` with the stb failure reason attached.
+pub fun imageLoad(path: str, channels: i32 = 4): Image {
+    if channels < 0 || channels > 4 {
+        throw "error[E_IMAGE]: channel count must be 0 (native) or 1..4"
+    }
+    var w: i32 = 0
+    var h: i32 = 0
+    var ch: i32 = 0
+    var pixels = bytes(0)
+    val rc = sinter_image_load(path.toCStr(), channels, &w, &h, &ch, &pixels)
+    if rc != 0 {
+        throw imageDecodeFailure()
+    }
+    ret imageFromDecoded(pixels, w, h, ch)
+}

@@ -1,0 +1,4 @@
+NotoSansTest-Regular.ttf is copied from the system Noto Sans test font
+(Google Noto fonts). Noto fonts are licensed under the SIL Open Font License
+1.1 (https://scripts.sil.org/OFL). It is used only as a tiny TrueType fixture
+for std.image font metrics/rasterization tests.

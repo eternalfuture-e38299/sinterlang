@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.audio.decode` — decode compressed/container audio to interleaved PCM.
+//
+// miniaudio's built-in decoder backends support WAV, FLAC and MP3 here.
+// Ogg Vorbis would additionally need `stb_vorbis.c`, which this package does
+// not vendor; such input is rejected with `error[E_AUDIO]` rather than
+// pretending to decode.  Output is normalised to signed 16-bit little-endian
+// samples, so `Pcm.bits` is always 16 for decoded data.  The decoder is
+// headless: no playback device is opened.
+//
+//     import std.audio
+//
+//     val pcm = decodeFile("tone.wav")
+//     println(pcm.frames)
+//     println(pcm.channels)
+//     println(pcm.sampleRate)
+module std.audio.decode
+
+import std
+import std.core.media
+import std.audio.common
+
+bind C fun sinter_audio_decode_memory(data: bytes, out: *bytes, frames: *i32, channels: *i32, rate: *i32): i32
+bind C fun sinter_audio_decode_file(path: str, out: *bytes, frames: *i32, channels: *i32, rate: *i32): i32
+bind C fun sinter_audio_read_file(path: str, out: *bytes): i32
+
+/// Read an entire file into an owned byte buffer.  Intended for callers that
+/// already have audio bytes and want to use `decodeBytes`; the path is text.
+pub fun audioReadFile(path: str): bytes {
+    var out: bytes
+    val rc = sinter_audio_read_file(path, &out)
+    if rc != 0 { throw audioError() }
+    ret out
+}
+
+/// Decode WAV/FLAC/MP3 bytes to 16-bit interleaved PCM.  Throws
+/// `error[E_AUDIO]` for empty, truncated, Vorbis or unsupported input.
+pub fun decodeBytes(data: bytes): Pcm {
+    var out: bytes
+    var frames: i32 = 0
+    var channels: i32 = 0
+    var rate: i32 = 0
+    val rc = sinter_audio_decode_memory(data, &out, &frames, &channels, &rate)
+    if rc != 0 { throw audioError() }
+    ret Pcm(out, frames, channels, rate, 16)
+}
+
+/// Decode an audio file selected by path.  Throws `error[E_AUDIO]` when the
+/// file cannot be opened or its contents are not a supported audio stream.
+pub fun decodeFile(path: str): Pcm {
+    var out: bytes
+    var frames: i32 = 0
+    var channels: i32 = 0
+    var rate: i32 = 0
+    val rc = sinter_audio_decode_file(path, &out, &frames, &channels, &rate)
+    if rc != 0 { throw audioError() }
+    ret Pcm(out, frames, channels, rate, 16)
+}
+
+/// Explicit WAV spelling of `decodeBytes` (the decoder still sniffs the data).
+pub fun decodeWav(data: bytes): Pcm => decodeBytes(data)
+
+/// Explicit WAV-file spelling of `decodeFile`.
+pub fun decodeWavFile(path: str): Pcm => decodeFile(path)

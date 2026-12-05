@@ -22,6 +22,14 @@ fun main(): i32 {
     println("s0=" + fromInt(sl.data[0] as i64))
     del sl
     del copy
+    val img = make_image(4)
+    println("iw=" + fromInt(img.w as i64))
+    println("ip=" + fromInt(image_pixels(img)))
+    val pcm = make_pcm(3)
+    println("pf=" + fromInt(pcm.frames as i64))
+    println("pb=" + fromInt(pcm.bytesPerFrame() as i64))
+    del pcm
+    del img
     del raw
     ret 0
 }

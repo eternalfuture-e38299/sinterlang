@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Image resampling through the vendored stb_image_resize2.
+module std.image.resize
+
+import std
+import std.string
+import std.core.media
+
+pub const FILTER_NEAREST: i32 = 0
+pub const FILTER_LINEAR: i32 = 1
+pub const FILTER_CUBIC: i32 = 2
+pub const IMAGE_FILTER_NEAREST: i32 = 0
+pub const IMAGE_FILTER_LINEAR: i32 = 1
+pub const IMAGE_FILTER_CUBIC: i32 = 2
+
+embed C header {
+    #include <stdint.h>
+    int32_t sinter_image_resize(sinter_bytes pixels, int32_t src_w, int32_t src_h,
+                                int32_t channels, int32_t src_stride,
+                                int32_t dst_w, int32_t dst_h, int32_t filter,
+                                sinter_bytes* out);
+    const char* sinter_image_last_error(void);
+}
+
+bind C fun sinter_image_resize(pixels: bytes, srcW: i32, srcH: i32, channels: i32, srcStride: i32, dstW: i32, dstH: i32, filter: i32, out: *bytes): i32
+bind C fun sinter_image_last_error(): cstr
+
+fun resizeError(): str => fromCStr(sinter_image_last_error())
+
+fun resizeFailure(): str => "error[E_IMAGE]: " + resizeError()
+
+/// Resize raw interleaved pixels.  The result is a packed owning image with
+/// the same channel count as the input.
+pub fun imageResizePixels(data: bytes, srcW: i32, srcH: i32, channels: i32, dstW: i32, dstH: i32, filter: i32 = FILTER_LINEAR): Image {
+    if srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0 {
+        throw "error[E_IMAGE]: resize dimensions must be positive"
+    }
+    if channels <= 0 || channels > 4 {
+        throw "error[E_IMAGE]: resize channel count must be 1..4"
+    }
+    if filter < FILTER_NEAREST || filter > FILTER_CUBIC {
+        throw "error[E_IMAGE]: resize filter must be nearest, linear or cubic"
+    }
+    val srcStride = srcW * channels
+    if data.len < (srcStride * srcH) as i64 {
+        throw "error[E_IMAGE]: pixel buffer is smaller than width * height * channels"
+    }
+    var out = bytes(0)
+    val rc = sinter_image_resize(data, srcW, srcH, channels, srcStride,
+                                 dstW, dstH, filter, &out)
+    if rc != 0 {
+        throw resizeFailure()
+    }
+    ret Image(out, dstW, dstH, channels, dstW * channels)
+}
+
+/// Resize an owned image, honouring its explicit stride.
+pub fun imageResize(img: Image, dstW: i32, dstH: i32, filter: i32 = FILTER_LINEAR): Image {
+    if img.w <= 0 || img.h <= 0 {
+        throw "error[E_IMAGE]: resize dimensions must be positive"
+    }
+    if img.channels <= 0 || img.channels > 4 {
+        throw "error[E_IMAGE]: resize channel count must be 1..4"
+    }
+    if img.stride < img.w * img.channels {
+        throw "error[E_IMAGE]: image stride is smaller than width * channels"
+    }
+    if dstW <= 0 || dstH <= 0 {
+        throw "error[E_IMAGE]: resize dimensions must be positive"
+    }
+    if filter < FILTER_NEAREST || filter > FILTER_CUBIC {
+        throw "error[E_IMAGE]: resize filter must be nearest, linear or cubic"
+    }
+    var out = bytes(0)
+    val rc = sinter_image_resize(img.data, img.w, img.h, img.channels, img.stride,
+                                 dstW, dstH, filter, &out)
+    if rc != 0 {
+        throw resizeFailure()
+    }
+    ret Image(out, dstW, dstH, img.channels, dstW * img.channels)
+}

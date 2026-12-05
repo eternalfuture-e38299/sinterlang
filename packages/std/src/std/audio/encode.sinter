@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.audio.encode` - encode interleaved PCM into a container.
+//
+// Only 16-bit WAV is produced here.  The input is a `Pcm` view over the
+// generated `bytes` ABI, so no text or host encoding is involved.
+module std.audio.encode
+
+import std
+import std.core.media
+import std.audio.common
+
+bind C fun sinter_audio_encode_wav(pcm: bytes, channels: i32, sampleRate: i32, bits: i32, out: *bytes): i32
+
+/// Encode a PCM view as a RIFF/WAVE file with 16-bit samples.
+pub fun encodeWav(pcm: Pcm): bytes {
+    var out: bytes
+    val rc = sinter_audio_encode_wav(pcm.data, pcm.channels, pcm.sampleRate, pcm.bits, &out)
+    if rc != 0 { throw audioError() }
+    ret out
+}
+
+/// Encode mono/stereo PCM with explicit metadata.  `data` must contain whole
+/// frames of 16-bit interleaved samples.
+pub fun encodeWavBytes(data: bytes, channels: i32, sampleRate: i32): bytes {
+    var out: bytes
+    val rc = sinter_audio_encode_wav(data, channels, sampleRate, 16, &out)
+    if rc != 0 { throw audioError() }
+    ret out
+}

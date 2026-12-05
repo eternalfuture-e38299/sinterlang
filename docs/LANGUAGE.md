@@ -277,9 +277,18 @@ bind C fun c_sqrt(x: f64): f64
 `std.filesystem`、`std.path`、`std.stream`、`std.env`、`std.memory`、`std.sys`、
 `std.thread`、`std.async`、`std.time`、`std.debug`、`std.binary`、`std.random`、`std.algo`、`std.set`、
 `std.platform`、`std.vector`、`std.algorithm`、`std.json`、`std.toml`、`std.zip`、`std.aes`、
-`std.dl`。
+`std.dl`、`std.audio`、`std.image`。
 其中 `std.vector` 提供 STL/Rust 风格的连续容器，`std.algorithm` 提供 map/filter/fold/
 sort/find/any/all 等算法；JSON / TOML / ZIP / AES 已并入 `std`，不再需要独立包。
+
+`std.audio`（miniaudio，feature `audio` / `audio_mini` / `audio_full`）提供
+WAV/MP3/FLAC/Vorbis 解码、设备枚举、PCM 捕获与基础 DSP；`audio_full`（缺省）
+启用 `ma_engine` 播放。`std.image`（stb 五件套，feature `image`）提供
+PNG/JPG/BMP/TGA/GIF/PSD/HDR 解码、PNG/JPG/BMP/TGA 编码、缩放、TrueType
+栅格化与矩形图集。两者都是 header-only 依赖，构建时把实现 `.c` 编入静态目标，
+不加载 `.so`；显式 `features = []` 时对应 API 与实现源都不生成。
+PCM 用 `Pcm { data: bytes; frames; channels; sampleRate; bits }`，像素用
+`Image { data: bytes; w; h; channels; stride }`；二进制数据不经过 `str`。
 
 `std.platform` 提供编译目标判断：`target()` 返回 `SINTER_TARGET`（交叉编译时）或空串，
 `os()` / `arch()` 返回规范化的 `windows|macos|linux|android|freebsd` 与

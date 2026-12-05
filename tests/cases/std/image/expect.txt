@@ -1,0 +1,23 @@
+w=4 h=3 ch=4 stride=16
+magic=255,0,0,255
+alpha=128
+rgb-ch=3 rgb-len=36
+native-ch=4
+resized=8x6 ch=4 len=192
+nearest-magic=255,0,0
+linear=2x2
+png-bytes-ok=1
+roundtrip=4x3 ch=4
+jpg=4x3 ch=4
+bmp=4x3
+tga=4x3
+generic-encode=1
+font-ascent>0=1
+font-descent<0=1
+font-advance>0=1
+glyph=11x28 nonempty=1 coverage>0=1
+oneshot-glyph=1
+pack-count=3 all=1
+rect0=10x10 at=50,0 packed=1
+rect-bounds=1
+load=4x3

@@ -1,0 +1,22 @@
+module main
+import std
+import std.audio
+
+fun main(): void {
+    val pcm = decodeFile("fixture/tone.wav")
+    println("mini-frames=${pcm.frames as i64}")
+    println("mini-rate=${pcm.sampleRate as i64}")
+
+    val gained = pcmGain(pcm, 0.5)
+    val peak = pcmPeak(gained)
+    println("mini-gain-close=${peak >= 1999 && peak <= 2000}")
+
+    var engineHandled = false
+    try {
+        val engine = AudioEngine()
+        engineHandled = engine.ready()
+    } catch (e: str) {
+        engineHandled = e.startsWith("error[E_AUDIO]")
+    }
+    println("mini-engine-handled=${engineHandled}")
+}

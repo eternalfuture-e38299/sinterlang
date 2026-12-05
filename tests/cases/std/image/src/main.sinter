@@ -1,0 +1,74 @@
+module main
+
+import std
+import std.file
+import std.arrays
+import std.image
+
+fun main(): void {
+    val png = readText("fixtures/tiny.png").toBytes()
+    val pic = imageDecode(png)
+    println("w=" + fromInt(pic.w) + " h=" + fromInt(pic.h) +
+            " ch=" + fromInt(pic.channels) + " stride=" + fromInt(pic.stride))
+    println("magic=" + fromInt(pic.data.data[0] as i64) + "," +
+            fromInt(pic.data.data[1] as i64) + "," +
+            fromInt(pic.data.data[2] as i64) + "," +
+            fromInt(pic.data.data[3] as i64))
+    println("alpha=" + fromInt(pic.data.data[47] as i64))
+
+    val rgb = imageDecode(png, 3)
+    println("rgb-ch=" + fromInt(rgb.channels) + " rgb-len=" + fromInt(rgb.data.len))
+    val native = imageDecode(png, 0)
+    println("native-ch=" + fromInt(native.channels))
+
+    val nearest = imageResize(pic, 8, 6, IMAGE_FILTER_NEAREST)
+    println("resized=" + fromInt(nearest.w) + "x" + fromInt(nearest.h) +
+            " ch=" + fromInt(nearest.channels) + " len=" + fromInt(nearest.data.len))
+    println("nearest-magic=" + fromInt(nearest.data.data[0] as i64) + "," +
+            fromInt(nearest.data.data[1] as i64) + "," +
+            fromInt(nearest.data.data[2] as i64))
+    val smooth = imageResize(pic, 2, 2, IMAGE_FILTER_LINEAR)
+    println("linear=" + fromInt(smooth.w) + "x" + fromInt(smooth.h))
+
+    val pngOut = imageEncodePng(pic)
+    println("png-bytes-ok=" + (pngOut.len > 0))
+    val pngBack = imageDecode(pngOut)
+    println("roundtrip=" + fromInt(pngBack.w) + "x" + fromInt(pngBack.h) +
+            " ch=" + fromInt(pngBack.channels))
+
+    val jpgBack = imageDecode(imageEncodeJpg(pic, 90))
+    println("jpg=" + fromInt(jpgBack.w) + "x" + fromInt(jpgBack.h) +
+            " ch=" + fromInt(jpgBack.channels))
+    val bmpBack = imageDecode(imageEncodeBmp(pic))
+    println("bmp=" + fromInt(bmpBack.w) + "x" + fromInt(bmpBack.h))
+    val tgaBack = imageDecode(imageEncodeTga(pic))
+    println("tga=" + fromInt(tgaBack.w) + "x" + fromInt(tgaBack.h))
+    val custom = imageEncode(pic, IMAGE_FORMAT_BMP, 0)
+    println("generic-encode=" + (custom.len > 0))
+
+    val fontData = readText("fixtures/NotoSansTest-Regular.ttf").toBytes()
+    val font = imageFont(fontData)
+    val metrics = font.verticalMetrics(32)
+    println("font-ascent>0=" + (metrics.ascent > 0))
+    println("font-descent<0=" + (metrics.descent < 0))
+    val advance = font.advanceMetrics(65, 32)
+    println("font-advance>0=" + (advance.advanceWidth > 0))
+    val glyph = font.rasterize(65, 32)
+    println("glyph=" + fromInt(glyph.width) + "x" + fromInt(glyph.height) +
+            " nonempty=" + (glyph.coverage.len > 0) +
+            " coverage>0=" + (glyph.coverageSum() > 0))
+    val oneShot = imageRasterize(fontData, 65, 32)
+    println("oneshot-glyph=" + (oneShot.coverage.len > 0))
+
+    val packed = imagePackRects(64, 64, intArrayOf(10, 20, 30), intArrayOf(10, 10, 10))
+    val r0 = packed.rect(0)
+    val r2 = packed.rect(2)
+    println("pack-count=" + fromInt(packed.count()) + " all=" + packed.allPacked())
+    println("rect0=" + fromInt(r0.w) + "x" + fromInt(r0.h) +
+            " at=" + fromInt(r0.x) + "," + fromInt(r0.y) + " packed=" + r0.packed)
+    println("rect-bounds=" + (r0.x >= 0 && r0.y >= 0 && r2.x + r2.w <= 64 &&
+                              r2.y + r2.h <= 64))
+
+    val loaded = imageLoad("fixtures/tiny.png")
+    println("load=" + fromInt(loaded.w) + "x" + fromInt(loaded.h))
+}

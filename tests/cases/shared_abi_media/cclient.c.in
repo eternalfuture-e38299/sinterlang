@@ -1,0 +1,19 @@
+#include <stdio.h>
+#include "sinter_smedia_abi.h"
+
+int main(void) {
+    std_core_media_image* img = sh_smedia_make_image(4);
+    if (!img || img->w != 4 || img->h != 1 || img->channels != 4 || img->stride != 16) return 21;
+    if (img->data.len != 4 || img->data.data[0] != 90) return 22;
+    if (sh_smedia_image_pixels(img) != 4) return 23;
+    std_core_media_image_del(img);
+    std_core_media_image_del(img); /* idempotent */
+
+    std_core_media_pcm* pcm = sh_smedia_make_pcm(3);
+    if (!pcm || pcm->frames != 3 || pcm->channels != 1 || pcm->sampleRate != 48000 || pcm->bits != 16) return 24;
+    if (sh_smedia_pcm_bytes_per_frame(pcm) != 2) return 25;
+    std_core_media_pcm_del(pcm);
+    std_core_media_pcm_del(pcm); /* idempotent */
+    printf("C ABI OK\n");
+    return 0;
+}

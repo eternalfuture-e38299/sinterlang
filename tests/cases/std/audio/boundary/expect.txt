@@ -1,0 +1,12 @@
+empty-decode-handled=1
+text-decode-handled=1
+truncated-decode-handled=1
+missing-file-handled=1
+empty-gain-safe=1
+empty-convert-safe=1
+empty-sample-zero=1
+bad-device-name-empty=1
+bad-capture-handled=1
+unaligned-gain-handled=1
+unaligned-encode-handled=1
+zero-encode-bytes=44

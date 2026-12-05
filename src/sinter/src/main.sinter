@@ -2246,7 +2246,86 @@ fun lz4LinkText(name: str, srcs: List<str>): str {
     ret ""
 }
 
-fun writeCMake(bd: str, name: str, srcs: List<str>, stdName: str, opt: str, m: Manifest, root: str, sinterlibs: List<str>): void {
+/// Vendored header-only dependencies live inside the std package, next to the
+/// feature that uses them:
+///   packages/std/src/std/audio/{miniaudio.h,miniaudio_impl.c}
+///   packages/std/src/std/image/{stb_*.h,stb_impl.c}
+/// Locate them from the std include roots (a project may live anywhere).
+fun findVendorDir(incs: List<str>, root: str, feature: str, header: str): str {
+    var i: i64 = 0
+    while i < incs.size() {
+        val cands = List<str>()
+        cands.add(joinPath(incs.get(i), "std/" + feature))
+        cands.add(joinPath(incs.get(i), "src/std/" + feature))
+        cands.add(joinPath(incs.get(i), "../src/std/" + feature))
+        var ci: i64 = 0
+        while ci < cands.size() {
+            if std.file.exists(joinPath(cands.get(ci), header)) { ret cands.get(ci) }
+            ci = ci + 1
+        }
+        i = i + 1
+    }
+    var p = root
+    var k = 0
+    while k < 12 {
+        val cand = joinPath(p, "packages/std/src/std/" + feature)
+        if std.file.exists(joinPath(cand, header)) { ret cand }
+        val par = parentDir(p)
+        if par.length() == 0 || par == p { ret "" }
+        p = par
+        k = k + 1
+    }
+    ret ""
+}
+
+fun vendorSourceActive(srcs: List<str>, prefix: str): bool {
+    var i: i64 = 0
+    while i < srcs.size() {
+        val b = baseOfPath(srcs.get(i))
+        if b.startsWith(prefix) { ret true }
+        i = i + 1
+    }
+    ret false
+}
+
+/// Header-only vendored dependencies are compiled as explicit implementation
+/// translation units, never linked as shared objects.  The generated module C
+/// only calls the small `sinter_audio_*` / `sinter_image_*` facades, so it
+/// stays free of vendor header includes (important for `cc -fsyntax-only`
+/// regression checks and direct `sinter compile`).
+fun vendorLinkText(name: str, srcs: List<str>, incs: List<str>, root: str): str {
+    // Match implementation submodules only (`sinter_std_audio_decode.c`),
+    // not the empty facade (`sinter_std_audio.c`): a disabled feature must not
+    // drag the vendored implementation into the C build.
+    val audio = vendorSourceActive(srcs, "sinter_std_audio_")
+    val image = vendorSourceActive(srcs, "sinter_std_image_")
+    if !audio && !image { ret "" }
+    var out = ""
+    if audio {
+        val ad = findVendorDir(incs, root, "audio", "miniaudio.h")
+        if ad.length() == 0 {
+            ret "message(FATAL_ERROR \"std.audio: miniaudio.h not found in the std package\")\n"
+        }
+        out = out + "target_include_directories(" + name + " PRIVATE \"" + ad + "\")\n"
+        out = out + "target_sources(" + name + " PRIVATE \"" + ad + "/miniaudio_impl.c\")\n"
+    }
+    if image {
+        val id = findVendorDir(incs, root, "image", "stb_image.h")
+        if id.length() == 0 {
+            ret "message(FATAL_ERROR \"std.image: stb headers not found in the std package\")\n"
+        }
+        out = out + "target_include_directories(" + name + " PRIVATE \"" + id + "\")\n"
+        out = out + "target_sources(" + name + " PRIVATE \"" + id + "/stb_impl.c\")\n"
+    }
+    out = out + "if(UNIX AND NOT APPLE)\n"
+    out = out + "    target_link_libraries(" + name + " PRIVATE m dl pthread)\n"
+    out = out + "elseif(APPLE)\n"
+    out = out + "    target_link_libraries(" + name + " PRIVATE m)\n"
+    out = out + "endif()\n"
+    ret out
+}
+
+fun writeCMake(bd: str, name: str, srcs: List<str>, stdName: str, opt: str, m: Manifest, root: str, sinterlibs: List<str>, incs: List<str>): void {
     var cm = "cmake_minimum_required(VERSION 3.20)\n"
     cm = cm + "project(" + name + " VERSION " + m.version + " LANGUAGES C)\n"
     cm = cm + "add_compile_definitions(SINTER_VERSION_STRING=\\\"" + m.version + "\\\")\n"
@@ -2274,6 +2353,7 @@ fun writeCMake(bd: str, name: str, srcs: List<str>, stdName: str, opt: str, m: M
 
     cm = cm + cryptoLinkText(name, srcs)
     cm = cm + lz4LinkText(name, srcs)
+    cm = cm + vendorLinkText(name, srcs, incs, root)
     cm = cm + androidStdLinkText(name, srcs)
     cm = cm + sinterlibLinkText(name, sinterlibs)
     cm = cm + linkSpecText(name, m.subdirs, m.libs, m.includes, m.defs, m.options, root, bd, "link")
@@ -2354,7 +2434,7 @@ fun buildProject(runAfter: bool, debug: bool, stdName: str, opt: str, incs: List
     val bd = buildDir(root)
     std.file.mkdirs(bd)
     val sinterlibs = readSinterlibs(gd)
-    writeCMake(bd, m.name, srcs, stdName, opt, m, root, sinterlibs)
+    writeCMake(bd, m.name, srcs, stdName, opt, m, root, sinterlibs, incs)
     val inputs = List<str>()
     var i: i64 = 0
     while i < srcs.size() {

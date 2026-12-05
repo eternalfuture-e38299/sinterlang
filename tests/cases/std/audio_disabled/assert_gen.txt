@@ -1,0 +1,7 @@
+# Feature-gated facade: no generated audio implementation symbols.
+==0|sh_std_audio_
+==0|sinter_std_audio_impl
+==0|sinter_audio_
+==0|miniaudio_impl.c
+==0|miniaudio.h
+==0|ma_engine_init

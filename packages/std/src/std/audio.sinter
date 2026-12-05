@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.audio` — decode, enumerate, play and capture PCM with miniaudio.
+//
+// Features (defaults come from `full`):
+//   audio       / audio_mini : decode, DSP, context and capture
+//   audio_full  / full       : additionally builds the playback engine/sounds
+//
+// The facade is compile-time gated: with an explicit `features = []` manifest,
+// `import std.audio` resolves to an empty module and no audio implementation
+// source is requested from CMake.  Requesting a feature enables the matching
+// modules:
+//
+//     import std.audio
+//
+//     val pcm = decodeFile("tone.wav")
+//     println(pcm.frames)
+module std.audio
+
+if::compilation (hasFeature("audio") || hasFeature("audio_full") ||
+                 hasFeature("audio_mini") || hasFeature("full")) {
+    import std.audio.context
+    import std.audio.decode
+    import std.audio.encode
+    import std.audio.sound
+    import std.audio.capture
+    import std.audio.dsp
+}

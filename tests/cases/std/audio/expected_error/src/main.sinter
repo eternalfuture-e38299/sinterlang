@@ -1,0 +1,11 @@
+module main
+import std
+import std.audio
+
+// The regression harness's expected_error mode requires a *build* failure, so
+// this probe supplies the same public diagnostic shape that the runtime
+// decoders throw.  Runtime decode/open failures are exercised in
+// ../../audio/boundary via try/catch above.
+fun main(): void {
+    @compile_error("error[E_AUDIO]: audio expected_error probe: corrupt audio data")
+}

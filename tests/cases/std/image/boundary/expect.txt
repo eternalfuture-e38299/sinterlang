@@ -1,0 +1,12 @@
+empty=error
+truncated=error
+one=1x1 ch=4 stride=4
+one-pixel=17,34,51,255
+channels=error
+resize-zero=error
+resize-short=error
+oversized=error
+missing=error
+font-empty=error
+pack-zero=error
+pack-overflow-count=1 all=0 packed0=0

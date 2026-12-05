@@ -35,3 +35,29 @@ pub fun bytes_len(b: bytes): i32 => b.len as i32
 pub fun bytes_echo(b: bytes): bytes => b
 
 pub fun bytes_slice(b: bytes, start: i32, end: i32): bytes => b.slice(start as i64, end as i64)
+
+// Mirror of the stable `std.core.media` layout.  Image/Pcm live here as
+// ordinary pub classes so the generated `.sinterlib` and ABI header carry the
+// exact field order: data, then dimensions/stride (Image) or frame metadata
+// (Pcm).  Append-only: new fields go at the end.
+pub class Image(val data: bytes, val w: i32, val h: i32, val channels: i32, val stride: i32) {
+    pub fun pixels(): i64 => self.data.len()
+}
+
+pub class Pcm(val data: bytes, val frames: i32, val channels: i32, val sampleRate: i32, val bits: i32) {
+    pub fun bytesPerFrame(): i32 => self.channels * (self.bits / 8)
+}
+
+pub fun make_image(n: i32): Image {
+    val b = bytes(n as i64)
+    var i: i64 = 0
+    while i < (n as i64) {
+        b.data[i] = (i + 70) as u8
+        i = i + 1
+    }
+    ret Image(b, n, 1, 4, n * 4)
+}
+
+pub fun image_pixels(img: Image): i64 => img.pixels()
+
+pub fun make_pcm(n: i32): Pcm => Pcm(bytes((n * 2) as i64), n, 1, 44100, 16)

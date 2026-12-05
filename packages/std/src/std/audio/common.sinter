@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Shared diagnostic surface for the `std.audio` implementation modules.
+// The C facade stores the miniaudio failure text; every public wrapper turns it
+// into a single `error[E_AUDIO]` message so callers see the same shape.
+module std.audio.common
+
+import std
+
+bind C fun sinter_audio_last_error(): str
+
+/// Build the public `error[E_AUDIO]` message from the C facade's last error.
+/// Falls back to a generic message when the facade did not leave one.
+pub fun audioError(): str {
+    val detail = sinter_audio_last_error()
+    if detail.length() == 0 {
+        ret "error[E_AUDIO]: audio operation failed"
+    }
+    ret "error[E_AUDIO]: " + detail
+}

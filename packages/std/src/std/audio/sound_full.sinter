@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// Playback engine implementation selected by `audio_full` / `full`.
+// Kept in its own module because compile-time `if::compilation` blocks cannot
+// contain `pub` declarations in this language version.
+module std.audio.sound_full
+
+import std
+import std.audio.common
+import std.core.media
+
+bind C fun sinter_audio_engine_new(): ptr
+bind C fun sinter_audio_engine_free(handle: ptr): void
+bind C fun sinter_audio_engine_ready(handle: ptr): i64
+bind C fun sinter_audio_engine_set_volume(handle: ptr, volume: f64): i32
+bind C fun sinter_audio_engine_get_volume(handle: ptr): f64
+
+bind C fun sinter_audio_sound_from_file(engine: ptr, path: str): ptr
+bind C fun sinter_audio_sound_from_bytes(engine: ptr, data: bytes): ptr
+bind C fun sinter_audio_sound_free(handle: ptr): void
+bind C fun sinter_audio_sound_play(handle: ptr): i32
+bind C fun sinter_audio_sound_stop(handle: ptr): i32
+bind C fun sinter_audio_sound_is_playing(handle: ptr): i64
+bind C fun sinter_audio_sound_at_end(handle: ptr): i64
+bind C fun sinter_audio_sound_set_volume(handle: ptr, volume: f64): void
+bind C fun sinter_audio_sound_get_volume(handle: ptr): f64
+bind C fun sinter_audio_sound_set_pan(handle: ptr, pan: f64): void
+bind C fun sinter_audio_sound_get_pan(handle: ptr): f64
+bind C fun sinter_audio_sound_set_looping(handle: ptr, looping: i64): void
+bind C fun sinter_audio_sound_is_looping(handle: ptr): i64
+bind C fun sinter_audio_sound_length_frames(handle: ptr): i64
+bind C fun sinter_audio_sound_seek(handle: ptr, frame: i64): i32
+
+/// A miniaudio playback engine.  Construction opens the default playback
+/// device; on a headless machine it throws `error[E_AUDIO]`.
+pub class AudioEngine {
+    var handle: ptr
+
+    AudioEngine() {
+        self.handle = sinter_audio_engine_new()
+        if self.handle == null { throw audioError() }
+    }
+
+    ~AudioEngine() {
+        sinter_audio_engine_free(self.handle)
+        self.handle = null
+    }
+
+    /// True when the playback device was opened successfully.
+    pub fun ready(): bool => self.handle != null
+
+    /// Master volume, linear (1.0 is unity gain).
+    pub fun setVolume(volume: f64): void {
+        val rc = sinter_audio_engine_set_volume(self.handle, volume)
+        if rc != 0 { throw audioError() }
+    }
+
+    pub fun volume(): f64 => sinter_audio_engine_get_volume(self.handle)
+
+    /// Load a sound file (WAV/FLAC/MP3) into this engine.
+    pub fun loadSound(path: str): Sound => soundFromFile(self, path)
+
+    /// Load a sound from an in-memory audio file.
+    pub fun loadSoundBytes(data: bytes): Sound => soundFromBytes(self, data)
+}
+
+/// A decoded sound owned by an engine.  The engine must outlive the sound.
+pub class Sound {
+    var handle: ptr
+
+    Sound(engine: AudioEngine, handle: ptr) {
+        if handle == null {
+            throw "error[E_AUDIO]: sound is not initialized"
+        }
+        self.handle = handle
+    }
+
+    ~Sound() {
+        sinter_audio_sound_free(self.handle)
+        self.handle = null
+    }
+
+    /// Start (or resume) playback.  Throws `error[E_AUDIO]` on failure.
+    pub fun play(): void {
+        val rc = sinter_audio_sound_play(self.handle)
+        if rc != 0 { throw audioError() }
+    }
+
+    /// Stop playback without rewinding; call `seek(0)` to restart.
+    pub fun stop(): void {
+        val rc = sinter_audio_sound_stop(self.handle)
+        if rc != 0 { throw audioError() }
+    }
+
+    pub fun isPlaying(): bool => sinter_audio_sound_is_playing(self.handle) != 0
+    pub fun atEnd(): bool => sinter_audio_sound_at_end(self.handle) != 0
+
+    pub fun setVolume(volume: f64): void => sinter_audio_sound_set_volume(self.handle, volume)
+    pub fun volume(): f64 => sinter_audio_sound_get_volume(self.handle)
+
+    pub fun setPan(pan: f64): void => sinter_audio_sound_set_pan(self.handle, pan)
+    pub fun pan(): f64 => sinter_audio_sound_get_pan(self.handle)
+
+    pub fun setLooping(looping: bool): void =>
+        sinter_audio_sound_set_looping(self.handle, looping ? 1 : 0)
+    pub fun isLooping(): bool => sinter_audio_sound_is_looping(self.handle) != 0
+
+    /// Length of the sound in PCM frames, or `error[E_AUDIO]` if unknown.
+    pub fun lengthFrames(): i64 {
+        val n = sinter_audio_sound_length_frames(self.handle)
+        if n < 0 { throw audioError() }
+        ret n
+    }
+
+    /// Seek to a PCM frame.  Throws `error[E_AUDIO]` for invalid/unsupported seeks.
+    pub fun seek(frame: i64): void {
+        val rc = sinter_audio_sound_seek(self.handle, frame)
+        if rc != 0 { throw audioError() }
+    }
+}
+
+/// Load a sound file into `engine`; throws `error[E_AUDIO]` on failure.
+pub fun soundFromFile(engine: AudioEngine, path: str): Sound {
+    val handle = sinter_audio_sound_from_file(engine.handle, path)
+    if handle == null { throw audioError() }
+    ret Sound(engine, handle)
+}
+
+/// Load an in-memory sound into `engine`; throws `error[E_AUDIO]` on failure.
+pub fun soundFromBytes(engine: AudioEngine, data: bytes): Sound {
+    val handle = sinter_audio_sound_from_bytes(engine.handle, data)
+    if handle == null { throw audioError() }
+    ret Sound(engine, handle)
+}

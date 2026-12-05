@@ -1,0 +1,14 @@
+# The facade is imported but no implementation module may be pulled in.
+==0|sinter_image_decode
+==0|sinter_image_encode
+==0|sinter_image_resize
+==0|sinter_image_font_
+==0|sinter_image_pack_rects
+==0|STB_IMAGE_IMPLEMENTATION
+==0|stbi_load_from_memory
+==0|sinter_std_image_decode.c
+==0|sinter_std_image_encode.c
+==0|sinter_std_image_resize.c
+==0|sinter_std_image_draw.c
+==0|stb_impl.c
+==0|stb_image.h

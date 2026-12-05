@@ -7,3 +7,7 @@ b0=1
 echo=4
 slice=2
 s0=2
+iw=4
+ip=4
+pf=3
+pb=2

@@ -1,0 +1,86 @@
+module main
+
+import std
+import std.file
+import std.arrays
+import std.image
+
+fun main(): void {
+    val tiny = readText("fixtures/tiny.png").toBytes()
+
+    try {
+        val bad = imageDecode(bytes(0))
+        println("empty=unexpected-" + fromInt(bad.w))
+    } catch {
+        println("empty=error")
+    }
+
+    try {
+        val bad = imageDecode(readText("fixtures/truncated.png").toBytes())
+        println("truncated=unexpected-" + fromInt(bad.w))
+    } catch {
+        println("truncated=error")
+    }
+
+    val one = imageDecode(readText("fixtures/one.png").toBytes())
+    println("one=" + fromInt(one.w) + "x" + fromInt(one.h) +
+            " ch=" + fromInt(one.channels) + " stride=" + fromInt(one.stride))
+    println("one-pixel=" + fromInt(one.data.data[0] as i64) + "," +
+            fromInt(one.data.data[1] as i64) + "," +
+            fromInt(one.data.data[2] as i64) + "," +
+            fromInt(one.data.data[3] as i64))
+
+    try {
+        val bad = imageDecode(tiny, 5)
+        println("channels=unexpected-" + fromInt(bad.channels))
+    } catch {
+        println("channels=error")
+    }
+
+    try {
+        val bad = imageResize(one, 0, 1)
+        println("resize-zero=unexpected-" + fromInt(bad.w))
+    } catch {
+        println("resize-zero=error")
+    }
+
+    try {
+        val bad = imageResizePixels(bytes(0), 1, 1, 4, 1, 1)
+        println("resize-short=unexpected-" + fromInt(bad.w))
+    } catch {
+        println("resize-short=error")
+    }
+
+    try {
+        val bad = imageResize(one, 2147483647, 1)
+        println("oversized=unexpected-" + fromInt(bad.w))
+    } catch {
+        println("oversized=error")
+    }
+
+    try {
+        val bad = imageLoad("fixtures/does-not-exist.png")
+        println("missing=unexpected-" + fromInt(bad.w))
+    } catch {
+        println("missing=error")
+    }
+
+    try {
+        val bad = imageFont(bytes(0))
+        println("font-empty=unexpected")
+    } catch {
+        println("font-empty=error")
+    }
+
+    try {
+        val bad = imagePackRects(0, 64, intArrayOf(8), intArrayOf(8))
+        println("pack-zero=unexpected-" + fromInt(bad.count()))
+    } catch {
+        println("pack-zero=error")
+    }
+
+    val overflow = imagePackRects(8, 8, intArrayOf(20), intArrayOf(20))
+    println("pack-overflow-count=" + fromInt(overflow.count()) +
+            " all=" + overflow.allPacked() +
+            " packed0=" + overflow.rect(0).packed)
+}

@@ -55,6 +55,21 @@ int main(void) {
     sinter_bytes_free(&made);
     sinter_bytes_free(&made); /* idempotent */
 
+    /* Stable Image/Pcm layout round-trip: construct in the library, read the
+       fields in C, then destroy twice. */
+    shabi_image* img = sh_shabi_make_image(4);
+    if (!img || img->w != 4 || img->h != 1 || img->channels != 4 || img->stride != 16) return 22;
+    if (sinter_bytes_len(img->data) != 4 || sinter_bytes_data(img->data)[0] != 70) return 23;
+    if (sh_shabi_image_pixels(img) != 4) return 24;
+    shabi_image_del(img);
+    shabi_image_del(img); /* idempotent */
+
+    shabi_pcm* pcm = sh_shabi_make_pcm(3);
+    if (!pcm || pcm->frames != 3 || pcm->channels != 1 || pcm->sampleRate != 44100 || pcm->bits != 16) return 25;
+    if (shabi_pcm_bytesPerFrame(pcm) != 2) return 26;
+    shabi_pcm_del(pcm);
+    shabi_pcm_del(pcm); /* idempotent */
+
     puts("C ABI OK");
     return 0;
 }

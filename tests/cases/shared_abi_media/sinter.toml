@@ -1,0 +1,8 @@
+[package]
+name = "shared_abi_media"
+version = "0.1.0"
+entry = "src/main.sinter"
+
+[dependencies]
+std = { version = "1.8.0", source = "path:../../../packages/std" }
+smedia = { version = "0.1.0", source = "path:lib" }

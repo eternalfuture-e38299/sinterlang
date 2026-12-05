@@ -1,0 +1,15 @@
+module shared_abi_media
+
+import std
+import smedia
+
+fun main(): void {
+    val img = make_image(4)
+    println("im=" + fromInt(img.w as i64))
+    println("ip=" + fromInt(image_pixels(img)))
+    del img
+    val pcm = make_pcm(3)
+    println("pf=" + fromInt(pcm.frames as i64))
+    println("pb=" + fromInt(pcm.bytesPerFrame() as i64))
+    del pcm
+}

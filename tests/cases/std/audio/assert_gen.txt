@@ -1,0 +1,7 @@
+# Generated Sinter C must call the facade only; the vendor header lives in the
+# hand-written miniaudio_impl.c translation unit.
+==0|#include "miniaudio.h"
+>=1|miniaudio_impl.c
+==0|sinter_std_audio_impl
+>=1|sh_std_audio_decode_decodeFile
+>=1|sh_std_audio_sound_full

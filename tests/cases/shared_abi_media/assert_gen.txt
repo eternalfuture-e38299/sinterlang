@@ -1,0 +1,2 @@
+>=1|sh_smedia_make_image(
+>=1|std_core_media_image_pixels(

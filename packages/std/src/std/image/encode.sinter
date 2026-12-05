@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// PNG/JPEG/BMP/TGA encoding through the vendored stb_image_write.
+module std.image.encode
+
+import std
+import std.string
+import std.core.media
+
+pub const FORMAT_PNG: i32 = 0
+pub const FORMAT_JPG: i32 = 1
+pub const FORMAT_BMP: i32 = 2
+pub const FORMAT_TGA: i32 = 3
+pub const IMAGE_FORMAT_PNG: i32 = 0
+pub const IMAGE_FORMAT_JPG: i32 = 1
+pub const IMAGE_FORMAT_BMP: i32 = 2
+pub const IMAGE_FORMAT_TGA: i32 = 3
+
+embed C header {
+    #include <stdint.h>
+    int32_t sinter_image_encode(sinter_bytes pixels, int32_t w, int32_t h,
+                                int32_t channels, int32_t stride, int32_t format,
+                                int32_t quality, sinter_bytes* out);
+    const char* sinter_image_last_error(void);
+}
+
+bind C fun sinter_image_encode(pixels: bytes, w: i32, h: i32, channels: i32, stride: i32, format: i32, quality: i32, out: *bytes): i32
+bind C fun sinter_image_last_error(): cstr
+
+fun encodeError(): str => fromCStr(sinter_image_last_error())
+
+fun encodeFailure(): str => "error[E_IMAGE]: " + encodeError()
+
+/// Encode an owned image.  `format` is one of the `FORMAT_*` constants;
+/// `quality` applies to JPEG only (1..100, clamped).
+pub fun encodeImageBytes(img: Image, format: i32 = FORMAT_PNG, quality: i32 = 90): bytes {
+    if img.w <= 0 || img.h <= 0 || img.channels <= 0 || img.channels > 4 {
+        throw "error[E_IMAGE]: cannot encode an image with invalid dimensions or channel count"
+    }
+    if img.stride < img.w * img.channels {
+        throw "error[E_IMAGE]: image stride is smaller than width * channels"
+    }
+    var out = bytes(0)
+    val rc = sinter_image_encode(img.data, img.w, img.h, img.channels, img.stride,
+                                 format, quality, &out)
+    if rc != 0 {
+        throw encodeFailure()
+    }
+    ret out
+}
+
+pub fun encodePng(img: Image): bytes => encodeImageBytes(img, FORMAT_PNG, 0)
+
+pub fun encodeJpg(img: Image, quality: i32 = 90): bytes => encodeImageBytes(img, FORMAT_JPG, quality)
+
+pub fun encodeBmp(img: Image): bytes => encodeImageBytes(img, FORMAT_BMP, 0)
+
+pub fun encodeTga(img: Image): bytes => encodeImageBytes(img, FORMAT_TGA, 0)
+
+pub fun imageEncode(img: Image, format: i32 = IMAGE_FORMAT_PNG, quality: i32 = 90): bytes => encodeImageBytes(img, format, quality)
+
+pub fun imageEncodePng(img: Image): bytes => encodePng(img)
+
+pub fun imageEncodeJpg(img: Image, quality: i32 = 90): bytes => encodeJpg(img, quality)
+
+pub fun imageEncodeBmp(img: Image): bytes => encodeBmp(img)
+
+pub fun imageEncodeTga(img: Image): bytes => encodeTga(img)

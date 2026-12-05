@@ -1,0 +1,7 @@
+module main
+import std
+import std.audio
+
+fun main(): void {
+    println("audio-disabled-ok")
+}

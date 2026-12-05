@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.audio.sound` — playback engine facade.
+//
+// The `audio` feature (and explicit `audio_full` / `full`) selects the real
+// miniaudio engine; only explicit `audio_mini` selects the placeholder with the
+// same API that reports `error[E_AUDIO]`.  The split lives in modules because
+// compile-time `if::compilation` blocks cannot contain `pub` declarations here.
+module std.audio.sound
+
+if::compilation (hasFeature("audio") || hasFeature("audio_full") || hasFeature("full")) {
+    import std.audio.sound_full
+} else {
+    import std.audio.sound_mini
+}

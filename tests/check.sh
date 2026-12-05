@@ -243,8 +243,10 @@ check_one() {
 case_key() {
     src=$1
     if [ -d "$src" ]; then
-        body=$(cd "$src" && find . -type f ! -path './build/*' -print | LC_ALL=C sort |
-               while IFS= read -r f; do printf '%s\n' "$f"; cat "$f"; done)
+        # Hash bytes directly: `cat` through command substitution drops NUL
+        # bytes, which would let two different binary fixtures collide.
+        body=$(cd "$src" && find . -type f ! -path './build/*' -exec sha256sum {} + |
+               LC_ALL=C sort)
     else
         body=""
     fi

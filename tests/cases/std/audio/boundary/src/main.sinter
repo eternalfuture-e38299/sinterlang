@@ -1,0 +1,77 @@
+module main
+import std
+import std.audio
+
+fun main(): void {
+    var emptyDecode = false
+    try {
+        val pcm = decodeBytes(bytes(0))
+        emptyDecode = pcm.frames == 0
+    } catch (e: str) {
+        emptyDecode = e.startsWith("error[E_AUDIO]")
+    }
+    println("empty-decode-handled=${emptyDecode}")
+
+    var textDecode = false
+    try {
+        val pcm = decodeBytes("this is not audio".toBytes())
+        textDecode = pcm.frames == 0
+    } catch (e: str) {
+        textDecode = e.startsWith("error[E_AUDIO]")
+    }
+    println("text-decode-handled=${textDecode}")
+
+    var truncatedDecode = false
+    try {
+        val pcm = decodeBytes("RIFF".toBytes())
+        truncatedDecode = pcm.frames == 0
+    } catch (e: str) {
+        truncatedDecode = e.startsWith("error[E_AUDIO]")
+    }
+    println("truncated-decode-handled=${truncatedDecode}")
+
+    var missingFile = false
+    try {
+        val pcm = decodeFile("fixture/does-not-exist.wav")
+        missingFile = pcm.frames == 0
+    } catch (e: str) {
+        missingFile = e.startsWith("error[E_AUDIO]")
+    }
+    println("missing-file-handled=${missingFile}")
+
+    val empty = Pcm(bytes(0), 0, 1, 8000, 16)
+    val gained = pcmGain(empty, 2.0)
+    println("empty-gain-safe=${gained.empty() && gained.frames == 0}")
+    val converted = pcmConvert(empty, 8 as i32)
+    println("empty-convert-safe=${converted.empty() && converted.bits == 8}")
+    println("empty-sample-zero=${pcmSample(empty, 0 as i32, 0 as i32) == 0}")
+    println("bad-device-name-empty=${audioPlaybackDeviceName(-1).length() == 0 && audioCaptureDeviceName(9999).length() == 0}")
+
+    var badCapture = false
+    try {
+        val pcm = captureFrames(0, 8000, 1)
+        badCapture = pcm.frames == 0
+    } catch (e: str) {
+        badCapture = e.startsWith("error[E_AUDIO]")
+    }
+    println("bad-capture-handled=${badCapture}")
+
+    var badGain = false
+    try {
+        val pcm = Pcm(bytes(1), 1, 1, 8000, 16)
+        pcmGain(pcm, 2.0)
+    } catch (e: str) {
+        badGain = e.startsWith("error[E_AUDIO]")
+    }
+    println("unaligned-gain-handled=${badGain}")
+
+    var badEncode = false
+    try {
+        encodeWav(Pcm(bytes(1), 1, 1, 8000, 16))
+    } catch (e: str) {
+        badEncode = e.startsWith("error[E_AUDIO]")
+    }
+    println("unaligned-encode-handled=${badEncode}")
+    val zeroWav = encodeWav(Pcm(bytes(0), 0, 1, 8000, 16))
+    println("zero-encode-bytes=${zeroWav.len}")
+}

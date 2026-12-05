@@ -34,6 +34,9 @@
 | v3 属性访问器 | 同上（`accessor`） |
 | 动态库稳定 ABI | 同上（`shared_abi`、`shared_abi_generic_bad`）；C 客户端在 `abi_check.sh` 中编译链接 |
 | 内建 `bytes` 二进制类型 | 同上（`bytes`、`bytes_bad`）；`shared_abi` 覆盖 C ABI 往返 |
+| std.audio | `std/audio` 正例/边界/预期错误、`std/audio_mini`、`std/audio_disabled`；feature `audio[_mini|_full]`，miniaudio 静态编入 |
+| std.image | `std/image` 正例/边界/预期错误、`std/image_disabled`；feature `image`，stb 五件套静态编入 |
+| `Image` / `Pcm` ABI | `std.core.media`；`shared_abi_media` 直接导出标准视图，C 侧读取字段并双重 `_del` |
 | std.simd | `std/simd`、`std/simd_boundary`、`std/simd_unavailable`（`E_SIMD_UNAVAILABLE`） |
 | std.sys.uring | `std/uring`、`std/uring_boundary`、`std/uring_unavailable`（`E_URING_UNAVAILABLE`） |
 | Android 平台事实 | `std.plat.android`：`isAndroid()` / `apiLevel()` / `abi()` 编译期求值；`@cfg(target_api = "24")` |
@@ -98,6 +101,19 @@
 - manifest `features = [...]`：驱动 `hasFeature("...")` 与 `@cfg(feature="...")`，
   未启用的编译期分支（含其中的 `import`）不进入代码生成。缺省 `features` 等价于
   `["full"]`，保持旧工程行为。
+- `std.audio` / `std.image`：header-only 的 miniaudio 0.11.26 与 stb 五件套
+  直接 vendor 在对应功能目录 `packages/std/src/std/{audio,image}/`（不设仓库根部
+  `third_party/`），构建时生成
+  `miniaudio_impl.c` / `stb_impl.c` 的静态目标，不下载也不链接任何 `.so`。
+  feature 门控：`audio` / `audio_full`（缺省，启用 `ma_engine`）、`audio_mini`
+  （保留 API 但引擎调用报 `E_AUDIO`）和 `image`；显式 `features = []` 时 facade 为空、实现源
+  不进入 CMake，`--print-link` 看不到厂商库。解码/编码/缩放/字体/图集
+  输入输出全部走 `bytes`，结构化元数据走 `Image` / `Pcm`。miniaudio 内置
+  解码覆盖 wav/mp3/flac，`std.audio.encode` 可把 16-bit PCM 编回 RIFF/WAVE；
+  Vorbis 需要额外的 `stb_vorbis.c`（未纳入五件套），
+  因此 Vorbis 输入明确报 `E_AUDIO`，不做静默回退。
+- `std.core.media`：`Image` / `Pcm` 及借用视图 `ImageView` / `PcmView`
+  （布局见 3.5）。拥有型视图析构释放 `data`，借用视图不释放；`_del` 幂等。
 - `std.dl`：`dlopen` / `dlsym` / `dlclose`、`RTLD_*` 标志、带版本符号
   (`dlSymVersion`) 与可热重载的 `Plugin`；失败抛 `E_DL_OPEN` / `E_DL_SYMBOL` /
   `E_DL_VERSION` / `E_DL_RELOAD`。它是 std 中唯一允许运行时加载动态库的模块；
@@ -548,6 +564,15 @@ typedef struct sinter_bytes {
   参数按借用处理，返回的 `bytes` 归调用方所有，必须用 `sinter_bytes_free`
   释放；该析构函数幂等，重复调用安全。`bytes` 参数/返回类型不会触发
   `E_EXPORT_GENERIC`。
+- **媒体视图 ABI**：`std.core.media` 的 `Image` / `Pcm` 是非泛型结构化视图，
+  可直接进入 `.sinterlib` 与 C 边界。字段顺序固定：
+  `Image { sinter_bytes data; int32_t w; int32_t h; int32_t channels; int32_t stride; }`，
+  `Pcm { sinter_bytes data; int32_t frames; int32_t channels; int32_t sampleRate; int32_t bits; }`；
+  结构体按 C 自然对齐，末尾同样带 `uint8_t __destroyed`。`stride` 单位是字节，
+  `bits` 是单样本位宽。`Image` / `Pcm` 拥有 `data`，`_del` 幂等释放；
+  `ImageView` / `PcmView` 是同布局的**借用**视图，析构只释放视图自身，不释放
+  `data`。**布局与符号只允许追加**：不得改变字段顺序/类型，新字段只能加在
+  `__destroyed` 之前并提升 ABI 版本。
 - **命名**：C 符号按模块名 + 类型名 snake_case 固定（`shabi_Point` →
   `shabi_point`），不随编译器内部实例名变化；`.sinterlib` 中的类型名使用
   模块内短名（`Point`），调用方重新做模块限定。
@@ -668,6 +693,8 @@ p.reload()
 | `E_AWAIT_NOT_FUTURE` | `await` 的操作数不是 `Future<T>` |
 | `E_AWAIT_BAD_TYPE` | `await` 操作数类型无法解析 |
 | `E_DL_OPEN` / `E_DL_SYMBOL` / `E_DL_VERSION` / `E_DL_RELOAD` | 动态库打开、取符号、版本符号、热重载失败（含加载器原文） |
+| `E_AUDIO` | miniaudio 解码/设备/引擎/捕获失败（无设备、格式错误、越界帧） |
+| `E_IMAGE` | stb 解码/编码/缩放/字体/图集失败（空数据、尺寸/stride 非法、不支持格式） |
 | `E_SIMD_UNAVAILABLE` | `@simd_require` 请求的 ISA 在目标架构/CPU 上不可用 |
 | `E_URING_UNAVAILABLE` | `@require_uring` 目标非 Linux（Android 也拒绝），或运行时 `io_uring_setup` 失败 |
 | `E_ANDROID_UNSUPPORTED` | Android 链接行出现非 libc/liblog/libandroid/libm/libdl 的 `.so`，或 NDK 缺失 / 平台 API 不可用 |
@@ -715,6 +742,17 @@ ROM 预算报告：`packages/std-lite/rom_report.sh`（输出每模块与总计�
 G1 分层库的每模块正向/边界/预期错误用例位于 `tests/cases/std/<group>/`；
 `tests/cases/std/simd_boundary/` 与 `std/uring_boundary/` 分别覆盖零长度、
 单车道尾部以及最小 ring / 零长度 I/O / 非法 fd。
+`std.audio` 由 `tests/cases/std/audio/`（WAV 解码、PCM 采样/DSP、设备枚举、
+捕获与可选引擎）、`audio/boundary/`、`audio/expected_error/`、
+`audio_disabled/` 与 `audio_mini/`（关闭 `ma_engine` 的裁剪档）覆盖；`std.image` 由 `tests/cases/std/image/`（PNG 解码、
+RGBA/stride、缩放、PNG/JPG/BMP/TGA 回读、TrueType 字形、矩形图集）、
+`image/boundary/`、`image/expected_error/` 与 `image_disabled/` 覆盖。
+两个 disabled 用例在 `features = []` 下断言生成 C 与 CMake 不引用
+`sinter_audio_*` / `sinter_image_*`、`miniaudio_impl.c` / `stb_impl.c`。
+`shared_abi/` 另外验证本地 `Image` / `Pcm` 镜像的字段布局与双重 `_del`；
+`shared_abi_media/` 直接从 `std.core.media` 导出 `Image` / `Pcm`，生成的
+`.sinterlib` 自动带上 `import std.core.media`，C 客户端读取字段、调用方法、
+连续两次 `_del`，证明标准媒体视图真正跨动态库 ABI。
 Android 分支由 `tests/cases/std/android_asset`、`android_fd`、
 `android_fd_future`、`android_log`、`android_pki`、`android_process` 覆盖，
 其中 eventfd 用例真实跨线程唤醒 Future；std-lite Android 档由
@@ -740,6 +778,19 @@ Android 分支由 `tests/cases/std/android_asset`、`android_fd`、
 每个用例的 `build/` 在复制后强制清理以避免陈旧产物。整轮没有源码/编译器变化时，
 worker 会批量处理多个用例以减少进程启动开销；有变化时退回小批量以保持负载均衡。
 `tests/check_sinter.sh` 的 stage2 -> stage3 固定点仍严格串行。
+`check_sinter.sh` 复用同一个 `SINTER_TEST_CACHE`：stage0→1/1→2 的生成 C 与
+二进制按“源码树 + 编译器 + VERSION + CC”缓存，命中时只重跑对比与工具链用例；
+每个 stage 的生成 C 用 `xargs -P $SINTER_STAGE_JOBS` 并行编译为目标文件后统一
+链接（`ccache` 在 PATH 中时自动包住 C 编译；查看命中率用 `ccache -s`）。
+`tests/bench_sinter.sh` 以全新 stage 缓存分别测串行与默认并行的墙钟和加速比，
+再复用并行缓存测一次无变更增量（`WARM`）；设置 `SINTER_BASELINE_MS` 时同时
+打印冷启动与增量相对该基线的降幅。本轮实测 `check_sinter.sh` 冷启动
+**283,205 ms**（21/0），相对 `8f9a6c2` 的 **446,217 ms** 下降 **36.5%**；
+`tests/bench_sinter.sh` 实测串行 **300,643 ms** / 并行 **285,569 ms**
+（1.05x）/ 复用并行缓存的 WARM **106,365 ms**，相对基线冷启动下降
+**36.0%**、增量下降 **76.2%**。串行/并行差距较小是因为 stage2 -> stage3
+固定点与 stage0/1 自举本身有顺序依赖，只有生成 C 的编译和工具链项目可以并行；
+因此脚本记录加速比，但以相对基线的实际降幅作为 O3 门槛。
 
 H6 的性能判据是**吞吐比**与**全缓存增量时间**，而不是固定的绝对秒数：
 `tests/bench_throughput.sh` 在同一组代表用例上分别以 `SINTER_TEST_JOBS=1`

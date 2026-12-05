@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.image` - structured raster image support backed by the vendored stb
+// headers in `std/image/`.
+//
+//     val pic = imageLoad("photo.png")            // RGBA Image
+//     val small = imageResize(pic, 128, 96, IMAGE_FILTER_LINEAR)
+//     val png = imageEncodePng(small)
+//
+// This facade only pulls in the implementation modules when the `image`
+// (or historical `full`) feature is enabled.  The modules themselves are
+// separate so callers may import `std.image.decode`, `std.image.encode`,
+// `std.image.resize` or `std.image.draw` directly.  With `features = []`
+// this module exposes no image API and generated C emits no
+// `sinter_image_*` calls.
+module std.image
+
+import std
+
+if::compilation (hasFeature("image") || hasFeature("full")) {
+    import std.image.decode
+    import std.image.encode
+    import std.image.resize
+    import std.image.draw
+}

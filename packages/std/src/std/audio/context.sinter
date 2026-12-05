@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sinter contributors
+
+// `std.audio.context` — backend and device enumeration.
+//
+// This is intentionally a query-only surface: it never opens a playback or
+// capture stream, so calling it on a headless CI machine is safe.  When a
+// backend/device list cannot be obtained, the count is 0 and `audioLastError`
+// carries the miniaudio diagnostic instead of aborting.
+//
+//     import std.audio
+//
+//     println(audioBackendCount())
+//     var i = 0
+//     while i < audioBackendCount() { println(audioBackendName(i)); i = i + 1 }
+module std.audio.context
+
+import std
+import std.audio.common
+
+bind C fun sinter_audio_backend_count(): i64
+bind C fun sinter_audio_backend_name(index: i64): str
+bind C fun sinter_audio_context_backend(): str
+bind C fun sinter_audio_playback_device_count(): i64
+bind C fun sinter_audio_playback_device_name(index: i64): str
+bind C fun sinter_audio_capture_device_count(): i64
+bind C fun sinter_audio_capture_device_name(index: i64): str
+
+/// Number of miniaudio backends compiled into this build (includes `Null`).
+pub fun audioBackendCount(): i64 => sinter_audio_backend_count()
+
+/// Backend name by index; empty string when the index is out of range.
+pub fun audioBackendName(index: i64): str => sinter_audio_backend_name(index)
+
+/// Backend selected by a default `ma_context` (for example `"ALSA"` or
+/// `"Null"`).  Empty string when no context can be created headless.
+pub fun audioContextBackend(): str => sinter_audio_context_backend()
+
+/// Playback devices visible to the default context.  0 when enumeration fails.
+pub fun audioPlaybackDeviceCount(): i64 => sinter_audio_playback_device_count()
+
+/// Playback device name by index; empty string when out of range.
+pub fun audioPlaybackDeviceName(index: i64): str => sinter_audio_playback_device_name(index)
+
+/// Capture devices visible to the default context.  0 when enumeration fails.
+pub fun audioCaptureDeviceCount(): i64 => sinter_audio_capture_device_count()
+
+/// Capture device name by index; empty string when out of range.
+pub fun audioCaptureDeviceName(index: i64): str => sinter_audio_capture_device_name(index)
+
+/// Raw text of the last C-facade failure (without the `error[E_AUDIO]` prefix).
+pub fun audioLastError(): str => sinter_audio_last_error()

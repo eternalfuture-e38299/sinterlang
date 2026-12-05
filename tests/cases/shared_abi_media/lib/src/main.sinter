@@ -1,0 +1,19 @@
+module smedia
+
+import std.core.media
+
+pub fun make_image(n: i32): Image {
+    val b = bytes(n as i64)
+    var i: i64 = 0
+    while i < (n as i64) {
+        b.data[i] = (i + 90) as u8
+        i = i + 1
+    }
+    ret Image(b, n, 1, 4, n * 4)
+}
+
+pub fun image_pixels(img: Image): i64 => img.pixels()
+
+pub fun make_pcm(n: i32): Pcm => Pcm(bytes((n * 2) as i64), n, 1, 48000, 16)
+
+pub fun pcm_bytes_per_frame(p: Pcm): i32 => p.bytesPerFrame()
