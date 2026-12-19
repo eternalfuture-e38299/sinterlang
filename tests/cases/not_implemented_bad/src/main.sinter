@@ -16,9 +16,20 @@ ext val str.empty: bool get() = self.len() == 0
 
 fun unioner(x: i64): i64 | str => x
 
+class UnionField {
+    var x: i64 | str = 0
+}
+
+fun unionArg(x: i64 | str): void {
+}
+
 fun ptrs(p: *i64): i64 {
     val q = addrOf(p)
     val z = @p
+    val a = ptrOf(p)
+    val b = ptrAdd(p, 1)
+    val c = ptrSub(p, 1)
+    val d = ptrDiff(p, p)
     ret 0
 }
 

@@ -1,0 +1,4 @@
+// sinterlib dlopen lib=does_not_exist
+module nolib
+
+bind C fun absent[absent_symbol](): i64

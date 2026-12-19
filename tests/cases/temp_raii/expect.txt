@@ -1,0 +1,18 @@
+del stmt
+after stmt
+take arg
+del arg
+after take 9
+use make
+del make
+after use 7
+make
+del make
+after member
+del copy
+after copy copy
+del copy
+take arg2
+del arg2
+after nested 9
+end

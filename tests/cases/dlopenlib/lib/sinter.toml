@@ -1,0 +1,8 @@
+[package]
+name = "mlib"
+version = "0.1.0"
+entry = "src/main.sinter"
+artifact = "shared"
+
+[dependencies]
+std = { version = "1.9.0", source = "path:../../../../packages/std" }

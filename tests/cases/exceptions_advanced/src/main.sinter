@@ -1,0 +1,53 @@
+module exceptions_advanced
+import std
+class R(val n: str) { ~R() { println("dtor " + self.n) } }
+fun boom(): void { throw "boom" }
+fun inCatch(): i64 {
+    val o = R("o")
+    try {
+        throw "x"
+    } catch (e: str) {
+        println("inCatch caught " + e)
+        ret 5
+    } finally {
+        println("inCatch fin " + o.n)
+    }
+}
+fun main(): void {
+    try {
+        defer println("caller-defer")
+        val r = R("r1")
+        boom()
+    } catch (e: str) {
+        println("caught1 " + e)
+    }
+    try {
+        try {
+            throw "e1"
+        } catch (e: str) {
+            println("catch1 " + e)
+            throw "e2"
+        } finally {
+            println("fin1")
+        }
+    } catch (e: str) {
+        println("outer " + e)
+    }
+    try {
+        try {
+            throw "e3"
+        } finally {
+            println("fin2")
+            throw "e4"
+        }
+    } catch (e: str) {
+        println("outer2 " + e)
+    }
+    println("rc=" + fromInt(inCatch()))
+    try {
+        throw "anon"
+    } catch {
+        println("anoncaught")
+    }
+    println("done")
+}

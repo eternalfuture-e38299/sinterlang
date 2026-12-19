@@ -1,0 +1,6 @@
+// sinterlib dlopen lib=glib dlopen=../lib/build/cmake/libglib.so
+module manual
+// Hand-written declaration for a global in a dlopen'd C library: optional
+// type defaults to i64, and @export names the real library symbol.
+@export("glib_count")
+var shared_count

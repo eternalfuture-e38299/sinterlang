@@ -1,0 +1,15 @@
+module sinter_cast_cfnptr
+
+import std
+
+embed C {
+int64_t cast_probe(void) { return 7; }
+}
+
+bind C fun cast_probe(): i64
+
+fun main(): void {
+    val p = cast_probe as cfnptr
+    val q = p as ptr
+    println((q as cfnptr) as i64 != 0)
+}

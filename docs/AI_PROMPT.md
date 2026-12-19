@@ -4,7 +4,7 @@
 
 ```text
 你在维护 /home/eternalfuture/CLionProjects/cinder/Sinter。
-先读 docs/EXTENSIONS.md 和 docs/LANGUAGE.md，再读任务涉及的源码。
+先读 docs/AI_SKILL.md、docs/EXTENSIONS.md 和 docs/LANGUAGE.md，再读任务涉及的源码。
 BIN=${BIN:-src/sinter/build/cmake/sinter}
 
 硬约束：
@@ -14,6 +14,8 @@ BIN=${BIN:-src/sinter/build/cmake/sinter}
 4. 每次改动后运行：
    CC=clang sh tests/check.sh "$BIN"
    CC=clang sh tests/check_sinter.sh "$BIN"
+   CC=clang sh tests/check_sinter_lsp.sh "$BIN"
+   sh tests/check_site.sh
    并确认 stage2/stage3 生成 C 逐字节一致。
 5. Sinter 诊断走 `check.sh` 的 `expected_error.txt` / `expect_warn.txt`，不走
    `sinterd diagnose`（后者只处理 C 诊断）。
@@ -35,30 +37,31 @@ BIN=${BIN:-src/sinter/build/cmake/sinter}
 - @packed / @align / @threadlocal / @atomic
 - @section / @used / @weak / @constructor / @destructor
 - @unroll / @simd
-- @ct_only / @static_assert / @compile_error / @cfg
+- @ct_only / @static_assert / @compile_error / @cfg / @simd_require / @require_uring
+- @tailcall（同函数尾调用 goto 复用栈帧；误用报 E_TAILCALL_SITE）
+- @stack（局部对象 alloca；逃逸/超限报 E_STACK_ESCAPE / E_STACK_TOO_LARGE）
+- @arena（块/函数区域分配；逃逸/手动删除报 E_ARENA_ESCAPE / E_ARENA_FREE）
+- @sync（类方法互斥、字段/局部原子访问；重入/await 冲突报对应错误）
 - if / when / try 表达式；尾 lambda + 隐式 it；let 解构；with；downTo/step
 - apply / also / run / let / takeIf / takeUnless
 - typealias；::fn / Type::member；use ... as / .{...} / .*
 - 命名参数任意顺序；重复/未知命名参数报错
 
-明确未实现（必须报错/告警，不能静默）：
-- @tailcall -> 已实现（同函数尾调用 goto 复用栈帧；误用报 E_TAILCALL_SITE）
-- @stack -> 已实现（局部对象 alloca；逃逸/超限报 E_STACK_ESCAPE / E_STACK_TOO_LARGE）
-- @arena -> E_NOT_IMPLEMENTED
-- @sync / @nosync / @bounds / @no_bounds / @check / @reflect / @no_reflect -> W_IGNORED
+明确未实现或受限（必须报错/告警，不能静默）：
+- @nosync / @bounds / @no_bounds / @check / @reflect / @no_reflect -> W_IGNORED
 - @rt_only 函数在 CTFE 中被调用 -> E_CT_IMPURE（运行时调用不报）
 - @comptime fun -> W_COMPTIME_RUNTIME（当前生成运行时函数）
 - defer 引用 try 作用域局部变量 -> W_DEFER_EXC
 
 v3 尚未实现（语法可解析，但会报 E_NOT_IMPLEMENTED，不得声称已生效）：
 - inline fun 内联展开、break value、委托属性、扩展属性、联合类型
-- 指针糖：@p、addrOf/ptrOf/ptrAdd/ptrSub/ptrDiff、?->、span<T>
+- 指针糖：@p、addrOf/ptrOf/ptrAdd/ptrSub/ptrDiff（报 E_NOT_IMPLEMENTED）；?->、span<T> 仍未实现
 - `@unroll` 现已支持字面量、@const 全局与 @comptime 调用；运行时变量报 E_CT_COND
 
 禁止事项：
-- 不要把 @arena 静默忽略；必须 E_NOT_IMPLEMENTED。
+- @arena 已实现；逃逸/手动删除必须报 E_ARENA_ESCAPE / E_ARENA_FREE。
 - @tailcall / @stack 只在明确适用的位置生效，误用必须报对应错误。
-- 不要把 @sync / @nosync / @bounds / @no_bounds / @check / @reflect / @no_reflect 当成已生效。
+- 不要把 @nosync / @bounds / @no_bounds / @check / @reflect / @no_reflect 当成已生效；@sync 已生效。
 - 函数内 `embed C { ... }` 只允许语句序列：
   - 含预处理指令报 E_EMBED_PREPROC；
   - 含声明/定义报 E_EMBED_DECL；

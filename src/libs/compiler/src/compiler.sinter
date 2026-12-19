@@ -7,6 +7,7 @@ module compiler
 import std
 import std.file
 import std.string
+import std.text
 import std.list
 import std.io
 import syntax
@@ -29,12 +30,15 @@ fun defaultOut(path: str): str {
     ret path + ".c"
 }
 
-pub fun addFwdTypes(cg: CodeGen, out: List<str>): void {
+pub fun addFwdTypes(cg: CodeGen, out: List<str>, seen: HashMap<str, i64>): void {
     val decls = cg.fwdDecls()
     var i: i64 = 0
     while i < decls.size() {
         val d = decls.get(i)
-        if out.indexOf(d) < 0 { out.add(d) }
+        if !seen.containsKey(d) {
+            seen.put(cloneText(d), 1)
+            out.add(d)
+        }
         i = i + 1
     }
 }
@@ -215,37 +219,97 @@ fun resolveImport(name: str, base: str, incs: List<str>): str {
     ret ""
 }
 
+/// Concatenate the leading `// sinterlib ...` directive comment lines of a
+/// `.sinterlib` file.  Generated files carry a few header comments before the
+/// `module` line, so scan all leading comments rather than only line one.
+fun sinterlibDirectiveText(path: str): str {
+    val text = readText(path)
+    val lines = split(text, "\n")
+    var out = ""
+    var i: i64 = 0
+    var guard: i64 = 0
+    while i < lines.size() && guard < 24 {
+        val line = lines.get(i).trim()
+        if line.length() == 0 { i = i + 1; guard = guard + 1; continue }
+        if line.startsWith("//") {
+            // Only real directive lines count: `// sinterlib ...`.
+            // Prose comments that merely mention "sinterlib" (the generated
+            // header explains how to select link mode) must not be parsed as
+            // directives, or the default dlopen mode would look like `link`.
+            if line.startsWith("// sinterlib") {
+                if out.length() > 0 { out = out + " " }
+                out = out + line
+            }
+            i = i + 1
+            guard = guard + 1
+            continue
+        }
+        break
+    }
+    ret out
+}
+
+/// Value after `key=` inside a sinterlib directive, stopping at space, tab,
+/// comma, semicolon or quotes (quotes around the value are stripped).
+fun sinterlibDirectiveValue(directive: str, key: str): str {
+    val needle = key + "="
+    val k = directive.indexOf(needle)
+    if k < 0 { ret "" }
+    var j = k + needle.length()
+    while j < directive.length() && (directive.at(j) == 32 || directive.at(j) == 9) { j = j + 1 }
+    var quote = 0
+    if j < directive.length() && (directive.at(j) == 34 || directive.at(j) == 39) {
+        quote = directive.at(j)
+        j = j + 1
+    }
+    var out = ""
+    while j < directive.length() {
+        val c = directive.at(j)
+        if quote != 0 {
+            if c == quote { break }
+        } else {
+            if c == 32 || c == 9 || c == 44 || c == 59 || c == 34 || c == 39 { break }
+        }
+        out = out + directive.substring(j, j + 1)
+        j = j + 1
+    }
+    ret out
+}
+
+/// True when the `.sinterlib` directive selects runtime `dlopen`/`dlsym`
+/// binding instead of link-time `-l<lib>` binding.
+fun sinterlibIsDlopen(path: str): bool {
+    val dir = sinterlibDirectiveText(path)
+    // Runtime dlopen is the default: importing a `.sinterlib` never adds a
+    // link-time `-l<lib>` dependency.  `// sinterlib link` restores link-time
+    // binding for callers that explicitly want DT_NEEDED/RPATH semantics.
+    if dir.indexOf("dlopen") >= 0 { ret true }
+    if dir.indexOf("link") >= 0 { ret false }
+    ret true
+}
+
+/// Explicit path/soname for a dlopen binding (`dlopen=<path>` / `path=<path>`).
+fun sinterlibDlopenExplicit(path: str): str {
+    val dir = sinterlibDirectiveText(path)
+    var v = sinterlibDirectiveValue(dir, "dlopen")
+    if v.length() > 0 { ret v }
+    v = sinterlibDirectiveValue(dir, "path")
+    if v.length() > 0 { ret v }
+    ret sinterlibDirectiveValue(dir, "file")
+}
+
 /// Library name a `.sinterlib` binds to.
 ///
 /// Convention: `mylib.sinterlib` links `-lmylib`, so a native library is
 /// described by naming the file after it (`m.sinterlib` -> `-lm`, `z` ->
-/// `z.sinterlib` -> `-lz`).  An optional first-line directive overrides it:
-/// `// sinterlib lib=mylib`.
+/// `z.sinterlib` -> `-lz`).  An optional leading directive overrides it:
+/// `// sinterlib lib=mylib`.  In dlopen mode (`// sinterlib dlopen`) the same
+/// name selects runtime candidates `lib<mylib>.so` / `.dylib` / `.dll`.
 fun sinterlibLibName(path: str): str {
     val base = baseNameNoExt(path)
-    val text = readText(path)
-    val head = text.length() > 400 ? text.substring(0, 400) : text
-    // Only the first line can carry the directive.
-    var lineEnd: i64 = head.indexOf("\n")
-    if lineEnd < 0 { lineEnd = head.length() }
-    val first = head.substring(0, lineEnd)
-    val k = first.indexOf("sinterlib")
-    if k < 0 { ret base }
-    val e = first.indexOf("lib=")
-    if e < k { ret base }
-    var v = ""
-    var j: i64 = e + 4
-    while j < first.length() {
-        val c = first.substring(j, j + 1)
-        if c == " " { j = first.length() } else {
-            if c == "\t" { j = first.length() } else {
-                if c == "," { j = first.length() } else {
-                    v = v + c
-                    j = j + 1
-                }
-            }
-        }
-    }
+    val dir = sinterlibDirectiveText(path)
+    if dir.length() == 0 { ret base }
+    val v = sinterlibDirectiveValue(dir, "lib")
     if v.length() > 0 { ret v }
     ret base
 }
@@ -313,14 +377,26 @@ fun fileIsPrivate(ast: Ast, root: i64, from: i64): bool {
 ///
 /// The module node is marked too, so tools (and future passes) can tell the
 /// whole module is declaration-only.
-fun markDeclOnly(ast: Ast, root: i64, from: i64, to: i64): void {
+fun markDeclOnly(ast: Ast, root: i64, from: i64, to: i64, path: str): void {
+    val isDl = sinterlibIsDlopen(path)
+    val dlLib = isDl ? sinterlibLibName(path) : ""
+    val dlDir = isDl ? dirOf(path) : ""
+    val dlExplicit = isDl ? sinterlibDlopenExplicit(path) : ""
     var i: i64 = from
     while i < to {
         val n = ast.child(root, i)
         val k = ast.kind(n)
-        if k == NodeKind.Module { ast.setFlags(n, ast.flag(n) + F_SINTERLIB) }
+        if k == NodeKind.Module {
+            ast.setFlags(n, ast.flag(n) + F_SINTERLIB)
+            if isDl { ast.addAnnotation(n, "sinterlib_dlopen|" + dlLib + "|" + dlDir + "|" + dlExplicit) }
+        }
         if k == NodeKind.Fun {
             if bodyIsEmpty(ast, n) { ast.setFlags(n, ast.flag(n) + F_SINTERLIB) }
+        }
+        if k == NodeKind.Field {
+            // Module-level globals declared in a `.sinterlib` belong to the
+            // dynamic library; the consumer only declares/accesses them.
+            ast.setFlags(n, ast.flag(n) + F_SINTERLIB)
         }
         if k == NodeKind.Class || k == NodeKind.Enum {
             var c: i64 = 0
@@ -478,7 +554,7 @@ fun loadModule(ast: Ast, root: i64, path: str, diags: Diagnostics, incs: List<st
     // `.sinterlib` is a declaration-only module: the C backend emits
     // prototypes instead of bodies for everything it declares without a body,
     // so the symbols come from the linked dynamic library.
-    if path.endsWith(".sinterlib") { markDeclOnly(ast, root, before, end) }
+    if path.endsWith(".sinterlib") { markDeclOnly(ast, root, before, end, path) }
     val mixLite = List<i64>()
     val mixStd = List<i64>()
     var i: i64 = before
@@ -650,7 +726,8 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
     while li < seen.size() {
         val p = seen.get(li)
         if p.endsWith(".sinterlib") {
-            libList = libList + dirOf(p) + "\t" + sinterlibLibName(p) + "\n"
+            val mode = sinterlibIsDlopen(p) ? "\tdlopen" : ""
+            libList = libList + dirOf(p) + "\t" + sinterlibLibName(p) + mode + "\n"
         }
         li = li + 1
     }
@@ -663,18 +740,18 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
     val rtPath = joinPath(outDir, "sinter_runtime.c")
     val rtHPath = joinPath(outDir, "sinter_runtime.h")
     writeTextIfChanged(rtHPath, rtH)
-    writeTextIfChanged(rtPath, rtH + "\n" + runtimeSourceText())
+    writeTextIfChanged(rtPath, "#include \"sinter_runtime.h\"\n\n" + runtimeSourceText())
     if usesAsync {
         writeTextIfChanged(joinPath(outDir, "sinter_async_runtime.h"), asyncRuntimeHeaderText())
-        writeTextIfChanged(joinPath(outDir, "sinter_async_runtime.c"), asyncRuntimeHeaderText() + "\n" + asyncRuntimeSourceText())
+        writeTextIfChanged(joinPath(outDir, "sinter_async_runtime.c"), "#include \"sinter_async_runtime.h\"\n\n" + asyncRuntimeSourceText())
     }
     if usesBytes {
         writeTextIfChanged(joinPath(outDir, "sinter_bytes_runtime.h"), bytesRuntimeHeaderText())
-        writeTextIfChanged(joinPath(outDir, "sinter_bytes_runtime.c"), bytesRuntimeHeaderText() + "\n" + bytesRuntimeSourceText())
+        writeTextIfChanged(joinPath(outDir, "sinter_bytes_runtime.c"), "#include \"sinter_bytes_runtime.h\"\n\n" + bytesRuntimeSourceText())
     }
     if usesArena {
         writeTextIfChanged(joinPath(outDir, "sinter_arena_runtime.h"), arenaRuntimeHeaderText())
-        writeTextIfChanged(joinPath(outDir, "sinter_arena_runtime.c"), arenaRuntimeHeaderText() + "\n" + arenaRuntimeSourceText())
+        writeTextIfChanged(joinPath(outDir, "sinter_arena_runtime.c"), "#include \"sinter_arena_runtime.h\"\n\n" + arenaRuntimeSourceText())
     }
 
     // Each module emits its own .c/.h pair.  There is no shared
@@ -686,6 +763,7 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
     // Every module header may name a type owned by any other module, so the
     // program-wide tag declarations are gathered across all passes.
     val fwd = List<str>()
+    val fwdSeen = HashMap<str, i64>()
     var bad: i64 = 0
     var exportText = ""
 
@@ -703,6 +781,16 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
         srcs.add(joinPath(outDir, "sinter_arena_runtime.c"))
         srcNames.add("sinter_arena_runtime.c")
     }
+    // Program-wide analysis runs once; every module header/body adopts a
+    // private copy of these facts and only streams its own C output.
+    val analysisDiags = Diagnostics()
+    val analyzer = CodeGen(ast, analysisDiags, optLevel)
+    analyzer.setAsyncSupport(usesAsync)
+    analyzer.setArenaSupport(usesArena)
+    analyzer.enableStatic()
+    analyzer.analyzeProgram(root)
+    printDiags(analysisDiags)
+    bad = bad + hardDiagCount(analysisDiags)
     var mi: i64 = 0
     while mi < mods.size() {
         val mod = mods.get(mi)
@@ -712,6 +800,7 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
         val guard = "SINTER_MODULE_" + safeName(mod) + "_H"
         val hDiags = Diagnostics()
         val hGen = CodeGen(ast, hDiags, optLevel)
+        hGen.adoptFacts(analyzer)
         hGen.setAsyncSupport(usesAsync)
         hGen.setArenaSupport(usesArena)
         val hBody = hGen.generateModuleHeader(root, mod)
@@ -740,12 +829,13 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
         htext = htext + "#ifndef " + guard + "\n#define " + guard + "\n\n"
         htext = htext + hBody + "\n"
         htext = htext + "#endif /* " + guard + " */\n"
-        addFwdTypes(hGen, fwd)
+        addFwdTypes(hGen, fwd, fwdSeen)
         val moduleDiags = Diagnostics()
         val cg = CodeGen(ast, moduleDiags, optLevel)
+        cg.adoptFacts(analyzer)
         cg.setAsyncSupport(usesAsync)
         val c = cg.generateModule(root, mod)
-        addFwdTypes(cg, fwd)
+        addFwdTypes(cg, fwd, fwdSeen)
         printDiags(moduleDiags)
         bad = bad + hardDiagCount(moduleDiags)
         writeTextIfChanged(cfile, c)
@@ -782,7 +872,7 @@ pub fun emitDir(path: str, outDir: str, incs: List<str>, listPath: str, cstd: st
         ci = ci + 1
     }
     cmd = cmd + "-o " + joinPath(outDir, "program") + " -I " + outDir + " -lm -pthread"
-    if optLevel > 0 { cmd = cmd + " -ffunction-sections -fdata-sections -Wl,--gc-sections" }
+    if optLevel > 0 { cmd = cmd + " -O" + fromInt(optLevel) + " -ffunction-sections -fdata-sections -Wl,--gc-sections" }
     writeLine("")
     writeLine("Link command:")
     writeLine("  " + cmd)

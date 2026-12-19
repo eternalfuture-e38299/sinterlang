@@ -1,0 +1,43 @@
+// Regression: ownership moves into a module-global container.
+// `list.add(local)` and `g = localList` transfer the heap object to the global,
+// and `list.get(i)` returns an element the container still owns.  None of these
+// locals may be destroyed by the stack frame.
+module global_transfer_demo
+import std
+import std.list
+
+class Item {
+    var value: i64 = 0
+    fun get(): i64 => self.value
+}
+
+pub var g_items: List<Item>? = null
+
+fun install(): void {
+    val l = List<Item>()
+    val a = Item()
+    a.value = 1
+    l.add(a)
+    g_items = l
+}
+
+fun addItem(v: i64): void {
+    val it = Item()
+    it.value = v
+    g_items!!.add(it)
+}
+
+fun readItem(i: i64): i64 {
+    val it = g_items!!.get(i)
+    ret it.get()
+}
+
+fun main(): i64 {
+    install()
+    addItem(2)
+    addItem(3)
+    println(readItem(0))
+    println(readItem(1))
+    println(readItem(2))
+    ret 0
+}

@@ -1,0 +1,18 @@
+module prune_lib
+
+pub fun liveApi(): i64 {
+    val u = Used(3)
+    ret u.value + 1
+}
+
+class Used(val value: i64) { }
+
+fun deadHelper(): i64 => 99
+
+class Ghost(val label: str) {
+    fun shout(): str => self.label
+}
+
+pub class Shown(val text: str) { }
+
+pub class Silent(val count: i64) { }

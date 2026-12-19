@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Learn Sinter — complete course</title>
-  <meta name="description" content="Learn the complete Sinter language in twenty short chapters, from your first program to a stable shared-library ABI.">
+  <title data-learn-key="k001">Learn Sinter — complete course</title>
+  <meta name="description" content="Learn the complete Sinter language in twenty short chapters, from your first program to a stable shared-library ABI." data-learn-key="meta.index.desc" data-learn-attr="content">
   <link rel="canonical" href="https://eternalfuture-e38299.github.io/sinterlang/learn/">
   <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -13,136 +13,139 @@
   <link rel="stylesheet" href="../styles.css">
   <link rel="stylesheet" href="learn.css">
 </head>
-<body class="learn-page">
+<body class="learn-page" data-learn-page="index">
   <header class="app-bar">
     <div class="app-bar-inner">
       <a class="brand" href="../index.html" aria-label="Sinter">
         <img src="../assets/logo.svg" alt="">
         <span class="brand-name">Sinter</span>
       </a>
-      <nav class="app-nav" aria-label="Primary">
-        <a class="nav-link" href="../index.html#guide">Guide</a>
-        <a class="nav-link" href="../index.html#playground">Playground</a>
-        <a class="nav-link" href="../index.html#install">Install</a>
-        <a class="nav-link" href="index.html" aria-current="page">Learn</a>
-        <a class="nav-link" href="../index.html#docs">Docs</a>
+      <nav class="app-nav" aria-label="Primary" data-learn-aria="ui.primaryNav">
+        <a class="nav-link" href="../index.html#guide" data-i18n="nav.guide">Guide</a>
+        <a class="nav-link" href="../index.html#playground" data-i18n="nav.playground">Playground</a>
+        <a class="nav-link" href="../index.html#install" data-i18n="nav.install">Install</a>
+        <a class="nav-link" href="index.html" aria-current="page" data-i18n="nav.learn">Learn</a>
+        <a class="nav-link" href="../index.html#docs" data-i18n="nav.docs">Docs</a>
       </nav>
+      <div class="app-actions">
+        <md-outlined-select id="lang-select" label="Language" data-i18n-label="lang.label" data-i18n-aria="lang.label"></md-outlined-select>
+      </div>
     </div>
   </header>
 
   <header class="learn-hero">
-    <p class="eyebrow">Sinter 1.3.0 · course</p>
-    <h1>Learn Sinter properly, in one sitting.</h1>
-    <p class="lede">A complete language course: twenty chapters, real runnable programs, and the rules
+    <p class="eyebrow" data-learn-key="k002">Sinter 1.4.0 · course</p>
+    <h1 data-learn-key="k003">Learn Sinter properly, in one sitting.</h1>
+    <p class="lede" data-learn-key="k004">A complete language course: twenty chapters, real runnable programs, and the rules
       that matter at the end — ownership, generics, errors, C interop, stable shared libraries and async.
       No prior compiler knowledge required.</p>
     <div class="learn-meta">
-      <span>20 chapters</span>
-      <span>Runs in the browser</span>
-      <span>Ordinary C output</span>
-      <span>Updated for 1.3.0</span>
+      <span data-learn-key="k005">20 chapters</span>
+      <span data-learn-key="k006">Runs in the browser</span>
+      <span data-learn-key="k007">Ordinary C output</span>
+      <span data-learn-key="k008">Updated for 1.4.0</span>
     </div>
     <p class="hero-actions">
-      <a class="button filled" href="guide.html">Start the course</a>
-      <a class="button outlined" href="../index.html#playground">Open playground</a>
+      <a class="button filled" href="guide.html" data-learn-key="k009">Start the course</a>
+      <a class="button outlined" href="../index.html#playground" data-learn-key="k010">Open playground</a>
     </p>
   </header>
 
   <main class="learn-shell learn-shell-single">
     <article class="learn-article">
       <section class="lesson">
-        <p class="chapter">How to use this course</p>
-        <h2>Read a chapter, run the example, change it.</h2>
-        <p>Every chapter is self-contained but ordered. The early chapters build the mental model; the later
+        <p class="chapter" data-learn-key="k011">How to use this course</p>
+        <h2 data-learn-key="k012">Read a chapter, run the example, change it.</h2>
+        <p data-learn-key="k013">Every chapter is self-contained but ordered. The early chapters build the mental model; the later
           ones cover the features you need for real packages. Code blocks with a file name belong in that file;
           terminal blocks are commands.</p>
         <div class="callout tip">
-          <strong>Compile as you go</strong>
-          <p>The <a href="../index.html#playground">playground</a> runs the actual compiler through WebAssembly.
+          <strong data-learn-key="k014">Compile as you go</strong>
+          <p data-learn-key="k015">The <a href="../index.html#playground">playground</a> runs the actual compiler through WebAssembly.
             For real projects, install the toolchain and use <code>sinter build --run</code>.</p>
         </div>
       </section>
 
       <section class="lesson">
-        <p class="chapter">Part I · Getting started</p>
-        <h2>From source to executable</h2>
+        <p class="chapter" data-learn-key="k016">Part I · Getting started</p>
+        <h2 data-learn-key="k017">From source to executable</h2>
         <div class="syllabus">
-          <a href="guide.html#install"><span>01</span><strong>Install and run</strong><em>Manifest, entry file, build output</em></a>
-          <a href="guide.html#modules"><span>02</span><strong>Modules and packages</strong><em>Imports, visibility, dependencies</em></a>
-          <a href="guide.html#values"><span>03</span><strong>Values and types</strong><em>Scalars, arrays, pointers, nullable</em></a>
-          <a href="guide.html#bytes"><span>04</span><strong>Bytes and text</strong><em>Binary buffers, ownership, conversions</em></a>
+          <a href="guide.html#install"><span>01</span><strong data-learn-key="k018">Install and run</strong><em data-learn-key="k019">Manifest, entry file, build output</em></a>
+          <a href="guide.html#modules"><span>02</span><strong data-learn-key="k020">Modules and packages</strong><em data-learn-key="k021">Imports, visibility, dependencies</em></a>
+          <a href="guide.html#values"><span>03</span><strong data-learn-key="k022">Values and types</strong><em data-learn-key="k023">Scalars, arrays, pointers, nullable</em></a>
+          <a href="guide.html#bytes"><span>04</span><strong data-learn-key="k024">Bytes and text</strong><em data-learn-key="k025">Binary buffers, ownership, conversions</em></a>
         </div>
       </section>
 
       <section class="lesson">
-        <p class="chapter">Part II · The language</p>
-        <h2>Expressions, control flow and functions</h2>
+        <p class="chapter" data-learn-key="k026">Part II · The language</p>
+        <h2 data-learn-key="k027">Expressions, control flow and functions</h2>
         <div class="syllabus">
-          <a href="guide.html#operators"><span>05</span><strong>Expressions and operators</strong><em>Arithmetic, ranges, interpolation</em></a>
-          <a href="guide.html#control"><span>06</span><strong>Control flow</strong><em>if, loops, when, match, labels</em></a>
-          <a href="guide.html#functions"><span>07</span><strong>Functions and lambdas</strong><em>Defaults, varargs, extensions, operators</em></a>
+          <a href="guide.html#operators"><span>05</span><strong data-learn-key="k028">Expressions and operators</strong><em data-learn-key="k029">Arithmetic, ranges, interpolation</em></a>
+          <a href="guide.html#control"><span>06</span><strong data-learn-key="k030">Control flow</strong><em data-learn-key="k031">if, loops, when, match, labels</em></a>
+          <a href="guide.html#functions"><span>07</span><strong data-learn-key="k032">Functions and lambdas</strong><em data-learn-key="k033">Defaults, varargs, extensions, operators</em></a>
         </div>
       </section>
 
       <section class="lesson">
-        <p class="chapter">Part III · Objects and abstraction</p>
-        <h2>Classes, enums and generics</h2>
+        <p class="chapter" data-learn-key="k034">Part III · Objects and abstraction</p>
+        <h2 data-learn-key="k035">Classes, enums and generics</h2>
         <div class="syllabus">
-          <a href="guide.html#classes"><span>08</span><strong>Classes and objects</strong><em>RAII, data class, struct, interfaces</em></a>
-          <a href="guide.html#enums"><span>09</span><strong>Enums and payloads</strong><em>Cases, payload fields, member methods</em></a>
-          <a href="guide.html#generics"><span>10</span><strong>Generics and specialization</strong><em>Monomorphization, reflection, ABI limits</em></a>
+          <a href="guide.html#classes"><span>08</span><strong data-learn-key="k036">Classes and objects</strong><em data-learn-key="k037">RAII, data class, struct, interfaces</em></a>
+          <a href="guide.html#enums"><span>09</span><strong data-learn-key="k038">Enums and payloads</strong><em data-learn-key="k039">Cases, payload fields, member methods</em></a>
+          <a href="guide.html#generics"><span>10</span><strong data-learn-key="k040">Generics and specialization</strong><em data-learn-key="k041">Monomorphization, reflection, ABI limits</em></a>
         </div>
       </section>
 
       <section class="lesson">
-        <p class="chapter">Part IV · Reliability and metaprogramming</p>
-        <h2>Errors, annotations and compile time</h2>
+        <p class="chapter" data-learn-key="k042">Part IV · Reliability and metaprogramming</p>
+        <h2 data-learn-key="k043">Errors, annotations and compile time</h2>
         <div class="syllabus">
-          <a href="guide.html#errors"><span>11</span><strong>Errors, RAII and cleanup</strong><em>try, defer, contracts, destruction</em></a>
-          <a href="guide.html#annotations"><span>12</span><strong>Annotations</strong><em>tailcall, stack, arena, sync and more</em></a>
-          <a href="guide.html#compiletime"><span>13</span><strong>Compile-time execution</strong><em>if::compilation, CTFE, emit</em></a>
+          <a href="guide.html#errors"><span>11</span><strong data-learn-key="k044">Errors, RAII and cleanup</strong><em data-learn-key="k045">try, defer, contracts, destruction</em></a>
+          <a href="guide.html#annotations"><span>12</span><strong data-learn-key="k046">Annotations</strong><em data-learn-key="k047">tailcall, stack, arena, sync and more</em></a>
+          <a href="guide.html#compiletime"><span>13</span><strong data-learn-key="k048">Compile-time execution</strong><em data-learn-key="k049">if::compilation, CTFE, emit</em></a>
         </div>
       </section>
 
       <section class="lesson">
-        <p class="chapter">Part V · Systems and delivery</p>
-        <h2>C interop, shared libraries and async</h2>
+        <p class="chapter" data-learn-key="k050">Part V · Systems and delivery</p>
+        <h2 data-learn-key="k051">C interop, shared libraries and async</h2>
         <div class="syllabus">
-          <a href="guide.html#cinterop"><span>14</span><strong>C interoperability</strong><em>embed C, bind C, C-linkage exports</em></a>
-          <a href="guide.html#shared"><span>15</span><strong>Shared libraries and ABI</strong><em>Stable layout, tags, strings, media</em></a>
-          <a href="guide.html#async"><span>16</span><strong>Async and await</strong><em>CPS scheduler, select, cancel, timeout</em></a>
+          <a href="guide.html#cinterop"><span>14</span><strong data-learn-key="k052">C interoperability</strong><em data-learn-key="k053">embed C, bind C, C-linkage exports</em></a>
+          <a href="guide.html#shared"><span>15</span><strong data-learn-key="k054">Shared libraries and ABI</strong><em data-learn-key="k055">Stable layout, tags, strings, media</em></a>
+          <a href="guide.html#async"><span>16</span><strong data-learn-key="k056">Async and await</strong><em data-learn-key="k057">CPS scheduler, select, cancel, timeout</em></a>
         </div>
       </section>
 
       <section class="lesson">
-        <p class="chapter">Part VI · The platform</p>
-        <h2>Standard library, features and tooling</h2>
+        <p class="chapter" data-learn-key="k058">Part VI · The platform</p>
+        <h2 data-learn-key="k059">Standard library, features and tooling</h2>
         <div class="syllabus">
-          <a href="guide.html#stdlib"><span>17</span><strong>Standard library</strong><em>Collections, JSON, files, media</em></a>
-          <a href="guide.html#features"><span>18</span><strong>Features and platforms</strong><em>Feature gates, std-lite, targets</em></a>
-          <a href="guide.html#tooling"><span>19</span><strong>Toolchain and testing</strong><em>Commands, cross builds, LSP</em></a>
-          <a href="guide.html#boundaries"><span>20</span><strong>Limits and reference</strong><em>Diagnostics, boundaries, deeper docs</em></a>
+          <a href="guide.html#stdlib"><span>17</span><strong data-learn-key="k060">Standard library</strong><em data-learn-key="k061">Collections, JSON, files, media</em></a>
+          <a href="guide.html#features"><span>18</span><strong data-learn-key="k062">Features and platforms</strong><em data-learn-key="k063">Feature gates, std-lite, targets</em></a>
+          <a href="guide.html#tooling"><span>19</span><strong data-learn-key="k064">Toolchain and testing</strong><em data-learn-key="k065">Commands, cross builds, LSP</em></a>
+          <a href="guide.html#boundaries"><span>20</span><strong data-learn-key="k066">Limits and reference</strong><em data-learn-key="k067">Diagnostics, boundaries, deeper docs</em></a>
         </div>
       </section>
 
       <section class="lesson">
-        <p class="chapter">After the course</p>
-        <h2>Build something real</h2>
+        <p class="chapter" data-learn-key="k068">After the course</p>
+        <h2 data-learn-key="k069">Build something real</h2>
         <div class="next-grid">
           <div class="next-card">
-            <h3>Playground</h3>
-            <p>Edit a program, compile it in the browser and inspect generated C.</p>
-            <a href="../index.html#playground">Open playground →</a>
+            <h3 data-learn-key="k070">Playground</h3>
+            <p data-learn-key="k071">Edit a program, compile it in the browser and inspect generated C.</p>
+            <a href="../index.html#playground" data-learn-key="k072">Open playground →</a>
           </div>
           <div class="next-card">
-            <h3>Examples</h3>
-            <p>Small complete programs for files, JSON, networking and shared libraries.</p>
-            <a href="../index.html#guide">Browse examples →</a>
+            <h3 data-learn-key="k073">Examples</h3>
+            <p data-learn-key="k074">Small complete programs for files, JSON, networking and shared libraries.</p>
+            <a href="../index.html#guide" data-learn-key="k075">Browse examples →</a>
           </div>
           <div class="next-card">
-            <h3>Release notes</h3>
-            <p>What is new in 1.3.0 and what changed under the hood.</p>
-            <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/RELEASE_1.3.0.md">Read 1.3.0 →</a>
+            <h3 data-learn-key="k076">Release notes</h3>
+            <p data-learn-key="k077">What is new in 1.4.0 and what changed under the hood.</p>
+            <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/RELEASE_1.4.0.md" data-learn-key="k078">Read 1.4.0 →</a>
           </div>
         </div>
       </section>
@@ -150,7 +153,9 @@
   </main>
 
   <footer class="learn-footer">
-    <p>Sinter is open source under the MIT license. This course is part of the Sinter 1.3.0 site.</p>
+    <p data-learn-key="k079">Sinter is open source under the MIT license. This course is part of the Sinter 1.4.0 site.</p>
   </footer>
+  <script type="module" src="learn.js"></script>
+  <script type="module" src="../sinter-highlight.js"></script>
 </body>
 </html>

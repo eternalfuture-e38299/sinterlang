@@ -1,0 +1,5 @@
+field 11
+read 22
+str abc
+offset 33
+offset done

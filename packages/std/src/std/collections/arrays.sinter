@@ -50,7 +50,10 @@ embed C {
     // For strings, we must deep-clone the value for each element.
     static void sinter_gen_fill_str(sinter_string* a, int64_t n, sinter_string v) {
         if (!a) return;
-        for (int64_t i = 0; i < n; ++i) a[i] = sinter_string_clone(v);
+        for (int64_t i = 0; i < n; ++i) {
+            sinter_string_free(a[i]);
+            a[i] = sinter_string_clone(v);
+        }
     }
 
     // ---- Index Of ----
@@ -181,12 +184,12 @@ embed C {
     }
     // Summation for strings is concatenation.
     static sinter_string sinter_gen_sum_str(sinter_string* a, int64_t n) {
-        sinter_string s = sinter_string_from_literal("", 0);
-        if (!a) return s;
-        for (int64_t i = 0; i < n; ++i) {
-            sinter_string_assign(&s, sinter_string_concat_take_right(s, sinter_string_clone(a[i])));
+        uint8_t* h = sinter_gen_sb_new();
+        if (!h) return sinter_string_from_literal("", 0);
+        if (a) {
+            for (int64_t i = 0; i < n; ++i) sinter_gen_sb_append_text(h, a[i]);
         }
-        return s;
+        return sinter_gen_sb_finish(h);
     }
 }
 
@@ -256,7 +259,12 @@ pub class Array<T> : Any {
 
     /// Fill all positions with the same value. Strings are deep-cloned per element.
     pub fun fill(v: T): void {
-        sinter_gen_fill(self.data, self.size, v)
+        var i: i64 = 0
+        while i < self.size {
+            sinter_gen_drop(self.data[i])
+            self.data[i] = sinter_gen_clone(v)
+            i = i + 1
+        }
     }
 
     /// Summation for numeric types (`Array<i64>` -> i64, `Array<f64>` -> f64).
@@ -270,7 +278,12 @@ pub class Array<T> : Any {
     /// Create a new owned copy of the array (deep copy of elements).
     pub fun copyOf(): Array<T> {
         val p: *T = sinter_gen_alloc(self.size)
-        sinter_gen_copy(p, self.data, self.size)
+        if p == null { ret Array<T>(p, 0, true) }
+        var i: i64 = 0
+        while i < self.size {
+            p[i] = sinter_gen_clone(self.data[i])
+            i = i + 1
+        }
         ret Array<T>(p, self.size, true)
     }
 
@@ -279,16 +292,17 @@ pub class Array<T> : Any {
 
     /// Format as `[1, 2, 3]`.
     pub fun joinToString(sep: str): str {
-        var out: str = "["
+        val sb: *u8 = sinter_gen_sb_new()
+        sinter_gen_sb_mark(sb, 0)
         var i: i64 = 0
         while i < self.size {
-            if i > 0 {
-                out = out + sep
-            }
-            out = out + sinter_gen_text(self.data[i])
+            if i > 0 { sinter_gen_sb_append_text(sb, sep) }
+            val t: str = sinter_gen_text(self.data[i])
+            sinter_gen_sb_append_text(sb, t)
             i = i + 1
         }
-        ret out + "]"
+        sinter_gen_sb_mark(sb, 1)
+        ret sinter_gen_sb_finish(sb)
     }
 }
 
@@ -360,17 +374,17 @@ pub class ByteArray : Any {
     }
 
     pub fun joinToString(sep: str): str {
-        var out: str = "["
+        val sb: *u8 = sinter_gen_sb_new()
+        sinter_gen_sb_mark(sb, 0)
         var i: i64 = 0
         while i < self.size {
-            if i > 0 {
-                out = out + sep
-            }
-            // Use the specific text conversion for u8.
-            out = out + sinter_gen_text_u8(self.data[i])
+            if i > 0 { sinter_gen_sb_append_text(sb, sep) }
+            val t: str = sinter_gen_text_u8(self.data[i])
+            sinter_gen_sb_append_text(sb, t)
             i = i + 1
         }
-        ret out + "]"
+        sinter_gen_sb_mark(sb, 1)
+        ret sinter_gen_sb_finish(sb)
     }
 }
 

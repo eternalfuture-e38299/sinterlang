@@ -104,7 +104,7 @@ html[data-theme="light"] { color-scheme: light; }
 html { scroll-behavior: smooth; }
 body {
   margin: 0;
-  font-family: "Roboto", "Noto Sans", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  font-family: "Roboto", "Noto Sans", "Noto Sans SC", "Noto Sans TC", "Noto Sans JP", "Noto Sans KR", "Noto Sans Arabic", "Noto Sans Devanagari", "Noto Sans Thai", system-ui, -apple-system, sans-serif;
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
   font-size: var(--md-sys-typescale-body-large-size);
@@ -137,7 +137,7 @@ a { color: var(--md-sys-color-primary); }
 }
 .nav-link:hover { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
 .app-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-#lang-select { min-width: 176px; }
+#lang-select { min-width: 190px; max-width: 240px; }
 #example-select { min-width: 200px; }
 
 /* Material components set display on their host, which overrides the UA
@@ -193,10 +193,16 @@ section { padding: 64px 0 8px; scroll-margin-top: 84px; }
   font: 13.5px/1.65 ui-monospace, "SFMono-Regular", "JetBrains Mono", Consolas, monospace;
   color: var(--md-sys-color-on-surface);
 }
-.tok-kw { color: var(--md-sys-color-primary); }
+.tok-kw { color: var(--md-sys-color-primary); font-weight: 600; }
 .tok-fn { color: var(--md-sys-color-tertiary); }
 .tok-type { color: var(--md-sys-color-secondary); }
 .tok-str { color: var(--md-sys-color-error); }
+.tok-num { color: var(--md-sys-color-tertiary); }
+.tok-comment { color: var(--md-sys-color-outline); font-style: italic; }
+.tok-annotation { color: var(--md-sys-color-tertiary); font-weight: 600; }
+.tok-op { color: var(--md-sys-color-on-surface-variant); }
+.tok-punct { color: var(--md-sys-color-on-surface-variant); }
+.tok-ident { color: inherit; }
 
 /* ---------------------------------------------------------------- cards */
 .card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 22px; }
@@ -353,4 +359,146 @@ md-list-item:not(:defined) { display: block; padding: 16px 20px; border-bottom: 
 @media (max-width: 560px) {
   .play-toolbar md-outlined-select { flex: 1 1 100%; }
   #install-cmd { padding-right: 18px; padding-bottom: 52px; }
+}
+
+
+/* ------------------------------------------------------- Sinter editor */
+.sinter-editor {
+  position: relative;
+  width: 100%;
+  height: 460px;
+  min-height: 420px;
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-extra-large);
+  overflow: hidden;
+}
+.sinter-editor:focus-within {
+  border-color: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 1px var(--md-sys-color-primary);
+}
+.sinter-highlight,
+.sinter-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 18px 20px;
+  border: 0;
+  font: 13px/1.6 ui-monospace, "SFMono-Regular", "JetBrains Mono", Consolas, monospace;
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  letter-spacing: normal;
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: isolate;
+}
+.sinter-highlight {
+  overflow: auto;
+  pointer-events: none;
+  color: var(--md-sys-color-on-surface);
+  background: transparent;
+  scrollbar-width: none;
+}
+.sinter-highlight::-webkit-scrollbar { display: none; }
+.sinter-highlight code {
+  display: block;
+  min-height: 100%;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.sinter-input {
+  resize: none;
+  overflow: auto;
+  color: var(--md-sys-color-on-surface);
+  background: var(--md-sys-color-surface-container-low);
+  caret-color: var(--md-sys-color-on-surface);
+  outline: none;
+}
+.sinter-editor:not(.enhanced) .sinter-highlight { display: none; }
+.sinter-editor.enhanced .sinter-input {
+  color: transparent;
+  background: transparent;
+}
+.sinter-input::selection {
+  color: transparent;
+  background: color-mix(in srgb, var(--md-sys-color-primary) 22%, transparent);
+}
+.sinter-caret-mirror { z-index: -1; }
+.sinter-completions {
+  position: absolute;
+  z-index: 10;
+  min-width: 240px;
+  max-width: min(420px, calc(100% - 8px));
+  max-height: 230px;
+  overflow: auto;
+  padding: 4px;
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-medium);
+  box-shadow: var(--md-sys-elevation-level2);
+  font: 12.5px/1.4 "Roboto", system-ui, sans-serif;
+  direction: ltr;
+  text-align: left;
+}
+.sinter-completion-list { display: grid; gap: 1px; }
+.sinter-completion-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sinter-completion-item:hover,
+.sinter-completion-item.selected { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.sinter-completion-kind {
+  flex: 0 0 auto;
+  min-width: 24px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+.sinter-completion-kind.kind-function,
+.sinter-completion-kind.kind-method { color: var(--md-sys-color-tertiary); }
+.sinter-completion-kind.kind-class,
+.sinter-completion-kind.kind-enum,
+.sinter-completion-kind.kind-interface,
+.sinter-completion-kind.kind-module,
+.sinter-completion-kind.kind-type { color: var(--md-sys-color-primary); }
+.sinter-completion-label { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-weight: 600; }
+.sinter-completion-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--md-sys-color-on-surface-variant);
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 11px;
+}
+@media (max-width: 900px) {
+  .sinter-editor { height: 380px; }
+}
+
+/* ----------------------------------------------------------- RTL layout */
+html[dir="rtl"] .app-nav { margin-left: 0; margin-right: 12px; }
+html[dir="rtl"] .app-actions { margin-left: 0; margin-right: auto; }
+html[dir="rtl"] .code-window-title { margin-left: 0; margin-right: 8px; }
+html[dir="rtl"] .code-box md-filled-tonal-button { right: auto; left: 10px; }
+html[dir="rtl"] #install-cmd { padding-right: 20px; padding-left: 96px; }
+html[dir="rtl"] .display { letter-spacing: 0; }
+html[dir="rtl"] pre,
+html[dir="rtl"] code,
+html[dir="rtl"] .code-field,
+html[dir="rtl"] .output-code { direction: ltr; text-align: left; unicode-bidi: isolate; }
+@media (max-width: 560px) {
+  html[dir="rtl"] #install-cmd { padding-left: 18px; padding-right: 18px; }
 }

@@ -5,6 +5,7 @@
 import { LANGS, LANG_NAMES, detectLang, applyI18n } from './i18n.js';
 import { setSeed, DEFAULT_SEED } from './m3.js';
 import { initPlayground } from './playground.js';
+import { highlightCodeBlocks } from './sinter-syntax.js';
 
 // Material 3 seed colors offered in the theme dialog. The first one is the
 // default Material blue used by the site.
@@ -101,6 +102,7 @@ async function start() {
   }
 
   relabel(lang);
+  highlightCodeBlocks(document);
   if (langSelect) {
     langSelect.addEventListener('change', () => {
       const next = langSelect.value;

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Learn Sinter — the complete language guide</title>
-  <meta name="description" content="A complete, self-contained Sinter course: types, control flow, classes, generics, errors, annotations, compile-time code, C interop, shared libraries, async, the standard library and tooling.">
+  <title data-learn-key="k087">Learn Sinter — the complete language guide</title>
+  <meta name="description" content="A complete, self-contained Sinter course: types, control flow, classes, generics, errors, annotations, compile-time code, C interop, shared libraries, async, the standard library and tooling." data-learn-key="meta.guide.desc" data-learn-attr="content">
   <link rel="canonical" href="https://eternalfuture-e38299.github.io/sinterlang/learn/guide.html">
   <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -13,88 +13,91 @@
   <link rel="stylesheet" href="../styles.css">
   <link rel="stylesheet" href="learn.css">
 </head>
-<body class="learn-page">
+<body class="learn-page" data-learn-page="guide">
   <header class="app-bar">
     <div class="app-bar-inner">
       <a class="brand" href="../index.html" aria-label="Sinter">
         <img src="../assets/logo.svg" alt="">
         <span class="brand-name">Sinter</span>
       </a>
-      <nav class="app-nav" aria-label="Primary">
-        <a class="nav-link" href="../index.html#guide">Guide</a>
-        <a class="nav-link" href="../index.html#playground">Playground</a>
-        <a class="nav-link" href="../index.html#install">Install</a>
-        <a class="nav-link" href="index.html" aria-current="page">Learn</a>
-        <a class="nav-link" href="../index.html#docs">Docs</a>
+      <nav class="app-nav" aria-label="Primary" data-learn-aria="ui.primaryNav">
+        <a class="nav-link" href="../index.html#guide" data-i18n="nav.guide">Guide</a>
+        <a class="nav-link" href="../index.html#playground" data-i18n="nav.playground">Playground</a>
+        <a class="nav-link" href="../index.html#install" data-i18n="nav.install">Install</a>
+        <a class="nav-link" href="index.html" aria-current="page" data-i18n="nav.learn">Learn</a>
+        <a class="nav-link" href="../index.html#docs" data-i18n="nav.docs">Docs</a>
       </nav>
+      <div class="app-actions">
+        <md-outlined-select id="lang-select" label="Language" data-i18n-label="lang.label" data-i18n-aria="lang.label"></md-outlined-select>
+      </div>
     </div>
   </header>
 
   <header class="learn-hero">
-    <p class="eyebrow">Sinter 1.3.0 · complete language course</p>
-    <h1>Learn the whole language, from <code>hello</code> to shared libraries.</h1>
-    <p class="lede">Twenty short chapters cover every stable feature of Sinter: syntax, types, object model,
+    <p class="eyebrow" data-learn-key="k088">Sinter 1.4.0 · complete language course</p>
+    <h1 data-learn-key="k089">Learn the whole language, from <code>hello</code> to shared libraries.</h1>
+    <p class="lede" data-learn-key="k090">Twenty short chapters cover every stable feature of Sinter: syntax, types, object model,
       generics, errors, annotations, compile-time execution, C interoperability, async, the standard
       library and the toolchain. Every example compiles to ordinary C.</p>
     <div class="learn-meta">
-      <span>No VM · no GC</span>
-      <span>Beginner → advanced</span>
-      <span>Examples runnable in the playground</span>
-      <span>Updated for 1.3.0</span>
+      <span data-learn-key="k091">No VM · no GC</span>
+      <span data-learn-key="k092">Beginner → advanced</span>
+      <span data-learn-key="k093">Examples runnable in the playground</span>
+      <span data-learn-key="k008">Updated for 1.4.0</span>
     </div>
   </header>
 
   <div class="learn-shell">
-    <aside class="learn-sidebar" aria-label="Course contents">
-      <h2>Contents</h2>
+    <aside class="learn-sidebar" aria-label="Course contents" data-learn-aria="ui.courseContents">
+      <h2 data-learn-key="k094">Contents</h2>
       <ol>
-        <li><a href="#install">Install and run</a></li>
-        <li><a href="#modules">Modules and packages</a></li>
-        <li><a href="#values">Values and types</a></li>
-        <li><a href="#bytes">Bytes and text</a></li>
-        <li><a href="#operators">Expressions and operators</a></li>
-        <li><a href="#control">Control flow</a></li>
-        <li><a href="#functions">Functions and lambdas</a></li>
-        <li><a href="#classes">Classes and objects</a></li>
-        <li><a href="#enums">Enums and payloads</a></li>
-        <li><a href="#generics">Generics and specialization</a></li>
-        <li><a href="#errors">Errors, RAII and cleanup</a></li>
-        <li><a href="#annotations">Annotations</a></li>
-        <li><a href="#compiletime">Compile-time execution</a></li>
-        <li><a href="#cinterop">C interoperability</a></li>
-        <li><a href="#shared">Shared libraries and ABI</a></li>
-        <li><a href="#async">Async and await</a></li>
-        <li><a href="#stdlib">Standard library</a></li>
-        <li><a href="#features">Features and platforms</a></li>
-        <li><a href="#tooling">Toolchain and testing</a></li>
-        <li><a href="#boundaries">Limits and reference</a></li>
+        <li><a href="#install" data-learn-key="k018">Install and run</a></li>
+        <li><a href="#modules" data-learn-key="k020">Modules and packages</a></li>
+        <li><a href="#values" data-learn-key="k022">Values and types</a></li>
+        <li><a href="#bytes" data-learn-key="k024">Bytes and text</a></li>
+        <li><a href="#operators" data-learn-key="k028">Expressions and operators</a></li>
+        <li><a href="#control" data-learn-key="k030">Control flow</a></li>
+        <li><a href="#functions" data-learn-key="k032">Functions and lambdas</a></li>
+        <li><a href="#classes" data-learn-key="k036">Classes and objects</a></li>
+        <li><a href="#enums" data-learn-key="k038">Enums and payloads</a></li>
+        <li><a href="#generics" data-learn-key="k040">Generics and specialization</a></li>
+        <li><a href="#errors" data-learn-key="k044">Errors, RAII and cleanup</a></li>
+        <li><a href="#annotations" data-learn-key="k046">Annotations</a></li>
+        <li><a href="#compiletime" data-learn-key="k048">Compile-time execution</a></li>
+        <li><a href="#cinterop" data-learn-key="k052">C interoperability</a></li>
+        <li><a href="#shared" data-learn-key="k054">Shared libraries and ABI</a></li>
+        <li><a href="#async" data-learn-key="k056">Async and await</a></li>
+        <li><a href="#stdlib" data-learn-key="k060">Standard library</a></li>
+        <li><a href="#features" data-learn-key="k062">Features and platforms</a></li>
+        <li><a href="#tooling" data-learn-key="k064">Toolchain and testing</a></li>
+        <li><a href="#boundaries" data-learn-key="k066">Limits and reference</a></li>
       </ol>
-      <p class="side-note">Prefer to experiment? Open the <a href="../index.html#playground">online playground</a>
+      <p class="side-note" data-learn-key="k095">Prefer to experiment? Open the <a href="../index.html#playground">online playground</a>
         or install the compiler with <code>sh install.sh</code>.</p>
     </aside>
 
     <article class="learn-article">
       <section class="lesson" id="install">
-        <p class="chapter">Chapter 01</p>
-        <h2>Install and run</h2>
-        <p class="lede">A Sinter project is a directory with a <code>sinter.toml</code> manifest and a
+        <p class="chapter" data-learn-key="k096">Chapter 01</p>
+        <h2 data-learn-key="k018">Install and run</h2>
+        <p class="lede" data-learn-key="k097">A Sinter project is a directory with a <code>sinter.toml</code> manifest and a
           <code>src/main.sinter</code> entry file. The build emits C and asks your C toolchain to compile it.</p>
 
-        <pre data-file="Terminal"><code>git clone https://github.com/eternalfuture-e38299/sinterlang.git
+        <pre data-file="Terminal" data-learn-file-key="k085"><code>git clone https://github.com/eternalfuture-e38299/sinterlang.git
 cd sinterlang
 sh install.sh
 
 # add the toolchain to the current shell
 export PATH="$HOME/.sinter/bin:$PATH"
 export SINTER_HOME="$HOME/.sinter"
-export SINTER_STD="$HOME/.sinter/packages/std/1.8.0"</code></pre>
+export SINTER_STD="$HOME/.sinter/packages/std/1.9.0"</code></pre>
 
-        <p>Create and run a project:</p>
-        <pre data-file="Terminal"><code>sinter init hello
+        <p data-learn-key="k098">Create and run a project:</p>
+        <pre data-file="Terminal" data-learn-file-key="k085"><code>sinter init hello
 cd hello
 sinter build --run</code></pre>
 
-        <p>The smallest program needs a module, the standard prelude and a <code>main</code> function:</p>
+        <p data-learn-key="k099">The smallest program needs a module, the standard prelude and a <code>main</code> function:</p>
         <pre data-file="src/main.sinter"><code>module hello
 
 import std
@@ -104,12 +107,12 @@ fun main(): void {
 }</code></pre>
 
         <div class="callout tip">
-          <strong>What the compiler produces</strong>
-          <p><code>sinter build</code> writes ordinary C99 files into <code>build/cmake/gen</code>. You can inspect
+          <strong data-learn-key="k100">What the compiler produces</strong>
+          <p data-learn-key="k101"><code>sinter build</code> writes ordinary C99 files into <code>build/cmake/gen</code>. You can inspect
             them, ship them, or compile them with any C compiler. There is no bytecode and no runtime VM.</p>
         </div>
 
-        <h3>Manifest essentials</h3>
+        <h3 data-learn-key="k102">Manifest essentials</h3>
         <pre data-file="sinter.toml"><code>[package]
 name = "hello"
 version = "0.1.0"
@@ -117,24 +120,24 @@ entry = "src/main.sinter"
 artifact = "exe"          # exe | static | shared
 
 [dependencies]
-std = { version = "1.8.0", source = "path:../../../packages/std" }
+std = { version = "1.9.0", source = "path:../../../packages/std" }
 
 [build]
 opt = "2"
 cstd = "c17"
 features = ["full"]</code></pre>
         <ul>
-          <li><code>artifact = "exe"</code> builds an executable, <code>"static"</code> an archive.</li>
-          <li><code>artifact = "shared"</code> also emits a declaration-only <code>.sinterlib</code> and a stable
+          <li data-learn-key="k103"><code>artifact = "exe"</code> builds an executable, <code>"static"</code> an archive.</li>
+          <li data-learn-key="k104"><code>artifact = "shared"</code> also emits a declaration-only <code>.sinterlib</code> and a stable
             C ABI header for consumers.</li>
-          <li>Dependencies use <code>path:</code> for local packages; the standard library ships as a normal package.</li>
+          <li data-learn-key="k105">Dependencies use <code>path:</code> for local packages; the standard library ships as a normal package.</li>
         </ul>
       </section>
 
       <section class="lesson" id="modules">
-        <p class="chapter">Chapter 02</p>
-        <h2>Modules and packages</h2>
-        <p><code>module</code> names the compilation unit. A file without it is placed in the synthetic
+        <p class="chapter" data-learn-key="k106">Chapter 02</p>
+        <h2 data-learn-key="k020">Modules and packages</h2>
+        <p data-learn-key="k107"><code>module</code> names the compilation unit. A file without it is placed in the synthetic
           module <code>program</code>. Imports are resolved from the package graph and the include paths.</p>
 
         <pre data-file="src/main.sinter"><code>module app
@@ -152,27 +155,27 @@ fun main(): void {
 }</code></pre>
 
         <ul>
-          <li><code>import std</code> loads the prelude: basic types, <code>println</code>, <code>print</code>,
+          <li data-learn-key="k108"><code>import std</code> loads the prelude: basic types, <code>println</code>, <code>print</code>,
             <code>panic</code>, assertions and common math helpers.</li>
-          <li>Everything else is explicit. Importing a module makes its public declarations visible.</li>
-          <li><code>pub</code> exports a declaration from its module; a non-<code>pub</code> function or global is
+          <li data-learn-key="k109">Everything else is explicit. Importing a module makes its public declarations visible.</li>
+          <li data-learn-key="k110"><code>pub</code> exports a declaration from its module; a non-<code>pub</code> function or global is
             emitted as <code>static</code> and never appears in the generated module header.</li>
-          <li><code>pub { ... }</code> and <code>priv { ... }</code> set the default visibility of a block.
+          <li data-learn-key="k111"><code>pub { ... }</code> and <code>priv { ... }</code> set the default visibility of a block.
             <code>priv module</code> restricts a module to its own package.</li>
         </ul>
 
         <div class="callout">
-          <strong>Module names are stable</strong>
-          <p>Generated C uses the module name as a prefix. Renaming a published module changes its C symbols, so
+          <strong data-learn-key="k112">Module names are stable</strong>
+          <p data-learn-key="k113">Generated C uses the module name as a prefix. Renaming a published module changes its C symbols, so
             treat it as part of the API. Types exported through <code>.sinterlib</code> use short names inside the
             library and the consumer re-qualifies them.</p>
         </div>
       </section>
 
       <section class="lesson" id="values">
-        <p class="chapter">Chapter 03</p>
-        <h2>Values and types</h2>
-        <p><code>val</code> creates an immutable binding; <code>var</code> creates a mutable one. Type inference is
+        <p class="chapter" data-learn-key="k114">Chapter 03</p>
+        <h2 data-learn-key="k022">Values and types</h2>
+        <p data-learn-key="k115"><code>val</code> creates an immutable binding; <code>var</code> creates a mutable one. Type inference is
           local and optional.</p>
 
         <pre><code>val answer = 42
@@ -192,16 +195,16 @@ val letter: char = 'A'
 val name: str = "Ada"
 val raw: ptr = null</code></pre>
 
-        <h3>Scalar types</h3>
+        <h3 data-learn-key="k116">Scalar types</h3>
         <table class="num-table">
-          <tr><th>Family</th><th>Types</th><th>Notes</th></tr>
-          <tr><td>Integers</td><td><code>i8 i16 i32 i64 i128</code>, <code>u8 u16 u32 u64 u128</code></td><td>Two's complement; <code>i128</code> maps to <code>__int128</code>.</td></tr>
-          <tr><td>Floats</td><td><code>f32 f64</code></td><td>IEEE-754 via the C compiler.</td></tr>
-          <tr><td>Other scalars</td><td><code>bool char str cstr ptr</code></td><td><code>str</code> is a length-carrying string; <code>cstr</code> is NUL-terminated C text.</td></tr>
-          <tr><td>Binary</td><td><code>bytes</code></td><td>Owned byte buffer; see chapter 04.</td></tr>
+          <tr><th data-learn-key="k117">Family</th><th data-learn-key="k118">Types</th><th data-learn-key="k119">Notes</th></tr>
+          <tr><td data-learn-key="k120">Integers</td><td data-learn-key="k121"><code>i8 i16 i32 i64 i128</code>, <code>u8 u16 u32 u64 u128</code></td><td data-learn-key="k122">Two's complement; <code>i128</code> maps to <code>__int128</code>.</td></tr>
+          <tr><td data-learn-key="k123">Floats</td><td data-learn-key="k124"><code>f32 f64</code></td><td data-learn-key="k125">IEEE-754 via the C compiler.</td></tr>
+          <tr><td data-learn-key="k126">Other scalars</td><td data-learn-key="k127"><code>bool char str cstr ptr</code></td><td data-learn-key="k128"><code>str</code> is a length-carrying string; <code>cstr</code> is NUL-terminated C text.</td></tr>
+          <tr><td data-learn-key="k129">Binary</td><td data-learn-key="k130"><code>bytes</code></td><td data-learn-key="k131">Owned byte buffer; see chapter 04.</td></tr>
         </table>
 
-        <h3>Arrays, pointers and nullability</h3>
+        <h3 data-learn-key="k132">Arrays, pointers and nullability</h3>
         <pre><code>var nums: i64[3]
 nums[0] = 7
 nums[1] = 8
@@ -219,24 +222,24 @@ fun maybe(flag: bool): i64? {
     ret null
 }</code></pre>
         <ul>
-          <li><code>T[N]</code> is a fixed-length array stored inline.</li>
-          <li><code>*T</code> is a typed pointer, <code>ptr</code> is an untyped pointer.</li>
-          <li><code>T?</code> is a nullable value; use <code>?.</code> for short-circuit member access and
+          <li data-learn-key="k133"><code>T[N]</code> is a fixed-length array stored inline.</li>
+          <li data-learn-key="k134"><code>*T</code> is a typed pointer, <code>ptr</code> is an untyped pointer.</li>
+          <li data-learn-key="k135"><code>T?</code> is a nullable value; use <code>?.</code> for short-circuit member access and
             <code>!!</code> to assert non-null.</li>
-          <li>Integer literals accept <code>0x</code>, <code>0b</code>, <code>0o</code>, <code>_</code> separators
+          <li data-learn-key="k136">Integer literals accept <code>0x</code>, <code>0b</code>, <code>0o</code>, <code>_</code> separators
             and type suffixes such as <code>42i64</code>.</li>
         </ul>
 
-        <h3>Type aliases</h3>
+        <h3 data-learn-key="k137">Type aliases</h3>
         <pre><code>typealias UserId = i64
 
 fun load(id: UserId): str => "user-" + id</code></pre>
       </section>
 
       <section class="lesson" id="bytes">
-        <p class="chapter">Chapter 04</p>
-        <h2>Bytes and text</h2>
-        <p><code>bytes</code> is the built-in binary buffer. It is not a string: it has no NUL terminator and does
+        <p class="chapter" data-learn-key="k138">Chapter 04</p>
+        <h2 data-learn-key="k024">Bytes and text</h2>
+        <p data-learn-key="k139"><code>bytes</code> is the built-in binary buffer. It is not a string: it has no NUL terminator and does
           no UTF-8 validation. Conversions are always explicit.</p>
 
         <pre><code>val b = bytes(4)              // four zero bytes
@@ -251,29 +254,29 @@ val part = raw.slice(1, 4)     // [1, 4), copied
 println(bytes.from("abc").toString("utf-8"))
 del b                          // idempotent</code></pre>
 
-        <h3>Ownership rules</h3>
+        <h3 data-learn-key="k140">Ownership rules</h3>
         <ul>
-          <li><code>bytes(len)</code>, <code>bytes.from(...)</code>, <code>toBytes()</code>, <code>slice()</code>,
+          <li data-learn-key="k141"><code>bytes(len)</code>, <code>bytes.from(...)</code>, <code>toBytes()</code>, <code>slice()</code>,
             <code>clone()</code> and returned byte values own their storage.</li>
-          <li>Function parameters are borrowed: the callee must not free them.</li>
-          <li>Returning a borrowed parameter, field or local makes a deep copy; returning a temporary transfers
+          <li data-learn-key="k142">Function parameters are borrowed: the callee must not free them.</li>
+          <li data-learn-key="k143">Returning a borrowed parameter, field or local makes a deep copy; returning a temporary transfers
             ownership.</li>
-          <li><code>sinter_bytes_free</code> zeroes the struct, so freeing twice is safe.</li>
-          <li>Out-of-range slices throw <code>E_BYTES_RANGE</code>; invalid UTF-8 throws
+          <li data-learn-key="k144"><code>sinter_bytes_free</code> zeroes the struct, so freeing twice is safe.</li>
+          <li data-learn-key="k145">Out-of-range slices throw <code>E_BYTES_RANGE</code>; invalid UTF-8 throws
             <code>E_BYTES_UTF8</code>. Nothing is silently replaced or clamped.</li>
         </ul>
 
         <div class="callout warn">
-          <strong>Do not mix text and binary</strong>
-          <p><code>str</code> and <code>bytes</code> never convert implicitly. Binary data does not belong in
+          <strong data-learn-key="k146">Do not mix text and binary</strong>
+          <p data-learn-key="k147"><code>str</code> and <code>bytes</code> never convert implicitly. Binary data does not belong in
             string interpolation, <code>+</code> or <code>StringBuilder</code>. For pixels and PCM use the
             <code>Image</code>/<code>Pcm</code> views from <code>std.core.media</code>.</p>
         </div>
       </section>
 
       <section class="lesson" id="operators">
-        <p class="chapter">Chapter 05</p>
-        <h2>Expressions and operators</h2>
+        <p class="chapter" data-learn-key="k148">Chapter 05</p>
+        <h2 data-learn-key="k028">Expressions and operators</h2>
         <pre><code>val a = 10
 val b = 3
 
@@ -292,19 +295,19 @@ val text = "value = ${a}"
 val formatted = f"pi = ${3.14159:8.2f}"
 println("${label}: ${text}; ${formatted}")</code></pre>
         <ul>
-          <li>Arithmetic <code>+ - * / %</code>, comparison <code>== != &lt; &lt;= &gt; &gt;=</code>, logic
+          <li data-learn-key="k149">Arithmetic <code>+ - * / %</code>, comparison <code>== != &lt; &lt;= &gt; &gt;=</code>, logic
             <code>&amp;&amp; || !</code>, bitwise <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code>.</li>
-          <li>Compound assignment: <code>+= -= *= /= %= &amp;= |= ^= &lt;&lt;= &gt;&gt;=</code>.</li>
-          <li><code>++</code> and <code>--</code> increment and decrement.</li>
-          <li><code>a..b</code> is an inclusive range; <code>a..&lt;b</code> is half-open;
+          <li data-learn-key="k150">Compound assignment: <code>+= -= *= /= %= &amp;= |= ^= &lt;&lt;= &gt;&gt;=</code>.</li>
+          <li data-learn-key="k151"><code>++</code> and <code>--</code> increment and decrement.</li>
+          <li data-learn-key="k152"><code>a..b</code> is an inclusive range; <code>a..&lt;b</code> is half-open;
             <code>a..=b</code> is an alias for the inclusive form.</li>
-          <li><code>?:</code> and <code>??</code> are the Elvis/null-coalescing operators; <code>??=</code>
+          <li data-learn-key="k153"><code>?:</code> and <code>??</code> are the Elvis/null-coalescing operators; <code>??=</code>
             assigns when the left side is null.</li>
-          <li>The pipe operator <code>value |&gt; f</code> passes the value as the last argument of <code>f</code>.</li>
-          <li><code>is</code> tests a type; <code>in</code> tests membership.</li>
+          <li data-learn-key="k154">The pipe operator <code>value |&gt; f</code> passes the value as the last argument of <code>f</code>.</li>
+          <li data-learn-key="k155"><code>is</code> tests a type; <code>in</code> tests membership.</li>
         </ul>
 
-        <h3>String interpolation</h3>
+        <h3 data-learn-key="k156">String interpolation</h3>
         <pre><code>val name = "Ada"
 val age = 36
 println("${name} is ${age}")
@@ -312,13 +315,13 @@ println("${name} is ${age}")
 // f-string specs are checked at compile time
 println(f"${age:04d}")
 println(f"${1.5:8.3f}")</code></pre>
-        <p>Invalid format characters report <code>E_FMT_SPEC</code>; a valid but inapplicable spec reports
+        <p data-learn-key="k157">Invalid format characters report <code>E_FMT_SPEC</code>; a valid but inapplicable spec reports
           <code>W_FMT_SPEC_IGNORED</code> and falls back to the default format.</p>
       </section>
 
       <section class="lesson" id="control">
-        <p class="chapter">Chapter 06</p>
-        <h2>Control flow</h2>
+        <p class="chapter" data-learn-key="k158">Chapter 06</p>
+        <h2 data-learn-key="k030">Control flow</h2>
         <pre><code>if (n % 2 == 0) {
     println("even")
 } else if (n &gt; 5) {
@@ -342,7 +345,7 @@ when (value) {
     else =&gt; { println("many") }
 }</code></pre>
 
-        <h3>Expressions, not just statements</h3>
+        <h3 data-learn-key="k159">Expressions, not just statements</h3>
         <pre><code>val size = if (n &gt; 10) "big" else "small"
 
 val name = when (code) {
@@ -357,7 +360,7 @@ val parsed = try {
     -1
 }</code></pre>
 
-        <h3>when, match and exhaustive enums</h3>
+        <h3 data-learn-key="k160">when, match and exhaustive enums</h3>
         <pre><code>enum Color { Red, Green, Blue }
 
 when (color) {
@@ -371,10 +374,10 @@ match (p) {
     0..=4 =&gt; { println("small") }
     _ =&gt; { println("other") }
 }</code></pre>
-        <p><code>match</code> adds ranges, multi-patterns, guards and class destructuring to <code>when</code>.
+        <p data-learn-key="k161"><code>match</code> adds ranges, multi-patterns, guards and class destructuring to <code>when</code>.
           <code>when</code> checks enum coverage.</p>
 
-        <h3>Labels</h3>
+        <h3 data-learn-key="k162">Labels</h3>
         <pre><code>outer: for (i in 0..n) {
     for (j in 0..m) {
         if (grid[i][j] == target) { break outer }
@@ -384,8 +387,8 @@ match (p) {
       </section>
 
       <section class="lesson" id="functions">
-        <p class="chapter">Chapter 07</p>
-        <h2>Functions and lambdas</h2>
+        <p class="chapter" data-learn-key="k163">Chapter 07</p>
+        <h2 data-learn-key="k032">Functions and lambdas</h2>
         <pre><code>fun add(a: i64, b: i64): i64 {
     ret a + b
 }
@@ -406,30 +409,30 @@ fun sumAll(xs: i64...): i64 {
     ret total
 }</code></pre>
         <ul>
-          <li><code>=&gt;</code> introduces an expression body; <code>ret</code> and <code>return</code> are equivalent.</li>
-          <li>Default and named arguments: <code>intro("Ada", city = "London")</code>.</li>
-          <li>Variadic parameters use <code>xs: T...</code> and expose the count as <code>xs__n</code>.</li>
-          <li>Overloads need distinct link names: <code>fun twice[twice_i64](...)</code>.</li>
+          <li data-learn-key="k164"><code>=&gt;</code> introduces an expression body; <code>ret</code> and <code>return</code> are equivalent.</li>
+          <li data-learn-key="k165">Default and named arguments: <code>intro("Ada", city = "London")</code>.</li>
+          <li data-learn-key="k166">Variadic parameters use <code>xs: T...</code> and expose the count as <code>xs__n</code>.</li>
+          <li data-learn-key="k167">Overloads need distinct link names: <code>fun twice[twice_i64](...)</code>.</li>
         </ul>
 
-        <h3>Lambdas and function types</h3>
+        <h3 data-learn-key="k168">Lambdas and function types</h3>
         <pre><code>fun apply(f: (i64) -&gt; i64, x: i64): i64 => f(x)
 
 val plusOne = fun (n: i64): i64 => n + 1
 println(apply(plusOne, 41))
 
 println(apply(fun (n: i64): i64 => n * 2, 21))</code></pre>
-        <p>Lambdas capture free variables by value into a generated context. Function pointers are first-class,
+        <p data-learn-key="k169">Lambdas capture free variables by value into a generated context. Function pointers are first-class,
           so callbacks and higher-order code work without a VM.</p>
 
-        <h3>Extension functions</h3>
+        <h3 data-learn-key="k170">Extension functions</h3>
         <pre><code>ext fun i64.double[double_i64](): i64 => self * 2
 ext fun str.shout(): str => self + "!"
 
 println(5.double())       // 10
 println("hi".shout())     // hi!</code></pre>
 
-        <h3>Operator overloading</h3>
+        <h3 data-learn-key="k171">Operator overloading</h3>
         <pre><code>class Vec(val x: i64, val y: i64) {
     operator fun plus(o: Vec): Vec => Vec(self.x + o.x, self.y + o.y)
     operator fun get(i: i64): i64 => if (i == 0) self.x else self.y
@@ -437,15 +440,15 @@ println("hi".shout())     // hi!</code></pre>
 }
 
 println((Vec(1, 2) + Vec(3, 4)).x)</code></pre>
-        <p>Supported names include <code>plus</code>, <code>minus</code>, <code>times</code>, <code>div</code>,
+        <p data-learn-key="k172">Supported names include <code>plus</code>, <code>minus</code>, <code>times</code>, <code>div</code>,
           <code>rem</code>, <code>equals</code>, comparisons, bitwise operators, <code>get</code>/<code>set</code>
           and unary forms. They work on members and <code>ext fun</code>.</p>
       </section>
 
       <section class="lesson" id="classes">
-        <p class="chapter">Chapter 08</p>
-        <h2>Classes and objects</h2>
-        <p><code>class</code> has reference semantics: instances are heap allocated and destroyed by RAII.
+        <p class="chapter" data-learn-key="k173">Chapter 08</p>
+        <h2 data-learn-key="k036">Classes and objects</h2>
+        <p data-learn-key="k174"><code>class</code> has reference semantics: instances are heap allocated and destroyed by RAII.
           <code>struct</code> has value semantics; <code>data class</code> adds generated value operations.</p>
 
         <pre><code>class Counter(start: i64 = 0) {
@@ -470,7 +473,7 @@ val c = Counter(41)
 c.inc()
 println(c.get())    // 42</code></pre>
 
-        <h3>data class</h3>
+        <h3 data-learn-key="k175">data class</h3>
         <pre><code>data class Point(val x: i64, val y: i64)
 
 val p = Point(3, 4)
@@ -478,21 +481,21 @@ println(p)                 // Point(x=3, y=4)
 val q = p.copyWith(10, p.y)
 println(p == q)            // false
 println(q.component2())    // 4</code></pre>
-        <p><code>data class</code> generates <code>toString</code>, <code>equals</code>, <code>copy</code>,
+        <p data-learn-key="k176"><code>data class</code> generates <code>toString</code>, <code>equals</code>, <code>copy</code>,
           <code>copyWith</code> and <code>componentN</code>. <code>@derive(Eq, Clone, Debug, Hash, Ord)</code>
           selects the same family explicitly.</p>
 
-        <h3>struct</h3>
+        <h3 data-learn-key="k177">struct</h3>
         <pre><code>struct Pair(val first: i64, val second: i64) {
     fun sum(): i64 => self.first + self.second
 }
 
 val pair = Pair(20, 22)
 println(pair.sum())</code></pre>
-        <p>Structs are stored by value, assigned by value and do not use RAII deletion. The current backend
+        <p data-learn-key="k178">Structs are stored by value, assigned by value and do not use RAII deletion. The current backend
           treats them as classes for code generation but preserves value semantics at use sites.</p>
 
-        <h3>Accessors</h3>
+        <h3 data-learn-key="k179">Accessors</h3>
         <pre><code>class Temperature {
     var stored: i64
 
@@ -503,10 +506,10 @@ println(pair.sum())</code></pre>
 val t = Temperature()
 t.stored = 20
 println(t.stored)    // 41</code></pre>
-        <p>Accessors become private generated methods and are not part of the module header. <code>field</code>
+        <p data-learn-key="k180">Accessors become private generated methods and are not part of the module header. <code>field</code>
           names the real storage inside the accessor.</p>
 
-        <h3>Interfaces</h3>
+        <h3 data-learn-key="k181">Interfaces</h3>
         <pre><code>interface Shape {
     pub fun area(): f64
 }
@@ -514,19 +517,19 @@ println(t.stored)    // 41</code></pre>
 class Square(val side: f64) : Shape {
     pub override fun area(): f64 => self.side * self.side
 }</code></pre>
-        <p>Interfaces generate a vtable; calls through an interface use a stable slot. Classes may also inherit
+        <p data-learn-key="k182">Interfaces generate a vtable; calls through an interface use a stable slot. Classes may also inherit
           from a base class with <code>:</code>, <code>extends</code> or <code>implements</code>.</p>
 
         <div class="callout">
-          <strong>Visibility</strong>
-          <p>Only <code>pub</code> methods appear in module headers and shared-library export tables. Private
+          <strong data-learn-key="k183">Visibility</strong>
+          <p data-learn-key="k184">Only <code>pub</code> methods appear in module headers and shared-library export tables. Private
             methods remain usable inside the module but are not callable from another package.</p>
         </div>
       </section>
 
       <section class="lesson" id="enums">
-        <p class="chapter">Chapter 09</p>
-        <h2>Enums and payloads</h2>
+        <p class="chapter" data-learn-key="k185">Chapter 09</p>
+        <h2 data-learn-key="k038">Enums and payloads</h2>
         <pre><code>enum Color { Red, Green, Blue }
 
 enum Shape(val sides: i64) {
@@ -542,7 +545,7 @@ fun name(shape: Shape): str {
         Shape.Hexagon =&gt; "hexagon"
     }
 }</code></pre>
-        <p>A payload enum declares fields at enum level; every case shares the same payload shape and supplies
+        <p data-learn-key="k186">A payload enum declares fields at enum level; every case shares the same payload shape and supplies
           its values in parentheses. Cases may also have member functions:</p>
         <pre><code>enum Money(val cents: i64) {
     Zero(0),
@@ -553,14 +556,14 @@ fun name(shape: Shape): str {
 }
 
 println(Money.Lunch.format())</code></pre>
-        <p>Enums work with <code>when</code> exhaustive checking, print as their case name and expose a generated
+        <p data-learn-key="k187">Enums work with <code>when</code> exhaustive checking, print as their case name and expose a generated
           case-name table. In a shared library, tag values follow declaration order and new cases must be appended.</p>
       </section>
 
       <section class="lesson" id="generics">
-        <p class="chapter">Chapter 10</p>
-        <h2>Generics and specialization</h2>
-        <p>Generics are monomorphized before semantic analysis. There is no boxing, type erasure or runtime
+        <p class="chapter" data-learn-key="k188">Chapter 10</p>
+        <h2 data-learn-key="k040">Generics and specialization</h2>
+        <p data-learn-key="k189">Generics are monomorphized before semantic analysis. There is no boxing, type erasure or runtime
           dictionary.</p>
 
         <pre><code>fun id&lt;T&gt;(v: T): T => v
@@ -573,7 +576,7 @@ println(id&lt;i64&gt;(7))
 val box = Box&lt;i64&gt;(42)
 println(box.get())</code></pre>
 
-        <h3>Explicit specialization</h3>
+        <h3 data-learn-key="k190">Explicit specialization</h3>
         <pre><code>class Box&lt;T&gt;(val value: T) {
     fun label(): str => "generic"
 }
@@ -585,7 +588,7 @@ specialize class Box&lt;i64&gt;(val value: i64) {
 println(Box&lt;i64&gt;(7).label())   // i64-specialized
 println(Box&lt;str&gt;("hi").label()) // generic</code></pre>
 
-        <h3>Reflection</h3>
+        <h3 data-learn-key="k191">Reflection</h3>
         <pre><code>data class Point(val x: i64, val y: i64)
 enum Color { Red, Green }
 
@@ -595,8 +598,8 @@ println(typeName(Point(3, 4)))   // Point
 println(describe(Point(3, 4)))</code></pre>
 
         <div class="callout warn">
-          <strong>Generics do not cross the shared ABI</strong>
-          <p>A <code>.sinterlib</code> export may not declare type parameters or mention a generic instance such
+          <strong data-learn-key="k192">Generics do not cross the shared ABI</strong>
+          <p data-learn-key="k193">A <code>.sinterlib</code> export may not declare type parameters or mention a generic instance such
             as <code>Box&lt;i32&gt;</code>. The exporter reports <code>E_EXPORT_GENERIC</code>. Use a concrete type or
             define a named monomorphic alias inside the library. Generic instances remain fully usable inside the
             library and in executables/static packages.</p>
@@ -604,8 +607,8 @@ println(describe(Point(3, 4)))</code></pre>
       </section>
 
       <section class="lesson" id="errors">
-        <p class="chapter">Chapter 11</p>
-        <h2>Errors, RAII and cleanup</h2>
+        <p class="chapter" data-learn-key="k194">Chapter 11</p>
+        <h2 data-learn-key="k044">Errors, RAII and cleanup</h2>
         <pre><code>class Resource(val name: str) {
     ~Resource() { println("close ${self.name}") }
 }
@@ -624,16 +627,16 @@ fun run(): void {
     }
 }</code></pre>
         <ul>
-          <li><code>try</code>/<code>catch</code>/<code>finally</code>/<code>throw</code> lower to C control flow.</li>
-          <li><code>~Name()</code> runs at scope exit. <code>del x</code> releases early and is idempotent thanks to
+          <li data-learn-key="k195"><code>try</code>/<code>catch</code>/<code>finally</code>/<code>throw</code> lower to C control flow.</li>
+          <li data-learn-key="k196"><code>~Name()</code> runs at scope exit. <code>del x</code> releases early and is idempotent thanks to
             the <code>__destroyed</code> guard.</li>
-          <li>Owned fields are destroyed automatically; <code>@borrow</code> fields are aliases and are not freed.</li>
-          <li><code>defer</code> runs on normal exit and before <code>ret</code>, LIFO, before RAII destruction.
+          <li data-learn-key="k197">Owned fields are destroyed automatically; <code>@borrow</code> fields are aliases and are not freed.</li>
+          <li data-learn-key="k198"><code>defer</code> runs on normal exit and before <code>ret</code>, LIFO, before RAII destruction.
             <code>errdefer</code> runs only during error unwinding.</li>
-          <li><code>try</code>, <code>if</code> and <code>when</code> can produce values.</li>
+          <li data-learn-key="k199"><code>try</code>, <code>if</code> and <code>when</code> can produce values.</li>
         </ul>
 
-        <h3>Contracts</h3>
+        <h3 data-learn-key="k200">Contracts</h3>
         <pre><code>@pre(b != 0)
 @post(result: i64 =&gt; result * b &lt;= a)
 fun div(a: i64, b: i64): i64 => a / b
@@ -645,37 +648,37 @@ class Buffer {
     @invariant(self.size &gt;= 0)
     fun grow(n: i64): void { self.size = self.size + n }
 }</code></pre>
-        <p>Contract failures raise <code>E_PRE</code>, <code>E_POST</code> or <code>E_INVARIANT</code> through the
+        <p data-learn-key="k201">Contract failures raise <code>E_PRE</code>, <code>E_POST</code> or <code>E_INVARIANT</code> through the
           normal unwinding path.</p>
       </section>
 
       <section class="lesson" id="annotations">
-        <p class="chapter">Chapter 12</p>
-        <h2>Annotations</h2>
-        <p>Annotations attach compile-time behaviour to a declaration or block: <code>@name</code> or
+        <p class="chapter" data-learn-key="k202">Chapter 12</p>
+        <h2 data-learn-key="k046">Annotations</h2>
+        <p data-learn-key="k203">Annotations attach compile-time behaviour to a declaration or block: <code>@name</code> or
           <code>@name(args)</code>.</p>
 
         <table class="ref-table">
-          <tr><th>Annotation</th><th>Where</th><th>Effect</th></tr>
-          <tr><td><code>@inline</code> / <code>@noinline</code></td><td>function</td><td>C inlining hint.</td></tr>
-          <tr><td><code>@must_use</code></td><td>function</td><td>Ignoring the result warns <code>W_MUST_USE</code>.</td></tr>
-          <tr><td><code>@deprecated("msg")</code></td><td>declaration</td><td>Use warns <code>W_DEPRECATED</code>; <code>@allow_deprecated</code> suppresses it in a block.</td></tr>
-          <tr><td><code>@packed</code>, <code>@align(N)</code></td><td>type / field</td><td>C layout control.</td></tr>
-          <tr><td><code>@atomic</code>, <code>@threadlocal</code></td><td>field / global</td><td>Atomic or thread-local storage.</td></tr>
-          <tr><td><code>@export("name")</code>, <code>@link_name("name")</code></td><td>function</td><td>Fix the generated C symbol.</td></tr>
-          <tr><td><code>@section</code>, <code>@used</code>, <code>@weak</code>, <code>@constructor</code>, <code>@destructor</code></td><td>function</td><td>C attributes.</td></tr>
-          <tr><td><code>@derive(Eq, Clone, Debug, Hash, Ord)</code></td><td>type</td><td>Generate value operations.</td></tr>
-          <tr><td><code>@unroll(N)</code>, <code>@simd</code></td><td>loop</td><td>Unroll or vectorization pragma.</td></tr>
-          <tr><td><code>@reverse</code></td><td>block/function</td><td>Reverse top-level statement order.</td></tr>
-          <tr><td><code>@tailcall</code></td><td>function</td><td>Self-recursive tail calls reuse the frame via <code>goto</code>.</td></tr>
-          <tr><td><code>@stack</code></td><td>local</td><td>Allocate a class object with <code>alloca</code>; escapes are rejected.</td></tr>
-          <tr><td><code>@arena(name)</code></td><td>block/function</td><td>Bump-allocate inside a region and release it at the end.</td></tr>
-          <tr><td><code>@sync</code></td><td>class/field/local</td><td>Mutex around methods; atomic storage for fields/locals.</td></tr>
-          <tr><td><code>@simd_require</code>, <code>@require_uring</code></td><td>declaration</td><td>Reject unsupported targets with <code>E_SIMD_UNAVAILABLE</code> / <code>E_URING_UNAVAILABLE</code>.</td></tr>
-          <tr><td><code>@borrow</code>, <code>@no_raii</code></td><td>field/type/function</td><td>Disable ownership or automatic destruction.</td></tr>
+          <tr><th data-learn-key="k204">Annotation</th><th data-learn-key="k205">Where</th><th data-learn-key="k206">Effect</th></tr>
+          <tr><td data-learn-key="k207"><code>@inline</code> / <code>@noinline</code></td><td data-learn-key="k208">function</td><td data-learn-key="k209">C inlining hint.</td></tr>
+          <tr><td data-learn-key="k210"><code>@must_use</code></td><td data-learn-key="k208">function</td><td data-learn-key="k211">Ignoring the result warns <code>W_MUST_USE</code>.</td></tr>
+          <tr><td data-learn-key="k212"><code>@deprecated("msg")</code></td><td data-learn-key="k213">declaration</td><td data-learn-key="k214">Use warns <code>W_DEPRECATED</code>; <code>@allow_deprecated</code> suppresses it in a block.</td></tr>
+          <tr><td data-learn-key="k215"><code>@packed</code>, <code>@align(N)</code></td><td data-learn-key="k216">type / field</td><td data-learn-key="k217">C layout control.</td></tr>
+          <tr><td data-learn-key="k218"><code>@atomic</code>, <code>@threadlocal</code></td><td data-learn-key="k219">field / global</td><td data-learn-key="k220">Atomic or thread-local storage.</td></tr>
+          <tr><td data-learn-key="k221"><code>@export("name")</code>, <code>@link_name("name")</code></td><td data-learn-key="k208">function</td><td data-learn-key="k222">Fix the generated C symbol.</td></tr>
+          <tr><td data-learn-key="k223"><code>@section</code>, <code>@used</code>, <code>@weak</code>, <code>@constructor</code>, <code>@destructor</code></td><td data-learn-key="k208">function</td><td data-learn-key="k224">C attributes.</td></tr>
+          <tr><td data-learn-key="k225"><code>@derive(Eq, Clone, Debug, Hash, Ord)</code></td><td data-learn-key="k226">type</td><td data-learn-key="k227">Generate value operations.</td></tr>
+          <tr><td data-learn-key="k228"><code>@unroll(N)</code>, <code>@simd</code></td><td data-learn-key="k229">loop</td><td data-learn-key="k230">Unroll or vectorization pragma.</td></tr>
+          <tr><td data-learn-key="k231"><code>@reverse</code></td><td data-learn-key="k232">block/function</td><td data-learn-key="k233">Reverse top-level statement order.</td></tr>
+          <tr><td data-learn-key="k234"><code>@tailcall</code></td><td data-learn-key="k208">function</td><td data-learn-key="k235">Self-recursive tail calls reuse the frame via <code>goto</code>.</td></tr>
+          <tr><td data-learn-key="k236"><code>@stack</code></td><td data-learn-key="k237">local</td><td data-learn-key="k238">Allocate a class object with <code>alloca</code>; escapes are rejected.</td></tr>
+          <tr><td data-learn-key="k239"><code>@arena(name)</code></td><td data-learn-key="k232">block/function</td><td data-learn-key="k240">Bump-allocate inside a region and release it at the end.</td></tr>
+          <tr><td data-learn-key="k241"><code>@sync</code></td><td data-learn-key="k242">class/field/local</td><td data-learn-key="k243">Mutex around methods; atomic storage for fields/locals.</td></tr>
+          <tr><td data-learn-key="k244"><code>@simd_require</code>, <code>@require_uring</code></td><td data-learn-key="k213">declaration</td><td data-learn-key="k245">Reject unsupported targets with <code>E_SIMD_UNAVAILABLE</code> / <code>E_URING_UNAVAILABLE</code>.</td></tr>
+          <tr><td data-learn-key="k246"><code>@borrow</code>, <code>@no_raii</code></td><td data-learn-key="k247">field/type/function</td><td data-learn-key="k248">Disable ownership or automatic destruction.</td></tr>
         </table>
 
-        <h3>Tail calls</h3>
+        <h3 data-learn-key="k249">Tail calls</h3>
         <pre><code>@tailcall
 fun sumTo(n: i64, acc: i64): i64 {
     if (n == 0) { ret acc }
@@ -683,10 +686,10 @@ fun sumTo(n: i64, acc: i64): i64 {
 }
 
 println(sumTo(1_000_000, 0))</code></pre>
-        <p>Only self-calls in tail position qualify; other uses report <code>E_TAILCALL_SITE</code>. Async,
+        <p data-learn-key="k250">Only self-calls in tail position qualify; other uses report <code>E_TAILCALL_SITE</code>. Async,
           generic, variadic, extern and bodyless functions cannot use it.</p>
 
-        <h3>Stack and arena allocation</h3>
+        <h3 data-learn-key="k251">Stack and arena allocation</h3>
         <pre><code>fun render(): void {
     @stack val scratch = Buffer(256)
     defer flush()
@@ -697,11 +700,11 @@ println(sumTo(1_000_000, 0))</code></pre>
         // destructors run here, then the whole arena is released
     }
 }</code></pre>
-        <p><code>@stack</code> is limited to class-reference locals, has an 8 KiB default budget
+        <p data-learn-key="k252"><code>@stack</code> is limited to class-reference locals, has an 8 KiB default budget
           (<code>SINTER_STACK_LIMIT</code>) and rejects escaping values. <code>@arena</code> rejects manual
           <code>del</code> and escaping values; its runtime file is emitted only when used.</p>
 
-        <h3>Synchronization</h3>
+        <h3 data-learn-key="k253">Synchronization</h3>
         <pre><code>@sync class Counter {
     var value: i64
 
@@ -709,14 +712,14 @@ println(sumTo(1_000_000, 0))</code></pre>
     pub fun add(n: i64): void { self.value = self.value + n }
     pub fun get(): i64 => self.value
 }</code></pre>
-        <p>Methods lock on entry and unlock on every return path. Reentrant calls and <code>await</code> inside a
+        <p data-learn-key="k254">Methods lock on entry and unlock on every return path. Reentrant calls and <code>await</code> inside a
           synchronized method are rejected.</p>
       </section>
 
       <section class="lesson" id="compiletime">
-        <p class="chapter">Chapter 13</p>
-        <h2>Compile-time execution</h2>
-        <p>Sinter has conditional compilation, a small CTFE evaluator and explicit compile-time loops. Dead
+        <p class="chapter" data-learn-key="k255">Chapter 13</p>
+        <h2 data-learn-key="k048">Compile-time execution</h2>
+        <p data-learn-key="k256">Sinter has conditional compilation, a small CTFE evaluator and explicit compile-time loops. Dead
           branches do not enter code generation — including imports and embedded C.</p>
 
         <pre><code>if::compilation (os() == "linux") {
@@ -733,33 +736,33 @@ when::compilation (arch()) {
     else =&gt; { @compile_error("unsupported architecture") }
 }</code></pre>
 
-        <h3>Compile-time loops and emit</h3>
+        <h3 data-learn-key="k257">Compile-time loops and emit</h3>
         <pre><code>comptime var i = 0
 while::compilation (i &lt; 3) {
     emit("printf(\"lane_${i}\\n\");")
     i = i + 1
 }</code></pre>
-        <p><code>emit</code> inserts raw C after expanding <code>${...}</code>. The default iteration limit is
+        <p data-learn-key="k258"><code>emit</code> inserts raw C after expanding <code>${...}</code>. The default iteration limit is
           65536 (<code>E_CT_LIMIT</code>).</p>
 
-        <h3>Static assertions</h3>
+        <h3 data-learn-key="k259">Static assertions</h3>
         <pre><code>@static_assert(1 + 1 == 2, "arithmetic is broken")
 @compile_error("this configuration is not supported")</code></pre>
-        <p>These fail the build with <code>E_STATIC_ASSERT</code> or <code>E_COMPILE_ERROR</code> and work at
+        <p data-learn-key="k260">These fail the build with <code>E_STATIC_ASSERT</code> or <code>E_COMPILE_ERROR</code> and work at
           top level and in statement position.</p>
 
         <div class="callout">
-          <strong>hasFeature and target predicates</strong>
-          <p>CTFE understands <code>hasFeature("name")</code>, <code>os()</code>, <code>arch()</code>,
+          <strong data-learn-key="k261">hasFeature and target predicates</strong>
+          <p data-learn-key="k262">CTFE understands <code>hasFeature("name")</code>, <code>os()</code>, <code>arch()</code>,
             <code>target()</code>, <code>SINTER_TARGET</code>, scalar arithmetic, comparisons, boolean logic and
             string equality.</p>
         </div>
       </section>
 
       <section class="lesson" id="cinterop">
-        <p class="chapter">Chapter 14</p>
-        <h2>C interoperability</h2>
-        <p>There are three tools: embed C, bind C and implement C functions in Sinter.</p>
+        <p class="chapter" data-learn-key="k263">Chapter 14</p>
+        <h2 data-learn-key="k052">C interoperability</h2>
+        <p data-learn-key="k264">There are three tools: embed C, bind C and implement C functions in Sinter.</p>
 
         <pre><code>embed C header {
     #include &lt;math.h&gt;
@@ -783,17 +786,17 @@ fun main(): void {
     println(sinter_c_add(20, 22))
 }</code></pre>
 
-        <h3>bind C struct</h3>
+        <h3 data-learn-key="k265">bind C struct</h3>
         <pre><code>bind C struct CPoint {
     x: i32
     y: i32
 }
 
 bind C fun point_length(p: CPoint): f64</code></pre>
-        <p><code>bind C struct</code> declares a by-value C layout with field access, literal construction and
+        <p data-learn-key="k266"><code>bind C struct</code> declares a by-value C layout with field access, literal construction and
           by-value passing.</p>
 
-        <h3>Link names and attributes</h3>
+        <h3 data-learn-key="k267">Link names and attributes</h3>
         <pre><code>@export("my_public_name")
 fun internal(): void { }
 
@@ -804,9 +807,9 @@ bind C fun legacy(x: i64): i64</code></pre>
       </section>
 
       <section class="lesson" id="shared">
-        <p class="chapter">Chapter 15</p>
-        <h2>Shared libraries and stable ABI</h2>
-        <p>A package with <code>artifact = "shared"</code> publishes a declaration-only
+        <p class="chapter" data-learn-key="k268">Chapter 15</p>
+        <h2 data-learn-key="k269">Shared libraries and stable ABI</h2>
+        <p data-learn-key="k270">A package with <code>artifact = "shared"</code> publishes a declaration-only
           <code>&lt;package&gt;.sinterlib</code> plus a self-contained C ABI header/source. Consumers import the
           library like a Sinter package or include the header from C.</p>
 
@@ -817,7 +820,7 @@ entry = "src/main.sinter"
 artifact = "shared"
 
 [dependencies]
-std = { version = "1.8.0", source = "path:../../../../packages/std" }</code></pre>
+std = { version = "1.9.0", source = "path:../../../../packages/std" }</code></pre>
 
         <pre data-file="lib/src/main.sinter"><code>module geom
 
@@ -836,38 +839,38 @@ pub enum Color(val r: u8, val g: u8, val b: u8) {
 pub fun make_point(x: i32, y: i32): Point => Point(x, y)
 pub fun describe(p: Point): str => "point"</code></pre>
 
-        <h3>What is stable</h3>
+        <h3 data-learn-key="k271">What is stable</h3>
         <ul>
-          <li>Field order: constructor parameters, then remaining fields in declaration order, then
+          <li data-learn-key="k272">Field order: constructor parameters, then remaining fields in declaration order, then
             <code>uint8_t __destroyed</code>.</li>
-          <li>Method ordinals follow public declaration order; new methods are appended.</li>
-          <li>Payload enum layout is <code>int32_t tag</code> plus the enum payload fields; tags follow case order
+          <li data-learn-key="k273">Method ordinals follow public declaration order; new methods are appended.</li>
+          <li data-learn-key="k274">Payload enum layout is <code>int32_t tag</code> plus the enum payload fields; tags follow case order
             and new cases are appended.</li>
-          <li><code>str</code> crosses the boundary as a by-value <code>sinter_string</code> fat pointer;
+          <li data-learn-key="k275"><code>str</code> crosses the boundary as a by-value <code>sinter_string</code> fat pointer;
             <code>cstr</code> is a borrowed NUL-terminated pointer.</li>
-          <li><code>bytes</code> crosses as <code>sinter_bytes { uint8_t* data; size_t len; size_t cap; }</code>;
+          <li data-learn-key="k276"><code>bytes</code> crosses as <code>sinter_bytes { uint8_t* data; size_t len; size_t cap; }</code>;
             the <code>sinter_bytes_*</code> symbol set is append-only.</li>
-          <li><code>Image</code> / <code>Pcm</code> from <code>std.core.media</code> are non-generic structured
+          <li data-learn-key="k277"><code>Image</code> / <code>Pcm</code> from <code>std.core.media</code> are non-generic structured
             views and can cross the ABI; their field order is fixed.</li>
         </ul>
 
         <div class="callout warn">
-          <strong>ABI rules</strong>
-          <p>Never reorder fields, change types, delete exported functions, insert enum cases or reorder methods.
+          <strong data-learn-key="k278">ABI rules</strong>
+          <p data-learn-key="k279">Never reorder fields, change types, delete exported functions, insert enum cases or reorder methods.
             Destroy objects with the generated <code>_del</code> function, which is idempotent; never call
             <code>free</code> directly. Generic and async declarations cannot be exported
             (<code>E_EXPORT_GENERIC</code>).</p>
         </div>
 
-        <p>The header lives in the generated directory as <code>sinter_&lt;module&gt;_abi.h</code>. It is
+        <p data-learn-key="k280">The header lives in the generated directory as <code>sinter_&lt;module&gt;_abi.h</code>. It is
           self-contained and exposes tag constants, constructors, <code>is_</code>/<code>as_</code> helpers,
           case-name tables and method tables.</p>
       </section>
 
       <section class="lesson" id="async">
-        <p class="chapter">Chapter 16</p>
-        <h2>Async and await</h2>
-        <p><code>async fun</code> returns a built-in <code>Future&lt;T&gt;</code>. <code>await</code> yields the
+        <p class="chapter" data-learn-key="k281">Chapter 16</p>
+        <h2 data-learn-key="k056">Async and await</h2>
+        <p data-learn-key="k282"><code>async fun</code> returns a built-in <code>Future&lt;T&gt;</code>. <code>await</code> yields the
           value and is only legal inside async code.</p>
 
         <pre><code>async fun fetch(id: i64): i64 {
@@ -886,17 +889,17 @@ async fun main(): void {
 }</code></pre>
 
         <ul>
-          <li>The default backend is a cooperative CPS scheduler: futures use a run queue and stacks, not one OS
+          <li data-learn-key="k283">The default backend is a cooperative CPS scheduler: futures use a run queue and stacks, not one OS
             thread per task. A thousand concurrent tasks do not create a thousand threads.</li>
-          <li><code>await</code> outside async code reports <code>E_AWAIT_OUTSIDE_ASYNC</code>; awaiting a non-future
+          <li data-learn-key="k284"><code>await</code> outside async code reports <code>E_AWAIT_OUTSIDE_ASYNC</code>; awaiting a non-future
             reports <code>E_AWAIT_NOT_FUTURE</code>.</li>
-          <li><code>async { ... }</code> runs inline and returns an already-completed future.</li>
-          <li><code>--async-backend=thread</code> selects the pthread backend for debugging/comparison; Android
+          <li data-learn-key="k285"><code>async { ... }</code> runs inline and returns an already-completed future.</li>
+          <li data-learn-key="k286"><code>--async-backend=thread</code> selects the pthread backend for debugging/comparison; Android
             uses the thread backend because bionic does not provide ucontext switching.</li>
-          <li>Async exports are rejected across the shared ABI; export a synchronous wrapper instead.</li>
+          <li data-learn-key="k287">Async exports are rejected across the shared ABI; export a synchronous wrapper instead.</li>
         </ul>
 
-        <h3>Control operations</h3>
+        <h3 data-learn-key="k288">Control operations</h3>
         <pre><code>import std.async
 
 async fun slow(): void {
@@ -913,35 +916,35 @@ async fun main(): void {
     println(isCancelled(c as ptr))
     await c
 }</code></pre>
-        <p><code>std.async</code> exposes <code>cancel</code>, <code>isReady</code>, <code>isCancelled</code>,
+        <p data-learn-key="k289"><code>std.async</code> exposes <code>cancel</code>, <code>isReady</code>, <code>isCancelled</code>,
           <code>waitTimeout</code>, <code>select</code>, <code>release</code> and thread-pool executors
           (<code>Executor</code>, <code>newSingleThreadExecutor</code>, <code>spawnBlocking</code>).</p>
       </section>
 
       <section class="lesson" id="stdlib">
-        <p class="chapter">Chapter 17</p>
-        <h2>Standard library</h2>
-        <p><code>std</code> is a package with layered modules. Importing the prelude does not import everything;
+        <p class="chapter" data-learn-key="k290">Chapter 17</p>
+        <h2 data-learn-key="k060">Standard library</h2>
+        <p data-learn-key="k291"><code>std</code> is a package with layered modules. Importing the prelude does not import everything;
           pull in what you use.</p>
 
         <table class="ref-table">
-          <tr><th>Area</th><th>Modules</th></tr>
-          <tr><td>Core</td><td><code>std.core</code>, <code>std.core.option</code>, <code>result</code>, <code>media</code>, <code>std.bytes</code></td></tr>
-          <tr><td>Text</td><td><code>std.string</code>, <code>std.text</code>, <code>std.text.*</code></td></tr>
-          <tr><td>Collections</td><td><code>std.collections.{vec,deque,hashmap,hashset,btreemap,binaryheap,bitset,smallvec,linkedlist,skiplist,persistentvector}</code>, plus legacy <code>std.list</code>, <code>std.map</code>, <code>std.vector</code></td></tr>
-          <tr><td>Algorithms</td><td><code>std.algo.{sort,search,graph,numeric,random}</code>, <code>std.iter.*</code></td></tr>
-          <tr><td>IO / FS</td><td><code>std.io</code>, <code>std.file</code>, <code>std.fs</code>, <code>std.path</code>, <code>std.stream</code></td></tr>
-          <tr><td>Data</td><td><code>std.codec.{json,yaml,toml,csv,xml,msgpack,protobuf,uuid}</code>, <code>std.archive.{zip,gzip,zlib,tar,lz4,zstd}</code></td></tr>
-          <tr><td>Crypto</td><td><code>std.crypto.{sha,md5,aes,chacha20,rng,pki}</code>; PKI uses static mbedTLS</td></tr>
-          <tr><td>Network</td><td><code>std.net</code>, <code>std.net.tls</code>, <code>std.net.dns</code>, <code>std.net.unix</code></td></tr>
-          <tr><td>System</td><td><code>std.sys</code>, <code>std.env</code>, <code>std.process</code>, <code>std.path</code>, <code>std.time</code>, <code>std.platform</code></td></tr>
-          <tr><td>Concurrency</td><td><code>std.task.thread</code>, <code>std.sync</code>, <code>std.async</code></td></tr>
-          <tr><td>Media</td><td><code>std.audio.*</code>, <code>std.image.*</code>, <code>std.simd</code></td></tr>
-          <tr><td>Platform</td><td><code>std.dl</code>, <code>std.ffi</code>, <code>std.libc</code>, <code>std.sys.uring</code>, <code>std.plat.android.*</code></td></tr>
-          <tr><td>Quality</td><td><code>std.log</code>, <code>std.debug</code>, <code>std.test</code>, <code>std.diag</code></td></tr>
+          <tr><th data-learn-key="k292">Area</th><th data-learn-key="k293">Modules</th></tr>
+          <tr><td data-learn-key="k294">Core</td><td data-learn-key="k295"><code>std.core</code>, <code>std.core.option</code>, <code>result</code>, <code>media</code>, <code>std.bytes</code></td></tr>
+          <tr><td data-learn-key="k296">Text</td><td data-learn-key="k297"><code>std.string</code>, <code>std.text</code>, <code>std.text.*</code></td></tr>
+          <tr><td data-learn-key="k298">Collections</td><td data-learn-key="k299"><code>std.collections.{vec,deque,hashmap,hashset,btreemap,binaryheap,bitset,smallvec,linkedlist,skiplist,persistentvector}</code>, plus legacy <code>std.list</code>, <code>std.map</code>, <code>std.vector</code></td></tr>
+          <tr><td data-learn-key="k300">Algorithms</td><td data-learn-key="k301"><code>std.algo.{sort,search,graph,numeric,random}</code>, <code>std.iter.*</code></td></tr>
+          <tr><td data-learn-key="k302">IO / FS</td><td data-learn-key="k303"><code>std.io</code>, <code>std.file</code>, <code>std.fs</code>, <code>std.path</code>, <code>std.stream</code></td></tr>
+          <tr><td data-learn-key="k304">Data</td><td data-learn-key="k305"><code>std.codec.{json,yaml,toml,csv,xml,msgpack,protobuf,uuid}</code>, <code>std.archive.{zip,gzip,zlib,tar,lz4,zstd}</code></td></tr>
+          <tr><td data-learn-key="k306">Crypto</td><td data-learn-key="k307"><code>std.crypto.{sha,md5,aes,chacha20,rng,pki}</code>; PKI uses static mbedTLS</td></tr>
+          <tr><td data-learn-key="k308">Network</td><td data-learn-key="k309"><code>std.net</code>, <code>std.net.tls</code>, <code>std.net.dns</code>, <code>std.net.unix</code></td></tr>
+          <tr><td data-learn-key="k310">System</td><td data-learn-key="k311"><code>std.sys</code>, <code>std.env</code>, <code>std.process</code>, <code>std.path</code>, <code>std.time</code>, <code>std.platform</code></td></tr>
+          <tr><td data-learn-key="k312">Concurrency</td><td data-learn-key="k313"><code>std.task.thread</code>, <code>std.sync</code>, <code>std.async</code></td></tr>
+          <tr><td data-learn-key="k314">Media</td><td data-learn-key="k315"><code>std.audio.*</code>, <code>std.image.*</code>, <code>std.simd</code></td></tr>
+          <tr><td data-learn-key="k316">Platform</td><td data-learn-key="k317"><code>std.dl</code>, <code>std.ffi</code>, <code>std.libc</code>, <code>std.sys.uring</code>, <code>std.plat.android.*</code></td></tr>
+          <tr><td data-learn-key="k318">Quality</td><td data-learn-key="k319"><code>std.log</code>, <code>std.debug</code>, <code>std.test</code>, <code>std.diag</code></td></tr>
         </table>
 
-        <h3>Collections example</h3>
+        <h3 data-learn-key="k320">Collections example</h3>
         <pre><code>import std
 import std.collections.hashmap
 import std.collections.vec
@@ -958,7 +961,7 @@ fun main(): void {
     println(xs.get(0) + xs.get(1))
 }</code></pre>
 
-        <h3>JSON example</h3>
+        <h3 data-learn-key="k321">JSON example</h3>
         <pre><code>import std
 import std.codec.json
 
@@ -968,7 +971,7 @@ fun main(): void {
     println(jsonCompact(text))   // {"name":"sinter","ok":true}
 }</code></pre>
 
-        <h3>Files and paths</h3>
+        <h3 data-learn-key="k322">Files and paths</h3>
         <pre><code>import std
 import std.fs
 import std.io
@@ -980,7 +983,7 @@ fun main(): void {
     println(join("a", "b.txt"))
 }</code></pre>
 
-        <h3>Media</h3>
+        <h3 data-learn-key="k314">Media</h3>
         <pre><code>import std
 import std.image
 
@@ -991,15 +994,15 @@ fun main(): void {
     val png = encodePng(small)
     println("encoded ${png.len} bytes")
 }</code></pre>
-        <p>Audio and image libraries are vendored header-only implementations compiled into the target. They are
+        <p data-learn-key="k323">Audio and image libraries are vendored header-only implementations compiled into the target. They are
           never loaded as <code>.so</code> files. Audio supports WAV/MP3/FLAC; Ogg Vorbis reports
           <code>E_AUDIO</code> because the locked stb set does not include <code>stb_vorbis.c</code>.</p>
       </section>
 
       <section class="lesson" id="features">
-        <p class="chapter">Chapter 18</p>
-        <h2>Features and platforms</h2>
-        <p><code>features</code> in <code>sinter.toml</code> controls optional modules and user code through CTFE.</p>
+        <p class="chapter" data-learn-key="k324">Chapter 18</p>
+        <h2 data-learn-key="k062">Features and platforms</h2>
+        <p data-learn-key="k325"><code>features</code> in <code>sinter.toml</code> controls optional modules and user code through CTFE.</p>
 
         <pre data-file="sinter.toml"><code>[package]
 name = "app"
@@ -1012,33 +1015,33 @@ features = ["json", "net", "image"]</code></pre>
 @cfg(feature="json")
 pub fun parseConfig(text: str): str => "json"</code></pre>
         <ul>
-          <li>Missing <code>features</code> means <code>["full"]</code> for backward compatibility.</li>
-          <li>An explicit empty list disables optional features; <code>std</code>, <code>simd</code> and
+          <li data-learn-key="k326">Missing <code>features</code> means <code>["full"]</code> for backward compatibility.</li>
+          <li data-learn-key="k327">An explicit empty list disables optional features; <code>std</code>, <code>simd</code> and
             <code>threads</code> remain built-in names.</li>
-          <li>Disabled branches and imports are pruned before code generation.</li>
-          <li><code>std.audio</code> uses <code>audio</code>, <code>audio_full</code> or <code>audio_mini</code>;
+          <li data-learn-key="k328">Disabled branches and imports are pruned before code generation.</li>
+          <li data-learn-key="k329"><code>std.audio</code> uses <code>audio</code>, <code>audio_full</code> or <code>audio_mini</code>;
             <code>std.image</code> uses <code>image</code>.</li>
-          <li><code>std-lite</code> is a separate package for constrained targets. Its modules do not import
+          <li data-learn-key="k330"><code>std-lite</code> is a separate package for constrained targets. Its modules do not import
             <code>std</code>, forbid heap/threads/filesystem/floats and report <code>E_LITE_VIOLATION</code>;
             mixing <code>std.lite.*</code> and <code>std.*</code> in one module reports <code>E_LITE_MIX</code>.</li>
         </ul>
 
-        <h3>Target predicates</h3>
+        <h3 data-learn-key="k331">Target predicates</h3>
         <pre><code>println(os())       // linux | macos | windows | android | freebsd
 println(arch())     // x86_64 | aarch64 | x86 | arm
 println(target())   // cross-compile target, or an empty string
 println(name())     // e.g. linux/x86_64</code></pre>
-        <p><code>std.platform</code> also offers <code>isWindows()</code>, <code>isLinux()</code>,
+        <p data-learn-key="k332"><code>std.platform</code> also offers <code>isWindows()</code>, <code>isLinux()</code>,
           <code>isMacOS()</code>, <code>isAndroid()</code>, <code>isX86_64()</code> and
           <code>isAArch64()</code>. The compiler sets <code>SINTER_TARGET</code> for cross builds.</p>
       </section>
 
       <section class="lesson" id="tooling">
-        <p class="chapter">Chapter 19</p>
-        <h2>Toolchain and testing</h2>
-        <p>The <code>sinter</code> executable is the package manager, build frontend and in-process compiler.</p>
+        <p class="chapter" data-learn-key="k333">Chapter 19</p>
+        <h2 data-learn-key="k064">Toolchain and testing</h2>
+        <p data-learn-key="k334">The <code>sinter</code> executable is the package manager, build frontend and in-process compiler.</p>
 
-        <pre data-file="Terminal"><code>sinter build                 # generate C, configure and compile
+        <pre data-file="Terminal" data-learn-file-key="k085"><code>sinter build                 # generate C, configure and compile
 sinter build --run           # build, then run
 sinter check src/main.sinter # parse/analyse without linking
 sinter emit-c src/main.sinter -o out
@@ -1049,8 +1052,8 @@ sinter ccheck                # check the generated C with the C compiler
 sinter --print-link          # audit the linker command
 sinter --version</code></pre>
 
-        <h3>Project layout</h3>
-        <pre data-file="Package"><code>myapp/
+        <h3 data-learn-key="k335">Project layout</h3>
+        <pre data-file="Package" data-learn-file-key="k086"><code>myapp/
   sinter.toml
   src/
     main.sinter
@@ -1058,57 +1061,57 @@ sinter --version</code></pre>
   lib/                 # another package, e.g. artifact = "shared"
   build/               # generated C and CMake files (ignored)</code></pre>
 
-        <h3>Cross-compilation</h3>
-        <p>The release toolchain supports 13 targets: Linux x86_64/x86/arm64/arm, Windows x86_64/x86/arm64,
+        <h3 data-learn-key="k336">Cross-compilation</h3>
+        <p data-learn-key="k337">The release toolchain supports 13 targets: Linux x86_64/x86/arm64/arm, Windows x86_64/x86/arm64,
           macOS x86_64/arm64 and Android arm64/arm/x86_64/x86. Android uses NDK toolchains and the prebuilt
           static mbedTLS/LZ4 archives; the Android async backend is the thread backend.</p>
 
-        <h3>Testing</h3>
-        <pre data-file="Terminal"><code>CC=clang sh tests/check.sh src/sinter/build/cmake/sinter
+        <h3 data-learn-key="k338">Testing</h3>
+        <pre data-file="Terminal" data-learn-file-key="k085"><code>CC=clang sh tests/check.sh src/sinter/build/cmake/sinter
 CC=clang sh tests/check_sinter.sh src/sinter/build/cmake/sinter</code></pre>
-        <p><code>check.sh</code> runs positive, boundary and expected-error cases. <code>check_sinter.sh</code>
+        <p data-learn-key="k339"><code>check.sh</code> runs positive, boundary and expected-error cases. <code>check_sinter.sh</code>
           builds the compiler stage0→stage1→stage2→stage3 and verifies that stage2 and stage3 generate
           byte-identical C. The fixed point is serial by design; the test driver parallelizes independent cases
           and caches by source tree, compiler hash, VERSION and CC.</p>
 
-        <h3>Editor support</h3>
-        <p><code>sinter-lsp</code> provides diagnostics, completion, navigation, rename, formatting and build/run
+        <h3 data-learn-key="k340">Editor support</h3>
+        <p data-learn-key="k341"><code>sinter-lsp</code> provides diagnostics, completion, navigation, rename, formatting and build/run
           actions over JSON-RPC/stdio. Configure it from <code>docs/EDITORS.md</code>. The project does not ship
           a VS Code extension.</p>
       </section>
 
       <section class="lesson" id="boundaries">
-        <p class="chapter">Chapter 20</p>
-        <h2>Limits and quick reference</h2>
-        <h3>Current boundaries</h3>
+        <p class="chapter" data-learn-key="k342">Chapter 20</p>
+        <h2 data-learn-key="k343">Limits and quick reference</h2>
+        <h3 data-learn-key="k344">Current boundaries</h3>
         <ul>
-          <li>Borrow checking is intentionally conservative: local pointer escape and double deletion are
+          <li data-learn-key="k345">Borrow checking is intentionally conservative: local pointer escape and double deletion are
             diagnosed, but full lifetime inference is not implemented.</li>
-          <li>Generics and async do not appear in shared-library export tables.</li>
-          <li><code>@nosync</code>, <code>@bounds</code>, <code>@check</code> and <code>@reflect</code> are advisory and
+          <li data-learn-key="k346">Generics and async do not appear in shared-library export tables.</li>
+          <li data-learn-key="k347"><code>@nosync</code>, <code>@bounds</code>, <code>@check</code> and <code>@reflect</code> are advisory and
             still report <code>W_IGNORED</code>.</li>
-          <li>Unknown annotations are ignored today; <code>@allow_unknown</code> is reserved.</li>
-          <li>Audio Ogg Vorbis is unavailable. LZ4, LZ4HC and Zstandard are vendored and compiled into the
+          <li data-learn-key="k348">Unknown annotations are ignored today; <code>@allow_unknown</code> is reserved.</li>
+          <li data-learn-key="k349">Audio Ogg Vorbis is unavailable. LZ4, LZ4HC and Zstandard are vendored and compiled into the
             target, so they do not depend on system archives or shared objects.</li>
-          <li>Android assets/SAF/eventfd/timerfd/liblog/system CA and sandboxed process launch are implemented;
+          <li data-learn-key="k350">Android assets/SAF/eventfd/timerfd/liblog/system CA and sandboxed process launch are implemented;
             cloud SAF providers and Android system TLS are not.</li>
         </ul>
 
-        <h3>Diagnostic families</h3>
+        <h3 data-learn-key="k351">Diagnostic families</h3>
         <table class="ref-table">
-          <tr><th>Prefix</th><th>Meaning</th></tr>
-          <tr><td><code>E_PRE</code>, <code>E_POST</code>, <code>E_INVARIANT</code></td><td>Contract failure.</td></tr>
-          <tr><td><code>E_BYTES_*</code></td><td>Range, encoding or UTF-8 failure.</td></tr>
-          <tr><td><code>E_AWAIT_*</code></td><td>Await context or non-future value.</td></tr>
-          <tr><td><code>E_EXPORT_GENERIC</code></td><td>Generic/async symbol in a shared export.</td></tr>
-          <tr><td><code>E_SIMD_UNAVAILABLE</code>, <code>E_URING_UNAVAILABLE</code></td><td>Required CPU/kernel capability absent.</td></tr>
-          <tr><td><code>E_LITE_VIOLATION</code>, <code>E_LITE_MIX</code></td><td>std-lite constraint or mixed runtimes.</td></tr>
-          <tr><td><code>E_TAILCALL_SITE</code>, <code>E_STACK_ESCAPE</code>, <code>E_ARENA_ESCAPE</code></td><td>Misuse of allocation/annotation boundaries.</td></tr>
-          <tr><td><code>W_DEPRECATED</code>, <code>W_MUST_USE</code>, <code>W_IGNORED</code></td><td>Non-fatal warnings.</td></tr>
+          <tr><th data-learn-key="k352">Prefix</th><th data-learn-key="k353">Meaning</th></tr>
+          <tr><td data-learn-key="k354"><code>E_PRE</code>, <code>E_POST</code>, <code>E_INVARIANT</code></td><td data-learn-key="k355">Contract failure.</td></tr>
+          <tr><td data-learn-key="k356"><code>E_BYTES_*</code></td><td data-learn-key="k357">Range, encoding or UTF-8 failure.</td></tr>
+          <tr><td data-learn-key="k358"><code>E_AWAIT_*</code></td><td data-learn-key="k359">Await context or non-future value.</td></tr>
+          <tr><td data-learn-key="k360"><code>E_EXPORT_GENERIC</code></td><td data-learn-key="k361">Generic/async symbol in a shared export.</td></tr>
+          <tr><td data-learn-key="k362"><code>E_SIMD_UNAVAILABLE</code>, <code>E_URING_UNAVAILABLE</code></td><td data-learn-key="k363">Required CPU/kernel capability absent.</td></tr>
+          <tr><td data-learn-key="k364"><code>E_LITE_VIOLATION</code>, <code>E_LITE_MIX</code></td><td data-learn-key="k365">std-lite constraint or mixed runtimes.</td></tr>
+          <tr><td data-learn-key="k366"><code>E_TAILCALL_SITE</code>, <code>E_STACK_ESCAPE</code>, <code>E_ARENA_ESCAPE</code></td><td data-learn-key="k367">Misuse of allocation/annotation boundaries.</td></tr>
+          <tr><td data-learn-key="k368"><code>W_DEPRECATED</code>, <code>W_MUST_USE</code>, <code>W_IGNORED</code></td><td data-learn-key="k369">Non-fatal warnings.</td></tr>
         </table>
 
-        <h3>Reference documents</h3>
-        <p>The <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/LANGUAGE.md">language
+        <h3 data-learn-key="k370">Reference documents</h3>
+        <p data-learn-key="k371">The <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/LANGUAGE.md">language
           guide</a>, <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/EXTENSIONS.md">syntax
           extensions</a>, <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/STD.md">standard
           library inventory</a> and <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/SELFHOST_PACKAGES.md">package
@@ -1116,19 +1119,19 @@ CC=clang sh tests/check_sinter.sh src/sinter/build/cmake/sinter</code></pre>
 
         <div class="next-grid">
           <div class="next-card">
-            <h3>Try the playground</h3>
-            <p>Run the real compiler in your browser, inspect the generated C and diagnostics.</p>
-            <a href="../index.html#playground">Open playground →</a>
+            <h3 data-learn-key="k372">Try the playground</h3>
+            <p data-learn-key="k373">Run the real compiler in your browser, inspect the generated C and diagnostics.</p>
+            <a href="../index.html#playground" data-learn-key="k072">Open playground →</a>
           </div>
           <div class="next-card">
-            <h3>Build a shared library</h3>
-            <p>Export classes, payload enums, bytes and media views across a stable C ABI.</p>
-            <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/SELFHOST_PACKAGES.md">Package manual →</a>
+            <h3 data-learn-key="k374">Build a shared library</h3>
+            <p data-learn-key="k375">Export classes, payload enums, bytes and media views across a stable C ABI.</p>
+            <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/SELFHOST_PACKAGES.md" data-learn-key="k376">Package manual →</a>
           </div>
           <div class="next-card">
-            <h3>Read the release notes</h3>
-            <p>What changed in 1.3.0, including the media stack and faster bootstrap tests.</p>
-            <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/RELEASE_1.3.0.md">Release 1.3.0 →</a>
+            <h3 data-learn-key="k377">Read the release notes</h3>
+            <p data-learn-key="k378">What changed in 1.4.0, including exact helper pruning, RAII exception unwinding and ownership fixes.</p>
+            <a href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/RELEASE_1.4.0.md" data-learn-key="k379">Release 1.4.0 →</a>
           </div>
         </div>
       </section>
@@ -1136,39 +1139,10 @@ CC=clang sh tests/check_sinter.sh src/sinter/build/cmake/sinter</code></pre>
   </div>
 
   <footer class="learn-footer">
-    <p>Sinter is open source under the MIT license. This course is part of the Sinter 1.3.0 site.</p>
+    <p data-learn-key="k079">Sinter is open source under the MIT license. This course is part of the Sinter 1.4.0 site.</p>
   </footer>
 
-  <script>
-    (() => {
-      const links = [...document.querySelectorAll('.learn-sidebar a[href^="#"]')];
-      const byId = new Map(links.map(a => [a.getAttribute('href').slice(1), a]));
-      const sections = links.map(a => document.getElementById(a.getAttribute('href').slice(1))).filter(Boolean);
-      const setActive = () => {
-        let current = sections[0];
-        for (const s of sections) {
-          if (s.getBoundingClientRect().top <= 120) current = s;
-        }
-        links.forEach(a => a.classList.toggle('active', current && a === byId.get(current.id)));
-      };
-      addEventListener('scroll', setActive, { passive: true });
-      setActive();
-
-      for (const pre of document.querySelectorAll('.lesson pre')) {
-        const btn = document.createElement('button');
-        btn.className = 'copy';
-        btn.type = 'button';
-        btn.textContent = 'Copy';
-        btn.addEventListener('click', async () => {
-          try {
-            await navigator.clipboard.writeText(pre.querySelector('code')?.textContent || pre.textContent);
-            btn.textContent = 'Copied';
-            setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
-          } catch (_) { btn.textContent = 'Select'; }
-        });
-        pre.appendChild(btn);
-      }
-    })();
-  </script>
+  <script type="module" src="learn.js"></script>
+  <script type="module" src="../sinter-highlight.js"></script>
 </body>
 </html>

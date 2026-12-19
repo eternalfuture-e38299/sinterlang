@@ -1,0 +1,41 @@
+module codegen_readability
+import std
+
+fun add(a: i64, b: i64): i64 => a + b
+
+class Counter(val label: str) {
+    var value: i64 = 0
+    fun bump(): void { self.value = self.value + 1 }
+    fun text(): str => self.label + ":" + fromInt(self.value)
+}
+
+fun classify(flag: i64): str {
+    if (flag == 1) {
+        ret "one"
+    } else if (flag == 2) {
+        ret "two"
+    } else {
+        ret "many"
+    }
+}
+
+fun main(): void {
+    val a = 3
+    val b = 4
+    var total = add(a, b)
+    var i = 0
+    while (i < 3) {
+        total = total + i
+        i = i + 1
+    }
+    val c = Counter("n")
+    c.bump()
+    c.bump()
+    for (k in 0..2) {
+        total = total + k
+    }
+    println(classify(1))
+    println(classify(2))
+    println(classify(9))
+    println(c.text() + " " + fromInt(total))
+}

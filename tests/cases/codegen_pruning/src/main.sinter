@@ -1,0 +1,11 @@
+module prune_main
+import std
+import prune_lib
+import prune_unused
+
+fun localDead(): i64 => 7
+
+fun main(): void {
+    println(Shown("x"))
+    println(liveApi())
+}

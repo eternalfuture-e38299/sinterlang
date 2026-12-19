@@ -1,0 +1,6 @@
+# Runtime dlopen wrappers replace link-time binding.
+>=1|__sinter_dl_sym("sh_mlib_add")
+>=1|dlopen(
+>=1|dlsym(
+>=1|if(CMAKE_DL_LIBS)
+==0|target_link_libraries(dlopenlib PRIVATE mlib)

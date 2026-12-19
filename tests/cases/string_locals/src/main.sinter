@@ -1,0 +1,30 @@
+module string_locals
+import std
+import std.list
+
+fun id(s: str): str => s
+fun make(n: i64): str => "v" + fromInt(n)
+
+fun main(): void {
+    var s = "a" + "b"
+    println(s)
+    s = s + "c"
+    println(s)
+    val t = id(s)
+    println(t)
+    val u = make(3)
+    println(u)
+    val arr = List<str>()
+    arr.add("x")
+    arr.add("y")
+    println(arr.toString())
+    println("i=${make(5)}")
+    var z = "z"
+    z = z + z
+    println(z)
+    val choose = if (false) { make(9) } else { "no" }
+    println(choose)
+    var q = "old"
+    q = "new"
+    println(q)
+}

@@ -5,4 +5,4 @@ entry = "src/main.sinter"
 artifact = "shared"
 
 [dependencies]
-std = { version = "1.8.0", source = "path:../../../../packages/std" }
+std = { version = "1.9.0", source = "path:../../../../packages/std" }

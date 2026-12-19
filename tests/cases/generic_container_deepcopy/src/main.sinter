@@ -1,0 +1,63 @@
+module generic_container_deepcopy
+import std
+import std.list
+import std.map
+import std.box
+
+typealias StrMap = Map<str, i64>
+var hooks: i64 = 0
+
+class Elem {
+    var v: i64 = 0
+    Elem(x: i64) { self.v = x }
+    fun copy(): Elem {
+        hooks = hooks + 1
+        ret Elem(self.v)
+    }
+}
+
+class Bag<T> {
+    var items: List<T>
+    var byKey: Map<str, T>
+    Bag() {
+        self.items = List<T>()
+        self.byKey = Map<str, T>()
+    }
+}
+
+fun main(): void {
+    val l = List<i64>()
+    l.add(1)
+    val bl = Box<List<i64> >(l)
+    val blc = copy(bl)
+    bl.value.set(0, 9)
+    println("bl=" + fromInt(blc.value.get(0)))
+
+    val m = Map<str, i64>()
+    m.put("a", 2)
+    val bm = Box<StrMap>(m)
+    val bmc = copy(bm)
+    bm.value.put("a", 8)
+    println("bm=" + fromInt(bmc.value.get("a")))
+
+    val e = Elem(4)
+    val be = Box<Elem>(e)
+    hooks = 0
+    val bec = copy(be)
+    be.value.v = 7
+    println("be=" + fromInt(bec.value.v) + " hooks=" + fromInt(hooks))
+
+    hooks = 0
+    val lb = Bag<Elem>()
+    lb.items.add(Elem(1))
+    val lbc = copy(lb)
+    lb.items.set(0, Elem(9))
+    println("bagl=" + fromInt(lb.items.get(0).v) + "," + fromInt(lbc.items.get(0).v) + " hooks=" + fromInt(hooks))
+
+    hooks = 0
+    val mb = Bag<Elem>()
+    mb.byKey.put("k", Elem(3))
+    val mbc = copy(mb)
+    mb.byKey.put("k", Elem(7))
+    println("bagm=" + fromInt(mb.byKey.get("k").v) + "," + fromInt(mbc.byKey.get("k").v) + " hooks=" + fromInt(hooks))
+}

@@ -910,9 +910,11 @@ pub class Parser {
             self.skipSoft()
             if self.atText(")") { break }
             val before = self.pos
-            while self.atText("@") { self.annotationFlags() }
+            var pflags: i64 = 0
+            while self.atText("@") { pflags = pflags + self.annotationFlags() }
             if self.atWord("val") || self.atWord("var") { self.advance() }
             val p = self.ast.add(NodeKind.Param, "", self.line(), self.col())
+            if pflags != 0 { self.ast.setFlags(p, self.ast.flag(p) + pflags) }
             self.attachPending(p)
             if self.cur() == TokenKind.Ident {
                 self.ast.setName(p, self.txt())
@@ -924,6 +926,7 @@ pub class Parser {
                 ptype = self.parseType()
             }
             self.ast.setAux(p, ptype)
+            if ptype.indexOf("|") >= 0 { self.ast.addAnnotation(p, "unimplemented|union types") }
             self.ast.addChild(node, p)
             self.skipSoft()
             if self.atText("...") {
@@ -1251,12 +1254,23 @@ pub class Parser {
             // (`pub fun`, `static fun`, ...).  Consume them before deciding
             // whether this is a member function or a case, so `pub` is not
             // mis-parsed as a case name.
-            val mflags = self.modifierFlags()
+            var mflags: i64 = 0
+            while self.atText("@") { mflags = mflags + self.annotationFlags() }
+            mflags = mflags + self.modifierFlags()
             if self.atWord("fun") {
                 self.advance()
                 val fn = self.parseFun(F_EXT + mflags)
                 self.ast.setExt(fn, self.ast.text(node))
                 self.ast.addChild(parent, fn)
+                continue
+            }
+            if self.atText("~") {
+                self.advance()
+                var dname = "~"
+                if self.cur() == TokenKind.Ident { dname = dname + self.txt(); self.advance() }
+                val dfn = self.parseFunBody(dname, F_EXT + mflags, true)
+                self.ast.setExt(dfn, self.ast.text(node))
+                self.ast.addChild(node, dfn)
                 continue
             }
             if self.cur() == TokenKind.Ident {
@@ -1456,8 +1470,15 @@ pub class Parser {
         if self.atWord("del") {
             val n = self.ast.add(NodeKind.Del, "", self.line(), self.col())
             self.advance()
-            val e = self.parseExpr()
-            if e >= 0 { self.ast.addChild(n, e) }
+            while !self.atEof() {
+                self.skipSoft()
+                if self.atText("}") || self.atText(";") || self.cur() == TokenKind.Newline { break }
+                val e = self.parseExpr()
+                if e >= 0 { self.ast.addChild(n, e) }
+                self.skipSoft()
+                if self.atText(",") { self.advance(); self.skipNewlines(); continue }
+                break
+            }
             ret n
         }
         if self.atWord("try") { ret self.parseTry() }
@@ -1941,6 +1962,26 @@ pub class Parser {
             if operand >= 0 { self.ast.addChild(n, operand) }
             ret n
         }
+        if self.atWord("move") || self.atWord("copy") {
+            var isKw = false
+            val nt = self.pos + 1
+            if nt < self.toks.size() {
+                val nk = self.toks.kind(nt)
+                if nk == TokenKind.Ident || nk == TokenKind.Integer || nk == TokenKind.Float || nk == TokenKind.String || nk == TokenKind.Char { isKw = true }
+                else if nk == TokenKind.Punct {
+                    val ns = self.peekText(1)
+                    if ns == "!" || ns == "~" { isKw = true }
+                }
+            }
+            if isKw {
+                val op = self.txt()
+                self.advance()
+                val n = self.ast.add(NodeKind.Unary, op, self.line(), self.col())
+                val operand = self.parseUnary()
+                if operand >= 0 { self.ast.addChild(n, operand) }
+                ret n
+            }
+        }
         if self.cur() == TokenKind.Punct {
             val op = self.txt()
             if op == "-" || op == "!" || op == "~" || op == "*" || op == "&" || op == "++" || op == "--" {
@@ -2008,7 +2049,16 @@ pub class Parser {
                         a = self.parseExpr()
                     }
                     if a >= 0 {
-                        if named.length() > 0 { self.ast.setAux(a, named); self.ast.setFlags(a, F_NAMED) }
+                        if named.length() > 0 {
+                            // A lambda keeps its return type in `aux`, so its
+                            // argument name goes in `text` instead.
+                            if self.ast.kind(a) == NodeKind.Lambda {
+                                self.ast.setName(a, named)
+                            } else {
+                                self.ast.setAux(a, named)
+                            }
+                            self.ast.setFlags(a, F_NAMED)
+                        }
                         self.ast.addChild(n, a)
                     }
                     self.skipSoft()
@@ -2017,6 +2067,27 @@ pub class Parser {
                 }
                 if self.atText(")") { self.advance() }
                 self.paren = self.paren - 1
+                // Compose-style trailing block: PascalCase(args) { ... } is
+                // PascalCase(args, { ... }).  Only capitalized callees qualify,
+                // so `while cond {`, `if f() {` and similar block headers keep
+                // their meaning.
+                if self.atText("{") && self.ast.kind(expr) == NodeKind.IdentExpr {
+                    val cname = self.ast.text(expr)
+                    if cname.length() > 0 {
+                        val c0 = cname.at(0)
+                        if c0 >= 'A' && c0 <= 'Z' {
+                            // Bind by name so the block survives argument
+                            // reordering: composables take `content` last.
+                            // The name lives in the lambda's text slot: `aux`
+                            // is its return type and `ext` its receiver type.
+                            val lam = self.ast.add(NodeKind.Lambda, "content", self.line(), self.col())
+                            self.ast.setAux(lam, "void")
+                            self.ast.addChild(lam, self.parseBlock())
+                            self.ast.setFlags(lam, F_NAMED)
+                            self.ast.addChild(n, lam)
+                        }
+                    }
+                }
                 expr = n
                 continue
             }

@@ -195,6 +195,25 @@ check_one() {
         fi
     fi
 
+    if [ -f "$src/expect_run_error.txt" ]; then
+        if ( cd "$dir" && "$SINTER" build --run -j 2 ) >"$log" 2>&1; then
+            note "FAIL" "$cname: 应当运行期被拒绝却成功"
+            return 1
+        fi
+        bad=""
+        while IFS= read -r needle; do
+            [ -n "$needle" ] || continue
+            grep -qF -- "$needle" "$log" || bad="$bad [$needle]"
+        done < "$src/expect_run_error.txt"
+        if [ -z "$bad" ]; then
+            note "PASS" "$cname (反向：运行期诊断命中)"
+            return 0
+        else
+            note "FAIL" "$cname: 诊断缺少 $bad"
+            return 1
+        fi
+    fi
+
     if ! ( cd "$dir" && "$SINTER" build --run -j 2 ) >"$log" 2>&1; then
         note "FAIL" "$cname: 构建或运行失败（$log）"
         return 1

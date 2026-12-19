@@ -143,18 +143,7 @@ void sinter_string_assign(sinter_string* dst, sinter_string src);
 sinter_string sinter_string_concat_take_left(sinter_string a, sinter_string b);
 sinter_string sinter_string_concat_take_right(sinter_string a, sinter_string b);
 sinter_string sinter_string_concat_own(sinter_string a, sinter_string b);
-
-/* Compile-time literal initializer (the malloc version is runtime only). */
-#define sinter_string_static(lit, n) { (char*)(lit), (int64_t)(n), (int64_t)(n), 0 }
-
-const char* sinter_int_to_str(int64_t v);
-const char* sinter_num_to_str(double v);
-
-/* String concatenation (returns heap memory). */
-const char* sinter_str_concat(const char* a, const char* b);
-
-/* Runtime type test: chain looks like {"Dog", "Animal", 0}. */
-uint8_t sinter_type_is(const char* const* chain, const char* want);
+sinter_string sinter_string_join_owned(sinter_string* parts, int64_t count);
 
 #ifdef __cplusplus
 }
@@ -204,6 +193,7 @@ sinter_string sinter_string_from_literal(const char* src, int64_t len) {
 static sinter_string sinter_string_copy_from(const char* src, int64_t len) {
     if (len < 0) len = 0;
     if (len > 0 && !src) len = 0;
+    if (len == 0) return sinter_string_from_literal("", 0);
     sinter_string s = sinter_string_alloc(len);
     if (!s.data) { s.len = 0; return s; }
     if (len > 0) memcpy(s.data, src, (size_t)len);
@@ -213,16 +203,17 @@ static sinter_string sinter_string_copy_from(const char* src, int64_t len) {
 }
 
 sinter_string sinter_string_from_cstr(const char* src) {
-    if (!src) return sinter_string_alloc(0);
+    if (!src) return sinter_string_from_literal("", 0);
     return sinter_string_copy_from(src, (int64_t)strlen(src));
 }
 
 sinter_string sinter_string_clone(sinter_string s) {
+    if (s.len <= 0) return sinter_string_from_literal("", 0);
     return sinter_string_copy_from(s.data, s.len);
 }
 
 sinter_string sinter_string_from_buf(const char* buf, int64_t n) {
-    if (n < 0) return sinter_string_alloc(0);
+    if (n <= 0) return sinter_string_from_literal("", 0);
     return sinter_string_copy_from(buf, (int64_t)n);
 }
 
@@ -246,14 +237,28 @@ sinter_string sinter_string_from_num(double v) {
        are not worth reimplementing by hand, so the runtime keeps one snprintf here.
        Generated user code does not need <stdio.h>. */
     char buf[64];
-    return sinter_string_from_buf(buf, snprintf(buf, sizeof(buf), "%g", v));
+    int n = snprintf(buf, sizeof(buf), "%g", v);
+    if (n < 0) return sinter_string_from_literal("", 0);
+    if (n >= (int)sizeof(buf)) {
+        char* dyn = (char*)malloc((size_t)n + 1);
+        if (!dyn) return sinter_string_from_literal("", 0);
+        int n2 = snprintf(dyn, (size_t)n + 1, "%g", v);
+        if (n2 < 0 || n2 > n) { free(dyn); return sinter_string_from_literal("", 0); }
+        sinter_string out;
+        out.data = dyn; out.len = n2; out.cap = n2; out.owned = 1;
+        return out;
+    }
+    return sinter_string_from_buf(buf, n);
 }
 
 sinter_string sinter_string_from_bool(uint8_t v) {
-    return sinter_string_from_cstr(v ? "true" : "false");
+    return v ? sinter_string_from_literal("true", 4) : sinter_string_from_literal("false", 5);
 }
 
 sinter_string sinter_string_concat(sinter_string a, sinter_string b) {
+    if (a.len <= 0) return sinter_string_clone(b);
+    if (b.len <= 0) return sinter_string_clone(a);
+    if (a.len < 0 || b.len < 0 || a.len > 0x7fffffffffffffffLL - b.len) return sinter_string_from_literal("", 0);
     const int64_t need = a.len + b.len;
     sinter_string s = sinter_string_alloc(need);
     if (!s.data) { s.len = 0; return s; }
@@ -265,25 +270,64 @@ sinter_string sinter_string_concat(sinter_string a, sinter_string b) {
 }
 
 sinter_string sinter_string_concat_take_right(sinter_string a, sinter_string b) {
+    if (a.len <= 0) return b;
+    if (b.len <= 0) { sinter_string_free(b); return sinter_string_clone(a); }
     sinter_string s = sinter_string_concat(a, b);
-    /* The right operand is a temporary and nobody needs it after concatenation,
-       so its buffer is released here. The left operand is never touched: the
-       caller may still be using it. */
     if (b.owned && b.data) free(b.data);
     return s;
 }
 
 sinter_string sinter_string_concat_take_left(sinter_string a, sinter_string b) {
+    if (b.len <= 0) return a;
+    if (a.len <= 0) { sinter_string_free(a); return sinter_string_clone(b); }
     sinter_string s = sinter_string_concat(a, b);
     if (a.owned && a.data) free(a.data);
     return s;
 }
 
 sinter_string sinter_string_concat_own(sinter_string a, sinter_string b) {
+    if (a.len <= 0) { sinter_string_free(a); return b; }
+    if (b.len <= 0) { sinter_string_free(b); return a; }
     sinter_string s = sinter_string_concat(a, b);
     if (a.owned && a.data) free(a.data);
     if (b.owned && b.data) free(b.data);
     return s;
+}
+
+sinter_string sinter_string_join_owned(sinter_string* parts, int64_t count) {
+    if (!parts || count <= 0) return sinter_string_from_literal("", 0);
+    int64_t total = 0;
+    for (int64_t i = 0; i < count; ++i) {
+        if (parts[i].len <= 0) continue;
+        if (parts[i].len > 0x7fffffffffffffffLL - total) {
+            for (int64_t j = i; j < count; ++j) sinter_string_free(parts[j]);
+            for (int64_t j = 0; j < i; ++j) sinter_string_free(parts[j]);
+            return sinter_string_from_literal("", 0);
+        }
+        total += parts[i].len;
+    }
+    if (total <= 0) {
+        for (int64_t i = 0; i < count; ++i) sinter_string_free(parts[i]);
+        return sinter_string_from_literal("", 0);
+    }
+    sinter_string out;
+    out.len = total; out.cap = total; out.owned = 1;
+    out.data = (char*)malloc((size_t)total + 1);
+    if (!out.data) {
+        for (int64_t i = 0; i < count; ++i) sinter_string_free(parts[i]);
+        out.len = 0; out.cap = 0; out.owned = 0;
+        return sinter_string_from_literal("", 0);
+    }
+    int64_t at = 0;
+    for (int64_t i = 0; i < count; ++i) {
+        if (parts[i].len > 0 && parts[i].data) {
+            memcpy(out.data + at, parts[i].data, (size_t)parts[i].len);
+            at += parts[i].len;
+        }
+        sinter_string_free(parts[i]);
+    }
+    out.data[total] = 0;
+    return out;
 }
 
 int32_t sinter_string_compare(sinter_string a, sinter_string b) {
@@ -312,50 +356,9 @@ void sinter_string_free(sinter_string s) {
 
 void sinter_string_assign(sinter_string* dst, sinter_string src) {
     if (!dst) return;
+    if (dst->data == src.data) { *dst = src; return; }
     sinter_string_free(*dst);
     *dst = src;
-}
-
-const char* sinter_int_to_str(int64_t v) {
-    char buf[32];
-    int n = snprintf(buf, sizeof(buf), "%lld", (long long)v);
-    if (n < 0) return NULL;
-    char* out = (char*)malloc((size_t)n + 1);
-    if (!out) return NULL;
-    memcpy(out, buf, (size_t)n + 1);
-    return out;
-}
-
-const char* sinter_num_to_str(double v) {
-    char buf[64];
-    int n = snprintf(buf, sizeof(buf), "%g", v);
-    if (n < 0) return NULL;
-    char* out = (char*)malloc((size_t)n + 1);
-    if (!out) return NULL;
-    memcpy(out, buf, (size_t)n + 1);
-    return out;
-}
-
-const char* sinter_str_concat(const char* a, const char* b) {
-    if (!a) a = "";
-    if (!b) b = "";
-    size_t la = strlen(a), lb = strlen(b);
-    char* out = (char*)malloc(la + lb + 1);
-    if (!out) return NULL;
-    memcpy(out, a, la);
-    memcpy(out + la, b, lb + 1);
-    return out;
-}
-
-uint8_t sinter_type_is(const char* const* chain, const char* want) {
-    if (!chain || !want) return 0;
-    for (int i = 0; chain[i]; ++i) {
-        const char* a = chain[i];
-        const char* b = want;
-        while (*a && *b && *a == *b) { ++a; ++b; }
-        if (*a == 0 && *b == 0) return 1;
-    }
-    return 0;
 }
 
 /* ---- exceptions ---- */
@@ -421,7 +424,7 @@ void sinter_cleanup_string(void* p) {
 
 void sinter_throw(sinter_string msg, const char* file, int line) {
     sinter_string prev = sinter_exc_value;
-    sinter_exc_value = sinter_string_clone(msg);
+    sinter_exc_value = msg;
     if (prev.owned) sinter_string_free(prev);
     snprintf(sinter_exc_where, sizeof(sinter_exc_where), "%s:%d", file ? file : "?", line);
     if (!sinter_exc_top) {
@@ -731,6 +734,7 @@ int sinter_future_ready(sinter_future* f) { return f ? (int)f->done : 1; }
 int sinter_future_is_cancelled(sinter_future* f) { return f ? (int)f->cancelled : 0; }
 void sinter_future_cancel(sinter_future* f) { if (f) f->cancelled = 1; }
 void sinter_future_free(sinter_future* f) { if (f) { free(f->result); free(f); } }
+static void sinter_yield(void) { Sleep(0); }
 #else
 #include <ucontext.h>
 

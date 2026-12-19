@@ -1,0 +1,13 @@
+foo3
+Bar(v=4, y=4)
+foo3
+foo3
+Bar(v=4, y=4)
+OnlyName
+Foo
+Color
+hash-same
+-1
+true
+Bar(v=4, y=4)
+A

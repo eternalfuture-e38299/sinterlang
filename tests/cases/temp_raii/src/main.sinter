@@ -1,0 +1,36 @@
+module temp_raii
+import std
+
+class R(val name: str) {
+    ~R() { println("del " + self.name) }
+    fun use(): i64 { println("use " + self.name); ret 7 }
+}
+
+fun take(r: R): i64 {
+    println("take " + r.name)
+    ret 9
+}
+
+fun make(): R {
+    val r = R("make")
+    ret r
+}
+
+fun makeArg(): R => R("arg2")
+
+fun main(): void {
+    R("stmt")
+    println("after stmt")
+    val x = take(R("arg"))
+    println("after take " + fromInt(x))
+    val y = make().use()
+    println("after use " + fromInt(y))
+    println(make().name)
+    println("after member")
+    val c = copy(R("copy"))
+    println("after copy " + c.name)
+    del c
+    val d = take(makeArg())
+    println("after nested " + fromInt(d))
+    println("end")
+}

@@ -6,3 +6,8 @@ extension properties is not implemented
 union types is not implemented
 pointer sugar `addrOf` is not implemented
 pointer deref sugar @p is not implemented
+union types is not implemented
+pointer sugar `ptrOf` is not implemented
+pointer sugar `ptrAdd` is not implemented
+pointer sugar `ptrSub` is not implemented
+pointer sugar `ptrDiff` is not implemented

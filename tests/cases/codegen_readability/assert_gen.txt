@@ -1,0 +1,13 @@
+# Round 72: readable generated C shape (no extra boundary parentheses/nested braces).
+>=1|/* ---- formatted output helpers ---- */
+>=1|return v_a + v_b;
+>=1|sh_codegen_readability_add(v_a, v_b)
+>=1|if (v_flag == 1) {
+>=1|} else if (v_flag == 2) {
+>=1|while (v_i < 3) {
+>=1|for (int64_t v_k = 0; v_k <= 2; v_k++) {
+==0|if ((v_flag
+==0|while ((v_i < 3)
+==0|while ((v_k
+==0|return (v_a + v_b)
+>=1|static inline void snt_out

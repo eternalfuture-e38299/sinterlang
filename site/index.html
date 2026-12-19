@@ -39,7 +39,7 @@
         <a class="nav-link" href="#guide" data-i18n="nav.guide">Guide</a>
         <a class="nav-link" href="#playground" data-i18n="nav.playground">Playground</a>
         <a class="nav-link" href="#install" data-i18n="nav.install">Install</a>
-        <a class="nav-link" href="learn/index.html">Learn</a>
+        <a class="nav-link" href="learn/index.html" data-i18n="nav.learn">Learn</a>
         <a class="nav-link" href="#docs" data-i18n="nav.docs">Docs</a>
       </nav>
       <div class="app-actions">
@@ -63,7 +63,7 @@
           <md-filled-button id="get-started"><span data-i18n="hero.start">Get started</span></md-filled-button>
           <md-filled-tonal-button id="try-online"><span data-i18n="hero.try">Try online</span></md-filled-tonal-button>
         </div>
-        <md-assist-chip class="version-chip" label="Sinter 1.3.0" data-i18n-label="hero.version"></md-assist-chip>
+        <md-assist-chip class="version-chip" label="Sinter 1.4.0" data-i18n-label="hero.version"></md-assist-chip>
       </div>
       <div class="hero-art">
         <div class="code-window">
@@ -134,7 +134,7 @@ sh install.sh</pre>
           <div class="code-box">
             <pre>export PATH="$HOME/.sinter/bin:$PATH"
 export SINTER_HOME="$HOME/.sinter"
-export SINTER_STD="$HOME/.sinter/packages/std/1.8.0"</pre>
+export SINTER_STD="$HOME/.sinter/packages/std/1.9.0"</pre>
           </div>
         </div>
       </div>
@@ -161,7 +161,11 @@ export SINTER_STD="$HOME/.sinter/packages/std/1.8.0"</pre>
       <md-linear-progress id="compile-progress" indeterminate hidden></md-linear-progress>
 
       <div class="play-grid">
-        <md-outlined-text-field id="code" class="code-field" type="textarea" rows="16" spellcheck="false"></md-outlined-text-field>
+        <div class="sinter-editor" id="code-editor">
+          <pre class="sinter-highlight" aria-hidden="true"><code id="code-highlight"></code></pre>
+          <textarea id="code" class="sinter-input" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Sinter source code"></textarea>
+          <div class="sinter-completions" id="code-completions" role="listbox" hidden></div>
+        </div>
         <div class="output-pane">
           <md-tabs id="output-tabs" aria-label="Compiler output">
             <md-primary-tab id="tab-c" active><span data-i18n="play.generated">Generated C</span></md-primary-tab>
@@ -306,9 +310,9 @@ fun main(): void {
           <span slot="supporting-text">docs/SELFHOST_PACKAGES.md</span>
           <span slot="trailing-supporting-text">↗</span>
         </md-list-item>
-        <md-list-item href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/RELEASE_1.3.0.md" target="_blank">
-          <span slot="headline" data-i18n="docs.release">Release notes 1.3.0</span>
-          <span slot="supporting-text">docs/RELEASE_1.3.0.md</span>
+        <md-list-item href="https://github.com/eternalfuture-e38299/sinterlang/blob/main/docs/RELEASE_1.4.0.md" target="_blank">
+          <span slot="headline" data-i18n="docs.release">Release notes 1.4.0</span>
+          <span slot="supporting-text">docs/RELEASE_1.4.0.md</span>
           <span slot="trailing-supporting-text">↗</span>
         </md-list-item>
         <md-list-item href="https://github.com/eternalfuture-e38299/sinterlang" target="_blank">

@@ -1,0 +1,10 @@
+module global_init
+import std
+class R(val n: str) { ~R() { println("del " + self.n) } }
+var g: str = "a" + "b"
+var lit: str = "hello"
+var res: R = R("glob")
+var k: i64 = -5
+fun main(): void {
+    println(g + " " + lit + " " + fromInt(k))
+}

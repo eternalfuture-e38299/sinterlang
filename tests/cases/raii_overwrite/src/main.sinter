@@ -1,0 +1,50 @@
+module raii_overwrite
+import std
+
+var dead: i64 = 0
+
+class Leaf(val tag: str) {
+    ~Leaf() { dead = dead + 1 }
+}
+
+struct Item(val name: str, val leaf: Leaf)
+
+class Named {
+    var name: str = "init"
+    fun rename(v: str): void { self.name = v }
+}
+
+struct Hooked(val x: i64) {
+    fun copyFrom(o: Hooked): void { dead = dead + 100; self.x = o.x + 5 }
+    fun moveFrom(o: Hooked): void { dead = dead + 200; self.x = o.x + 6 }
+}
+
+fun main(): void {
+    val n = Named()
+    n.name = "a" + "1"
+    n.name = "b" + "2"
+    n.rename("c" + "3")
+    println(n.name)
+    var s = "x" + "1"
+    s = "y" + "2"
+    s = s
+    println(s)
+    {
+        var x = Item("i" + "1", Leaf("A"))
+        var y = x
+        println("d1=" + fromInt(dead))
+        y = x
+        println("d2=" + fromInt(dead))
+        y = y
+        println("d3=" + fromInt(dead))
+        println("${x.name}|${y.name}|${y.leaf.tag}")
+    }
+    println("d4=" + fromInt(dead))
+    var h1 = Hooked(1)
+    var h2 = Hooked(2)
+    h2 = h1
+    println("copy ${h2.x} ${dead}")
+    var h3 = Hooked(3)
+    h2 = move(h3)
+    println("move ${h2.x} ${dead}")
+}

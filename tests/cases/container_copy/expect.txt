@@ -1,0 +1,15 @@
+add 1 5
+del a
+l=1
+del a
+cg=9
+del a
+deep 1
+del a
+del a
+del a
+del a
+after list
+v=30 4 vc=3 4
+m=8 mc=4
+arr=30 ac=3

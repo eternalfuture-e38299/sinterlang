@@ -1343,6 +1343,7 @@ fun linkSoName(entry0: str): str {
 /// `-Wl,-Bstatic`; a second `.so` would not be present on the device.
 fun androidSoAllowed(name: str): bool {
     if name == "c" || name == "log" || name == "android" || name == "m" || name == "dl" { ret true }
+    if name == "EGL" || name == "GLESv3" || name == "GLESv2" { ret true }
     ret false
 }
 
@@ -1361,7 +1362,7 @@ fun androidLinkAudit(entries: List<str>): i64 {
         if !in_static {
             val name = linkSoName(e)
             if name.length() > 0 && !androidSoAllowed(name) {
-                writeErrLine("error[E_ANDROID_UNSUPPORTED]: Android may only link libc/liblog/libandroid/libm/libdl as shared libraries; '" + e + "' requires lib" + name + ".so")
+                writeErrLine("error[E_ANDROID_UNSUPPORTED]: Android may only link libc/liblog/libandroid/libm/libdl/libEGL/libGLESv3/libGLESv2 as shared libraries; '" + e + "' requires lib" + name + ".so")
                 bad = bad + 1
             }
         }
@@ -1463,6 +1464,11 @@ fun cmakeWorks(cmd: str): bool {
 fun cmakeCommand(): str {
     val override = envOr("SINTER_CMAKE", "")
     if override.length() > 0 && cmakeWorks(override) { ret override }
+    // Prefer the system CMake binary: it starts in a few milliseconds, while
+    // some user-local wrappers cost hundreds of milliseconds on every build.
+    if cmakeWorks("/usr/bin/cmake") { ret "/usr/bin/cmake" }
+    if cmakeWorks("/usr/local/bin/cmake") { ret "/usr/local/bin/cmake" }
+    if cmakeWorks("cmake") { ret "cmake" }
     val home = envOr("HOME", "")
     if home.length() > 0 {
         val local = joinPath(joinPath(home, ".local"), "bin/cmake")
@@ -1470,8 +1476,6 @@ fun cmakeCommand(): str {
         val clion = home + "/.local/share/JetBrains/Toolbox/apps/clion/bin/cmake/linux/x64/bin/cmake"
         if cmakeWorks(clion) { ret clion }
     }
-    if cmakeWorks("/usr/local/bin/cmake") { ret "/usr/local/bin/cmake" }
-    if cmakeWorks("cmake") { ret "cmake" }
     ret ""
 }
 
@@ -1585,43 +1589,65 @@ fun stripGenIncludes(text: str): str {
 /// Every generated module `.c` repeats the same static output helpers.
 /// Inlined into one C translation unit they would clash, so keep them only in
 /// the first implementation file.
-fun stripDupHelpers(text: str): str {
+fun isStaticHelperStart(line: str): bool {
+    if line.startsWith("static inline void snt_out") { ret true }
+    if line.startsWith("static inline sinter_string sinter_fmt_") { ret true }
+    if line.startsWith("static inline void snt_seq_") { ret true }
+    if line.startsWith("static inline sinter_string snt_seq_") { ret true }
+    if line.startsWith("static SINTER_TLS ") { ret true }
+    if line.startsWith("static void snt_out") { ret true }
+    if line.startsWith("static void snt_seq_set") { ret true }
+    if line.startsWith("static sinter_string snt_seq_join") { ret true }
+    ret false
+}
+
+fun helperTransform(text: str, keepMode: bool): str {
     val lines = split(text, "\n")
     val out = StringBuilder()
     var i: i64 = 0
     while i < lines.size() {
         val line = lines.get(i)
-        var skip = false
-        if line.startsWith("static void snt_out") { skip = true }
-        if line.startsWith("static SINTER_TLS sinter_string snt_seq_slots") { skip = true }
-        if line.startsWith("static void snt_seq_set") { skip = true }
-        if line.startsWith("static sinter_string snt_seq_join") { skip = true }
-        if line.startsWith("#define sinter_gen_") { skip = true }
-        if !skip { out.append(line); out.append("\n") }
+        var isBlock = false
+        var isSingle = false
+        if line.startsWith("#define sinter_gen_") { isSingle = true }
+        else if isStaticHelperStart(line) {
+            if line.indexOf(";") >= 0 { isSingle = true } else { isBlock = true }
+        }
+        if isSingle {
+            if keepMode { out.append(line); out.append("\n") }
+            i = i + 1
+            continue
+        }
+        if isBlock {
+            var depth: i64 = 0
+            var started = false
+            var j = i
+            while j < lines.size() {
+                val bl = lines.get(j)
+                var c: i64 = 0
+                while c < bl.length() {
+                    val ch = bl.at(c)
+                    if ch == 123 { depth = depth + 1; started = true }
+                    else if ch == 125 { depth = depth - 1 }
+                    c = c + 1
+                }
+                if keepMode { out.append(bl); out.append("\n") }
+                j = j + 1
+                if started && depth <= 0 { break }
+                if !started && bl.endsWith(";") { break }
+            }
+            i = j
+            continue
+        }
+        if !keepMode { out.append(line); out.append("\n") }
         i = i + 1
     }
     ret out.toString()
 }
 
-/// Collect the repeated static helper block so it can be placed once in the
-/// runtime source, before every module implementation.
-fun collectHelperLines(text: str): str {
-    val lines = split(text, "\n")
-    val out = StringBuilder()
-    var i: i64 = 0
-    while i < lines.size() {
-        val line = lines.get(i)
-        var keep = false
-        if line.startsWith("static void snt_out") { keep = true }
-        if line.startsWith("static SINTER_TLS sinter_string snt_seq_slots") { keep = true }
-        if line.startsWith("static void snt_seq_set") { keep = true }
-        if line.startsWith("static sinter_string snt_seq_join") { keep = true }
-        if line.startsWith("#define sinter_gen_") { keep = true }
-        if keep { out.append(line); out.append("\n") }
-        i = i + 1
-    }
-    ret out.toString()
-}
+fun stripDupHelpers(text: str): str => helperTransform(text, false)
+
+fun collectHelperLines(text: str): str => helperTransform(text, true)
 
 /// Publish a self-contained single-header C library for `artifact = "header"`.
 ///
@@ -1799,6 +1825,7 @@ fun collectSinterFiles(dir: str, out: List<str>, seen: HashMap<str, i64>): void 
     roots.add(dir)
     val suffixes = List<str>()
     suffixes.add(".sinter")
+    suffixes.add(".sinterlib")
     val files = collectFilesParallel(roots, suffixes)
     var i: i64 = 0
     while i < files.size() {
@@ -2102,29 +2129,44 @@ fun sinterlibLinkText(name: str, libs: List<str>): str {
     if libs.size() == 0 { ret "" }
     val dirs = List<str>()
     val names = List<str>()
+    var needDl = false
     var i: i64 = 0
     while i < libs.size() {
         val line = libs.get(i)
-        val tab = line.indexOf("\t")
-        if tab > 0 {
-            val d = line.substring(0, tab)
-            val l = line.substring(tab + 1, line.length())
-            if dirs.indexOf(d) < 0 { dirs.add(d) }
-            val built = joinPath(d, "build/cmake")
-            if dirs.indexOf(built) < 0 { dirs.add(built) }
-            if names.indexOf(l) < 0 { names.add(l) }
+        val parts = split(line, "\t")
+        if parts.size() >= 2 {
+            val d = parts.get(0)
+            val l = parts.get(1)
+            var dlopenMode = false
+            if parts.size() >= 3 && parts.get(2) == "dlopen" { dlopenMode = true }
+            if dlopenMode {
+                needDl = true
+            } else {
+                if dirs.indexOf(d) < 0 { dirs.add(d) }
+                val built = joinPath(d, "build/cmake")
+                if dirs.indexOf(built) < 0 { dirs.add(built) }
+                if names.indexOf(l) < 0 { names.add(l) }
+            }
         }
         i = i + 1
     }
-    if names.size() == 0 { ret "" }
-    var out = "target_link_directories(" + name + " PRIVATE"
+    var out = ""
+    if needDl {
+        // dlopen/dlsym live in libdl on older glibc/Android; CMAKE_DL_LIBS is
+        // empty on platforms where the loader is part of libc (or Windows).
+        out = out + "if(CMAKE_DL_LIBS)\n"
+        out = out + "    target_link_libraries(" + name + " PRIVATE " + "$" + "{CMAKE_DL_LIBS})\n"
+        out = out + "endif()\n"
+    }
+    if names.size() == 0 { ret out }
+    var out2 = "target_link_directories(" + name + " PRIVATE"
     i = 0
-    while i < dirs.size() { out = out + " \"" + dirs.get(i) + "\""; i = i + 1 }
-    out = out + ")\n"
-    out = out + "target_link_libraries(" + name + " PRIVATE"
+    while i < dirs.size() { out2 = out2 + " \"" + dirs.get(i) + "\""; i = i + 1 }
+    out2 = out2 + ")\n"
+    out2 = out2 + "target_link_libraries(" + name + " PRIVATE"
     i = 0
-    while i < names.size() { out = out + " " + names.get(i); i = i + 1 }
-    out = out + ")\n"
+    while i < names.size() { out2 = out2 + " " + names.get(i); i = i + 1 }
+    out2 = out2 + ")\n"
     // BUILD_RPATH is portable: `-Wl,-rpath` on ELF, `@loader_path` on Mach-O,
     // and ignored where it does not apply (Windows finds the DLL next to the exe).
     var rp = ""
@@ -2134,8 +2176,8 @@ fun sinterlibLinkText(name: str, libs: List<str>): str {
         rp = rp + dirs.get(i)
         i = i + 1
     }
-    out = out + "set_target_properties(" + name + " PROPERTIES BUILD_RPATH \"" + rp + "\")\n"
-    ret out
+    out2 = out2 + "set_target_properties(" + name + " PROPERTIES BUILD_RPATH \"" + rp + "\")\n"
+    ret out + out2
 }
 
 /// True when the generated source list contains `<stem>.c`.
@@ -2741,7 +2783,6 @@ fun main(argc: i32, argv: **u8): i32 {
         var strict = false
         var asyncBackend = ""
         if opt.length() == 0 { opt = envOr("SINTER_OPT", "2") }
-        codegenOpt = opt == "z" || opt == "s" ? 2 : (opt == "3" ? 3 : (opt == "1" ? 1 : (opt == "0" ? 0 : 2)))
         if m.cstd.length() > 0 { stdName = m.cstd }
         var k: i64 = 1
         while k < args.size() {
@@ -2761,6 +2802,7 @@ fun main(argc: i32, argv: **u8): i32 {
             else if a.startsWith("--async-backend=") { asyncBackend = a.substring(16, a.length()); compiler.setAsyncBackend(asyncBackend) }
             k = k + 1
         }
+        codegenOpt = opt == "z" || opt == "s" ? 2 : (opt == "3" ? 3 : (opt == "1" ? 1 : (opt == "0" ? 0 : 2)))
         if asyncBackend.length() > 0 && asyncBackend != "cps" && asyncBackend != "thread" {
             writeErrLine("error: unknown async backend '" + asyncBackend + "'; use --async-backend=thread or cps")
             ret 1

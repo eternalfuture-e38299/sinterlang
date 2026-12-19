@@ -1,0 +1,41 @@
+module vecopy
+import std
+import std.list
+
+var dead: i64 = 0
+class Leaf(val tag: str) {
+    ~Leaf() { dead = dead + 1 }
+}
+struct Inner(val label: str, val leaf: Leaf)
+struct Pair(val title: str, val inner: Inner, val words: List<str>)
+enum Kind(val name: str, val inner: Inner, val words: List<str>) { A, B }
+
+fun main(): void {
+    {
+        var a = Pair("", Inner("", Leaf("A1")), List<str>())
+        a.title = "p" + "1"
+        a.inner.label = "a" + "1"
+        a.words.add("x")
+        var b = a
+        var c = copy(a)
+        b.inner.leaf.tag = "B1"
+        c.inner.leaf.tag = "C1"
+        b.words.add("y")
+        c.words.add("z")
+        println("${a.title}|${b.title}|${c.title}|${a.inner.label}|${b.inner.label}|${c.inner.label}|${a.inner.leaf.tag}|${b.inner.leaf.tag}|${c.inner.leaf.tag}|${a.words.size()}|${b.words.size()}|${c.words.size()}")
+    }
+    println("sd=${dead}")
+    {
+        var e = Kind("k" + "1", Inner("i", Leaf("E1")), List<str>())
+        e.inner.label = "e" + "1"
+        e.words.add("x")
+        var f = e
+        var g = e.copy()
+        f.inner.leaf.tag = "F1"
+        g.inner.leaf.tag = "G1"
+        f.words.add("y")
+        g.words.add("z")
+        println("${e.name}|${f.name}|${g.name}|${e.inner.label}|${f.inner.label}|${g.inner.label}|${e.inner.leaf.tag}|${f.inner.leaf.tag}|${g.inner.leaf.tag}|${e.words.size()}|${f.words.size()}|${g.words.size()}")
+    }
+    println("kd=${dead}")
+}

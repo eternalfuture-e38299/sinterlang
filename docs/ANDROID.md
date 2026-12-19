@@ -48,9 +48,10 @@ compile time.
 | `-static` | allowed | unsupported for APKs | toolchain rejects `-static` |
 
 The Android link whitelist is enforced by `sinter --print-link`: only
-`libc`, `liblog`, `libandroid`, `libm` and `libdl` may appear as shared objects.
-mbedTLS and LZ4 must be static archives selected inside a
-`-Wl,-Bstatic … -Wl,-Bdynamic` window.
+`libc`, `liblog`, `libandroid`, `libm`, `libdl` and the public NDK OpenGL ES
+libraries `libEGL`, `libGLESv3`, `libGLESv2` may appear as shared objects.
+mbedTLS is linked from static archives inside a `-Wl,-Bstatic … -Wl,-Bdynamic`
+window; LZ4/ZSTD are compiled from the vendored sources in the std package.
 
 ## 3. Available and unavailable APIs
 
@@ -112,22 +113,25 @@ cmake -S generated -B build-android -G Ninja \
   -DSINTER_TARGET=aarch64-linux-android24
 ```
 
-Static third-party archives are shipped per ABI under
+Static mbedTLS archives are shipped per ABI under
 `tools/android/prebuilt/<abi>/{lib,include}` for `arm64-v8a`, `armeabi-v7a`,
-`x86_64` and `x86` (mbedTLS 3.6.7 and LZ4 1.10.0, API 24, `-fPIC`,
-stripped).  The
-toolchain selects them automatically; rebuild with
-`tools/android/build_prebuilt.sh` and verify with
-`tools/android/verify_prebuilt.sh`.  Explicit overrides remain available:
+`x86_64` and `x86` (mbedTLS 3.6.7, API 24, `-fPIC`, stripped).  The toolchain
+selects them automatically; rebuild with `tools/android/build_prebuilt.sh` and
+verify with `tools/android/verify_prebuilt.sh`.  LZ4/ZSTD are vendored C
+sources under `packages/std/src/std/archive/vendor` and are compiled into the
+generated project, so no LZ4 shared or prebuilt archive is required; legacy
+`liblz4.a` files in the prebuilt directory are kept only for older toolchains.
+Explicit overrides remain available:
 
 ```sh
 -DSINTER_ANDROID_MBEDTLS_DIR=/path/to/abi/lib
 -DSINTER_ANDROID_LZ4_DIR=/path/to/abi/lib
 ```
 
-Each directory must contain `libmbedtls.a`, `libmbedx509.a`, `libmbedcrypto.a`
-and/or `liblz4.a`.  The toolchain fails early if the archive is missing instead
-of silently picking a `.so`; `-static` is rejected.
+Each mbedTLS directory must contain `libmbedtls.a`, `libmbedx509.a` and
+`libmbedcrypto.a` (legacy `liblz4.a` is optional).  The toolchain fails early
+if a required archive is missing instead of silently picking a `.so`; `-static`
+is rejected.
 
 ### 4.3 Link audit
 
@@ -268,9 +272,10 @@ Remaining verification limits (not missing APIs):
 Still not claimed as done:
 
 - Automated CI on a device/emulator. `tools/android/device_smoke/run.sh` was
-  run manually on an arm64-v8a API 37 device and passes JNI/SAF/AAsset,
-  eventfd/timerfd, liblog and CA checks; the other ABIs and API 24–33 are
-  compile/link verified only.
+  run manually on arm64-v8a devices (including Android 12 / API 31 and API 37)
+  and passes JNI/SAF/AAsset, eventfd/timerfd, liblog and CA checks; the other
+  ABIs are compile/link verified only (API 24 x86_64 emulator smoke also passes
+  when run manually).
 - Cloud/document providers beyond file-backed `safOpenInputStream`.
 - Recursive asset enumeration.
 - A system TLS backend or bundled BoringSSL for `std.net.tls`.

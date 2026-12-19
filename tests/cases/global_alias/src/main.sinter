@@ -1,0 +1,36 @@
+// Regression: a local that aliases a module-global object must borrow, not own.
+// Before the fix `val b = g_box!!` emitted `Box_del(b)` at function exit, which
+// freed the global; the next access was a double free.
+module global_alias_demo
+import std
+
+class Box {
+    var value: i64 = 0
+    fun set(v: i64): void { self.value = v }
+    fun get(): i64 => self.value
+}
+
+pub var g_box: Box? = null
+
+fun ensureBox(): void {
+    if g_box == null { g_box = Box() }
+}
+
+fun aliasRead(): i64 {
+    val b = g_box!!
+    ret b.get()
+}
+
+fun aliasWrite(v: i64): void {
+    val b = g_box!!
+    b.set(v)
+}
+
+fun main(): i64 {
+    ensureBox()
+    aliasWrite(42)
+    println(aliasRead())
+    // The global must still be alive after two alias frames returned.
+    println(aliasRead())
+    ret 0
+}

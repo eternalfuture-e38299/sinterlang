@@ -74,12 +74,19 @@ pub class Map<K, V> : Any {
         var next: i64 = self.cap
         if (next < 8) { next = 8 }
         while (next < need) { next = next * 2 }
+        val oldCap: i64 = self.cap
         val nk: *K = sinter_gen_grow(self.keys, next)
         if (nk == null) { return }
         self.keys = nk
         val nv: *V = sinter_gen_grow(self.vals, next, V)
         if (nv == null) { return }
         self.vals = nv
+        var zi: i64 = oldCap
+        while (zi < next) {
+            self.keys[zi] = sinter_gen_blank(K)
+            self.vals[zi] = sinter_gen_blank(V)
+            zi = zi + 1
+        }
         self.cap = next
     }
 
@@ -101,6 +108,7 @@ pub class Map<K, V> : Any {
     pub fun put(key: K, value: V): void {
         val at: i64 = self.lowerBound(key)
         if (at < self.cnt && sinter_gen_cmp(self.keys[at], key) == 0) {
+            sinter_gen_drop(self.vals[at], V)
             self.vals[at] = sinter_gen_clone(value, V)
             return
         }

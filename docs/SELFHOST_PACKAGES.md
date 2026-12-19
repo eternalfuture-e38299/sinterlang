@@ -14,7 +14,7 @@
 BIN=/home/eternalfuture/bin/sinter
 export CC=clang
 
-"$BIN/sinter" --version     # sinter 1.3.0
+"$BIN/sinter" --version     # sinter 1.4.0
 "$BIN/sinter" --help
 ```
 
@@ -89,8 +89,8 @@ artifact = "exe"
 description = "示例工程"
 
 [dependencies]
-std = { version = "1.5.2", source = "path:../../packages/std" }
-syntax = { version = "1.3.0", source = "path:../libs/syntax" }
+std = { version = "1.9.0", source = "path:../../packages/std" }
+syntax = { version = "1.4.0", source = "path:../libs/syntax" }
 
 [build]
 opt = "2"
@@ -123,7 +123,7 @@ options = ["-static-libgcc"]
 
 `version` 支持 `file:`，路径相对清单目录解析。自举工具统一指向 `src/version.txt`，例如
 `src/sinter/sinter.toml` 写 `file:../version.txt`，`src/libs/syntax/sinter.toml` 写
-`file:../../version.txt`。仓库根 `VERSION` 是脚本读取的副本；两者内容均为 `1.3.0`。
+`file:../../version.txt`。仓库根 `VERSION` 是脚本读取的副本；两者内容均为 `1.4.0`。
 若文件缺失，会回退到根 `VERSION`，再回退到 `SINTER_VERSION`。`build` 会把解析结果以
 `-DSINTER_VERSION_STRING="..."` 传给生成的 C。
 
@@ -152,7 +152,7 @@ options = ["-static-libgcc"]
    文件列出公开类型与函数：类 / 结构体 / 枚举带构造签名、字段与方法声明，自由函数带
    `[<C 符号>]` 别名（如 `sh_mlib_add`）。使用方的 C 后端据此再生出**布局一致**的结构体定义与外部原型。
 2. **原生动态库**：手写一份，用首行 `// sinterlib lib=<名字>` 指定库名（省略则用文件名），
-   例如 `m.sinterlib` 里写 `bind C fun sqrt(x: f64): f64` 就会链接 `-lm`。
+   例如 `m.sinterlib` 里写 `bind C fun sqrt(x: f64): f64` 可在运行时加载 `libm.so`/`libm.dylib`/`m.dll`。
 
 使用方只需要：
 
@@ -161,9 +161,26 @@ import mlib
 ```
 
 `import` 会在 `src/` 和 include 路径里找 `.sinter`，找不到再找 `.sinterlib`。编译器把命中的
-库记到 `<gen>/sinterlibs.txt`（`目录<TAB>库名`），`sinter build` 据此在生成的 CMake 里追加
-`target_link_directories` / `target_link_libraries` 和 `BUILD_RPATH`，所以包目录与
-`<包>/build/cmake` 都能在运行时被找到。依赖包也可以直接提供 `sinter.toml` 和一个
+库记到 `<gen>/sinterlibs.txt`（`目录<TAB>库名<TAB>dlopen` 表示运行时加载；`// sinterlib link`
+时省略第三列）。
+
+**运行时 `dlopen`（默认）**：导入 `.sinterlib` 不再强制链接 `-l<lib>` 或在 ELF 中产生
+`DT_NEEDED` 依赖。编译后端为该模块每个导出符号生成同名 C wrapper，首次调用时通过
+`dlopen`/`dlsym`（Windows 为 `LoadLibraryA`/`GetProcAddress`，macOS 为 `.dylib`，Linux/Android
+为 `.so`）惰性解析真实符号；类构造/析构/拷贝、结构体、载荷枚举、方法、`data` 辅助与
+`__to_str`/`__type_name` 都按同一 ABI 生成 wrapper。模块级 `pub var` 全局由 dlopen 模块生成
+`T* __sdl_g_<module>_<symbol>(void)` 访问器：首次访问经 `dlsym` 取得库中真实变量并缓存，
+消费者生成代码里的读取、赋值/复合赋值、成员访问、`&`、`del` 清理和字符串/值结构体操作都
+发出 `(*accessor())` 左值，不直接生成 `extern` 变量；共享库构建会把 `pub var` 写入
+`.sinterlib`，手写 `.sinterlib` 也可声明全局并用 `@export("c_symbol")` 指定真实符号。查找顺序覆盖：`dlopen=<路径或 soname>` /
+`path=` / `file=` 显式候选、`.sinterlib` 所在目录、`<目录>/build/cmake/`、以及系统加载器搜索
+路径（如 `lib<库名>.so`）。加载失败抛 `error[E_DL_OPEN]`，缺符号抛 `error[E_DL_SYMBOL]`，
+可被 Sinter `try`/`catch` 捕获；生成 CMake 需要时链接 `${CMAKE_DL_LIBS}`。
+
+**显式链接模式**：在 `.sinterlib` 开头写 `// sinterlib link`（可与 `lib=<名字>` 同用）恢复
+link-time 绑定：`sinter build` 在 CMake 中追加 `target_link_directories` /
+`target_link_libraries(<name> PRIVATE <lib>)` 与 `BUILD_RPATH`，与旧行为一致。`dlopen` 与
+`link` 都是首部注释指令，可多行书写。依赖包也可以直接提供 `sinter.toml` 和一个
 `artifact = "shared"` 的工程；`collectIncludes` 已把它的根目录加进搜索路径。
 
 > `pub class` / `struct` / `data class` / `enum`（含带载荷枚举）会带完整字段与公开方法导出，
@@ -259,7 +276,7 @@ Validated binaries are in `/home/eternalfuture/bin/sinter/`:
 BIN=/home/eternalfuture/bin/sinter
 export CC=clang
 
-"$BIN/sinter" --version     # sinter 1.3.0
+"$BIN/sinter" --version     # sinter 1.4.0
 "$BIN/sinter" --help
 ```
 
@@ -335,8 +352,8 @@ artifact = "exe"
 description = "demo project"
 
 [dependencies]
-std = { version = "1.5.2", source = "path:../../packages/std" }
-syntax = { version = "1.3.0", source = "path:../libs/syntax" }
+std = { version = "1.9.0", source = "path:../../packages/std" }
+syntax = { version = "1.4.0", source = "path:../libs/syntax" }
 
 [build]
 opt = "2"
@@ -372,7 +389,7 @@ options = ["-static-libgcc"]
 `version` supports `file:`, resolved relative to the manifest directory. Self-hosted tools point at
 `src/version.txt`: `src/sinter/sinter.toml` uses `file:../version.txt`, while
 `src/libs/syntax/sinter.toml` uses `file:../../version.txt`. Repository-root `VERSION` is a copy
-used by scripts; both contain `1.3.0`. If the file is missing, resolution falls back to root
+used by scripts; both contain `1.4.0`. If the file is missing, resolution falls back to root
 `VERSION`, then `SINTER_VERSION`. The result is passed to generated C as
 `-DSINTER_VERSION_STRING="..."`.
 
@@ -405,7 +422,7 @@ A `.sinterlib` is a **declaration-only** Sinter source file: `module <name>` plu
    **layout-identical** struct and extern prototypes, then links the shared object.
 2. **Native dynamic libraries** — write one by hand. A first-line `// sinterlib lib=<name>`
    directive sets the library name (the file name is used otherwise), so `m.sinterlib` containing
-   `bind C fun sqrt(x: f64): f64` links `-lm`.
+   `bind C fun sqrt(x: f64): f64` can load `libm.so` / `libm.dylib` / `m.dll` at run time.
 
 The consumer only writes:
 
@@ -414,11 +431,31 @@ import mlib
 ```
 
 `import` searches for `.sinter` in `src/` and the include paths first, then `.sinterlib`. The
-compiler records each hit in `<gen>/sinterlibs.txt` (`dir<TAB>libname`) and `sinter build` adds
-`target_link_directories` / `target_link_libraries` / `BUILD_RPATH` to the generated CMake, so both
-the package directory and `<package>/build/cmake` resolve at run time. A dependency package can
-simply carry a `sinter.toml` with `artifact = "shared"`; `collectIncludes` already puts its root on
-the search path.
+compiler records each hit in `<gen>/sinterlibs.txt` (`dir<TAB>libname<TAB>dlopen` for runtime
+loading; `// sinterlib link` omits the third column).
+
+**Runtime `dlopen` (default)**: importing a `.sinterlib` no longer forces `-l<lib>` or a
+`DT_NEEDED` entry. The C backend emits a same-named wrapper for every exported symbol; on first use
+it resolves the real symbol lazily through `dlopen`/`dlsym` (Windows `LoadLibraryA`/`GetProcAddress`,
+macOS `.dylib`, Linux/Android `.so`). Class constructors/destructors/copies, structs, payload enums,
+methods, `data` helpers and `__to_str`/`__type_name` all use the same ABI wrappers. Module-level
+`pub var` globals are exposed through generated `T* __sdl_g_<module>_<symbol>(void)` accessors: the
+first access resolves and caches the real variable with `dlsym`, and consumer C uses the
+`(*accessor())` lvalue for reads, assignments/compound assignments, member access, `&`, `del`
+cleanup and string/value-struct operations instead of an `extern` variable; shared-library builds
+export `pub var` globals into `.sinterlib`, and hand-written `.sinterlib` globals may use
+`@export("c_symbol")` for the real symbol. Search candidates cover `dlopen=<path-or-soname>` /
+`path=` / `file=` overrides, the `.sinterlib` directory, `<dir>/build/cmake/`, and the system loader
+search path (for example `lib<name>.so`). A load failure throws `error[E_DL_OPEN]`; a missing symbol
+throws `error[E_DL_SYMBOL]`, both catchable with Sinter `try`/`catch`. The generated CMake links
+`${CMAKE_DL_LIBS}` when needed.
+
+**Explicit link mode**: put `// sinterlib link` in the leading directive comments (optionally with
+`lib=<name>`) to restore link-time binding. `sinter build` then adds `target_link_directories`,
+`target_link_libraries(<name> PRIVATE <lib>)` and `BUILD_RPATH` exactly as before. `dlopen` and
+`link` are leading comment directives and may span multiple lines. A dependency package can simply
+carry a `sinter.toml` with `artifact = "shared"`; `collectIncludes` already puts its root on the
+search path.
 
 > `pub class` / `struct` / `data class` / `enum` (including payload enums) are exported with all
 > fields and public methods; constructor-parameter order and field order are preserved so the layout

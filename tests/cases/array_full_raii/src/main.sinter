@@ -1,0 +1,29 @@
+module array_full_raii
+import std
+
+var dead: i64 = 0
+
+class Leaf(val tag: str) {
+    ~Leaf() { dead = dead + 1 }
+}
+
+fun main(): void {
+    var a: str[2][2] = [["a" + "1", "a" + "2"], ["a" + "3", "a" + "4"]]
+    var b = a
+    b[0][0] = "b" + "1"
+    println(a[0][0] + " " + b[0][0])
+    a = b
+    println(a[0][0] + " " + a[1][1])
+    a = a
+    println(a[1][0])
+    {
+        var xs: Leaf[2] = [Leaf("x" + "1"), Leaf("y" + "1")]
+        var ys = xs
+        println(xs[0].tag + " " + ys[1].tag + " " + fromInt(dead))
+        ys = xs
+        println("d1=" + fromInt(dead))
+        ys = ys
+        println("d2=" + fromInt(dead))
+    }
+    println("d3=" + fromInt(dead))
+}

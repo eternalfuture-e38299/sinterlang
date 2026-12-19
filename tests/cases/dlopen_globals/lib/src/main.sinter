@@ -1,0 +1,34 @@
+module glib
+
+import std
+
+pub class Point {
+    pub var x: i64
+    Point(x: i64) { self.x = x }
+    pub fun bump(): i64 { self.x = self.x + 1; ret self.x }
+}
+
+pub struct Pair {
+    pub var a: i64
+    pub var b: i64
+    Pair(a: i64, b: i64) { self.a = a; self.b = b }
+}
+
+pub struct Named {
+    pub var name: str
+    Named(name: str) { self.name = name }
+    ~Named() { println("lib-del " + self.name) }
+    pub fun show(): str => self.name
+}
+
+pub var count: i64 = 5
+pub var flag: bool = true
+pub var ratio: f64 = 1.5
+pub var label: str = "init" + "ial"
+pub var blob: bytes = bytes(2)
+pub var g_point: Point = Point(10)
+pub var g_pair: Pair = Pair(1, 2)
+pub var g_named: Named = Named("first")
+
+pub fun bump(): i64 { count = count + 1; ret count }
+pub fun sumPair(): i64 => g_pair.a + g_pair.b

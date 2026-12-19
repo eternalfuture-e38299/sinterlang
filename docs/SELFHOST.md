@@ -55,7 +55,7 @@ src/
 5. 之后用 stage2 编译 Sinter 版 `sinter`，再由它构建 `sinter`、`sinterd`、
    `sinter-lsp`，并验证版本输出、格式化、`sinterd --self-test` 与 LSP initialize/shutdown。
 
-当前机器上的结果：**19 PASS，0 FAIL**；`sinterd --self-test` 为 **21 passed**。
+当前机器上的结果：**21 PASS，0 FAIL**；`sinterd --self-test` 为 **21 passed**。
 
 ### 两阶段自举
 
@@ -94,7 +94,7 @@ CC=clang sh tests/check_sinter.sh "$BIN/sinter"
 SINTER="$BIN/sinter" CC=clang sh tests/cross.sh
 ```
 
-`tests/check.sh` 当前为 **94 PASS，0 FAIL**（计数以 `CHANGELOG.md` 为准）；`tests/cross.sh` 覆盖 x86_64/aarch64 的 Linux、
+`tests/check.sh` 当前为 **260 PASS，0 FAIL**（计数以 `CHANGELOG.md` 为准）；`tests/cross.sh` 覆盖 x86_64/aarch64 的 Linux、
 macOS、Windows 共 6 个目标 × 4 个工具。生成 CMake 中 `SINTER_ROOT` / `CMAKE_ROOT` 出现次数为 0。
 
 ---
@@ -152,7 +152,7 @@ The entry point is `tests/check_sinter.sh`:
 5. The script then compiles the Sinter-written `sinter` with stage2, rebuilds all four tools and
    smoke-tests version output, formatting, `sinterd --self-test` and the LSP handshake.
 
-On this machine: **19 PASS, 0 FAIL**; `sinterd --self-test` reports **21 passed**.
+On this machine: **21 PASS, 0 FAIL**; `sinterd --self-test` reports **21 passed**.
 
 ### Two-stage bootstrap
 
@@ -194,7 +194,7 @@ CC=clang sh tests/check_sinter.sh "$BIN/sinter"
 SINTER="$BIN/sinter" CC=clang sh tests/cross.sh
 ```
 
-`tests/check.sh` currently reports **94 PASS, 0 FAIL** (counts are authoritative in
+`tests/check.sh` currently reports **260 PASS, 0 FAIL** (counts are authoritative in
 `CHANGELOG.md`); `tests/cross.sh` covers six targets
 (x86_64/aarch64 Linux, macOS and Windows) times four tools. Generated CMake contains zero
 `SINTER_ROOT` / `CMAKE_ROOT` occurrences.

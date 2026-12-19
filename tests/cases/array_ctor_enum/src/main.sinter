@@ -1,0 +1,32 @@
+module array_ctor_enum
+import std
+struct S {
+    var tags: str[2]
+    var name: str
+    S(n: str) { self.name = n }
+}
+struct D {
+    var tags: str[2] = ["e" + "1", "f" + "1"]
+    var n: i64 = 5
+}
+struct Tags(val tags: str[2])
+enum E(val s: str, val tags: str[2]) { A("hi", ["x", "y"]), B }
+fun show(a: str[2]): str => a[0] + "," + a[1]
+fun main(): void {
+    var s = S("x" + "1")
+    s.tags[0] = "a" + "1"
+    s.tags[1] = "b" + "1"
+    println(s.tags[0] + " " + s.tags[1] + " " + s.name)
+    var lit: str[2] = ["c" + "1", "d" + "1"]
+    var t = Tags(lit)
+    println(t.tags[0] + " " + t.tags[1])
+    println(show(lit))
+    var d = D()
+    println(d.tags[0] + "," + d.tags[1] + "," + fromInt(d.n))
+    var d2 = D()
+    d2 = d
+    d.tags[0] = "z" + "1"
+    println(d.tags[0] + " " + d2.tags[0])
+    val a = E.A
+    println(a.s + " " + a.tags[0] + a.tags[1])
+}

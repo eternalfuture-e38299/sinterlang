@@ -69,7 +69,7 @@ pub class AudioEngine {
 pub class Sound {
     var handle: ptr
 
-    Sound(engine: AudioEngine, handle: ptr) {
+    Sound(@borrow engine: AudioEngine, handle: ptr) {
         if handle == null {
             throw "error[E_AUDIO]: sound is not initialized"
         }

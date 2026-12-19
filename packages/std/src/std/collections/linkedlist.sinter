@@ -91,15 +91,20 @@ pub class LinkedList<T> : Any {
         var i: i64 = 0
         while i < self.allocated {
             nv[i] = self.values[i]
+            nn[i] = self.next[i]
+            pp[i] = self.prev[i]
             i = i + 1
         }
         i = self.allocated
         while i < nextCap {
+            nv[i] = sinter_gen_blank()
             nn[i] = -1
             pp[i] = -1
             i = i + 1
         }
         if self.values != null { free(self.values) }
+        if self.next != null { freeBytes(self.next as ptr) }
+        if self.prev != null { freeBytes(self.prev as ptr) }
         self.values = nv
         self.next = nn
         self.prev = pp

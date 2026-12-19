@@ -1,0 +1,55 @@
+module container_copy
+import std
+import std.list
+import std.vector
+import std.map
+import std.arrays
+
+class Item(val tag: str) {
+    var v: i64 = 0
+    ~Item() { println("del " + self.tag) }
+}
+
+fun main(): void {
+    var l = List<Item>()
+    val a = Item("a")
+    a.v = 1
+    l.add(a)
+    a.v = 5
+    val g = l.get(0)
+    println("add " + fromInt(g.v) + " " + fromInt(a.v))
+    g.v = 8
+    del g
+    val lg = l.get(0)
+    println("l=" + fromInt(lg.v))
+    del lg
+    val c = l.copy()
+    val cg = c.get(0)
+    cg.v = 9
+    println("cg=" + fromInt(cg.v))
+    del cg
+    val lg2 = l.get(0)
+    println("deep " + fromInt(lg2.v))
+    del lg2
+    del c
+    del l, a
+    println("after list")
+
+    var v = Vector<i64>()
+    v.pushBack(3)
+    v.pushBack(4)
+    val vc = v.copy()
+    v.set(0, 30)
+    println("v=" + fromInt(v.get(0)) + " " + fromInt(v.get(1)) + " vc=" + fromInt(vc.get(0)) + " " + fromInt(vc.get(1)))
+
+    var m = Map<str, i64>()
+    m.put("k", 4)
+    val mc = m.copy()
+    m.put("k", 8)
+    println("m=" + fromInt(m.get("k")) + " mc=" + fromInt(mc.get("k")))
+
+    var arr = arrayOf<i64>(3, 5)
+    val ac = arr.copy()
+    arr.set(0, 30)
+    println("arr=" + fromInt(arr.get(0)) + " ac=" + fromInt(ac.get(0)))
+}

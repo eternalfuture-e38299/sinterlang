@@ -67,8 +67,14 @@ pub class List<T> : Any {
         var next: i64 = self.cap
         if (next < 8) { next = 8 }
         while (next < need) { next = next * 2 }
+        val oldCap = self.cap
         val grown: *T = sinter_gen_grow(self.data, next)
         if (grown == null) { return }
+        var zi: i64 = oldCap
+        while zi < next {
+            grown[zi] = sinter_gen_blank()
+            zi = zi + 1
+        }
         self.data = grown
         self.cap = next
     }
@@ -118,6 +124,7 @@ pub class List<T> : Any {
 
     pub fun set(i: i64, v: T): void {
         if (i < 0 || i >= self.cnt) { return }
+        sinter_gen_drop(self.data[i])
         self.data[i] = sinter_gen_clone(v)
     }
 
@@ -167,13 +174,13 @@ pub class List<T> : Any {
     pub fun removeAt(i: i64): T {
         if (i < 0 || i >= self.cnt) { return self.blank() }
         val old: T = sinter_gen_clone(self.data[i])
+        sinter_gen_drop(self.data[i])
         var k: i64 = i
         while (k + 1 < self.cnt) {
             self.data[k] = self.data[k + 1]
             k = k + 1
         }
         self.cnt = self.cnt - 1
-        sinter_gen_drop(self.data[self.cnt])
         self.data[self.cnt] = sinter_gen_blank()
         return old
     }
@@ -194,6 +201,14 @@ pub class List<T> : Any {
     /// Hand the element out directly (transfers ownership, caller must free it)
     pub fun takeAt(i: i64): T {
         if (i < 0 || i >= self.cnt) { return self.blank() }
-        return self.data[i]
+        val old: T = self.data[i]
+        var k: i64 = i
+        while (k + 1 < self.cnt) {
+            self.data[k] = self.data[k + 1]
+            k = k + 1
+        }
+        self.cnt = self.cnt - 1
+        self.data[self.cnt] = sinter_gen_blank()
+        return old
     }
 }

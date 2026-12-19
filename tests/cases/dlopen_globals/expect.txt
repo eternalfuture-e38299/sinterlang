@@ -1,0 +1,29 @@
+manual=5
+init=6
+count=5
+count=7
+count=10
+bump=11
+shared=21
+flag=true
+flag=false
+ratio=big
+label=initial
+label=changed
+label=again!
+blob=2
+blob=3:abc
+p=10,11
+px=99
+pair=1,2
+pair=7,8
+sum=15
+count=100
+newp=42
+type=Point
+named=first
+lib-del first
+named=second
+label=[]
+blob=0
+lib-del second

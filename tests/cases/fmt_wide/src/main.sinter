@@ -1,0 +1,11 @@
+module fmt_wide
+import std
+
+fun main(): void {
+    val n = 42
+    val a = f"n=${n:300d}"
+    println(a.length())
+    val s = f"s=${"x":260s}"
+    println(s.length())
+    println(f"h=${n:04x}")
+}

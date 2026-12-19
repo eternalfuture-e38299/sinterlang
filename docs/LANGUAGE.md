@@ -246,10 +246,30 @@ del early
 ```
 
 - `try` / `catch` / `finally` / `throw` 由后端展开为 C 控制流。
-- `~Name()` 析构函数在作用域结束时自动运行；`del x` 提前释放。
+- `~Name()` 析构函数在作用域结束时按 C++ 规则逆声明顺序自动运行；析构函数体执行后，
+  编译器按字段的逆声明顺序销毁它拥有的字段（带手写析构函数的类也一样）。
+  `del x` 提前释放，`del a, b, c` 可一次显式卸载多个对象。
 - 析构函数幂等：生成的对象带 `__destroyed` 守卫，`del` 后重复释放不会二次 free。
-- 没有手写析构的类在释放前会自动销毁其拥有的字段；标了 `@borrow` 的字段只是别名，
-  不参与释放。
+- 标了 `@borrow` 的字段只是别名，不参与释放；读取全局、字段或容器元素得到的类引用是借用，
+  不会由当前栈帧释放。
+- 显式所有权：`val b = a` 只是别名/借用；`copy(a)`（或 `a.copy()`）返回独立对象并深拷贝
+  拥有的字段；`move(a)`（或 `move a` / `a.move()`）转移所有权并把源变量置空，离开作用域时
+  不会再次析构源对象。重赋值会先析构目标变量原先持有的对象。
+- **临时右值 RAII**：构造函数、普通函数/方法或 `copy` 产生的类对象临时值会在完整表达式
+  （语句）结束时按逆构造顺序析构，例如 `take(Resource("tmp"))`、`Resource("tmp")`、
+  `println(make().name)` 中的临时对象都会自动释放；构造函数参数和 `addRaw`/`putRaw`
+  这类显式转移接口除外，它们由构造后的对象/容器接管所有权。
+- **泛型容器深拷贝**：`copy` / `.copy()` 对 `List<T>`、`Vector<T>`、`Array<T>`、
+  `Deque<T>`、`Map<K,V>`、`HashMap<K,V>` 深拷贝底层缓冲与元素；`add` / `set` / `push` /
+  `put` 等接口克隆元素（类元素调用 `__copy`，`str` 克隆字符串），`get` / `at` / `first` /
+  `last` 返回调用方拥有的克隆；`addRaw` / `putRaw` 才直接接管已有对象。
+- **自定义 copy/move 钩子**：类可以用同类型单参数构造函数作为拷贝构造（`C(other: C)`，
+  或标 `@copy`），也可以用返回同类型的零参方法 `copy()` / `@copy fun name()` 作为拷贝钩子；
+  `@move` 标注的同类型单参数构造函数作为移动构造，`move()` / `@move fun name()` 作为移动钩子。
+  赋值钩子为单参数同类方法 `copyFrom` / `copyAssign` 或 `@copy_assign`（用于 `a = b`），
+  以及 `moveFrom` / `moveAssign` 或 `@move_assign`（用于 `a = move(b)`）。`copy(x)` /
+  `x.copy()` 与 `move(x)` / `x.move()` 会走对应钩子；自定义 move 构造/方法返回新对象，
+  源对象保持可析构（moved-from），不会由编译器强行置空。
 - `@no_raii` 关闭自动析构；目前有基础重复删除与局部指针逃逸检查。
 
 ### C 互操作
@@ -376,6 +396,11 @@ class Vec(val x: i64) {
 }
 ```
 
+`struct` / `class` / `enum` 的成员函数、运算符函数和构造函数都按参数个数与参数类型参与
+重载解析（例如 `plus(Vec)` 与 `plus(i64)`、`label()` 与 `label(prefix: str)`、多个
+构造函数 `Over()` / `Over(a: i64)`）。普通函数在参数类型涉及用户定义的 `struct` /
+`class` / `enum` 时也可自动重载；仅内建标量类型的同名函数仍需各自链接名。
+
 ### 当前边界
 
 后端已补齐以下能力：
@@ -395,7 +420,42 @@ class Vec(val x: i64) {
 仍未实现：
 
 - 借用检查器的完整生命周期推断（目前只做局部指针逃逸与重复删除检查）。
-- `std.collections`；容器在 `std.box`、`std.list`、`std.map`、`std.hashmap`、`std.arrays`。
+- 泛型接口方法直接返回原始类型参数（当前后端仍会误编译该形态）。
+
+### 代码生成质量与性能
+
+- 每个模块只发出实际使用的打印/字符串插值/fmt/泛型辅助函数，并带有分节注释；控制流使用普通
+  `{ ... }` 与 `else if` 链，条件、返回、表达式语句去除多余外层括号，表达式体函数直接返回。
+- 类型辅助按实际使用精确裁剪：`__to_str`、`__type_name`、`__equals`、`__hash`、`__compare`
+  分别跟踪（含泛型函数/类实例、`typeName`、用户自定义 `toString`、`eprintln`/插值）；
+  模块头只包含实际引用到的显式 `std.*` 模块，全局非恒定初始化通过构造函数完成。
+- RAII/异常：局部变量、数组、值结构体、枚举钩子与所有权字段在正常作用域、`return`、`del`
+  与异常展开路径上按逆序清理；`try`/`catch`/`finally` 的异常值所有权、`finally` 重抛、
+  catch 抛出/返回与匿名 catch 均使用运行时清理栈释放。
+- 字符串插值采用单次分配的两遍拼接并复位临时槽；`from_bool` 返回字面量，空串克隆/构造零分配，
+  打印整数/浮点不再 malloc，`__to_str` 使用 `concat_own` 避免中间泄漏。
+- 程序级分析（声明收集、交叉引用、泛型实例、所有权/借用信息）每次编译只执行一次，模块头/体
+  通过 `adoptFacts` 共享；内建哈希索引、零拷贝字符串谓词、惰性 AST 扁平子节点缓存与单遍
+  `sem` 限定查找显著降低大工程与自举编译时间。
+- `sinter compile -O` 的链接命令会带有 `-O` 级别；`sinter build` 暖缓存优先系统 CMake，
+  避免慢速包装器探测。
+
+- 可达性裁剪：不可达私有函数、未使用类型与 `_del`/`__copy`/`__to_str`/`__equals` 辅助按需发出；
+  模块头只包含实际引用的跨模块依赖（标准库 prelude 保留），`sinter_fwd.h` 仅含去重的类型/生命周期
+  原型；泛型实例和扩展方法查找使用哈希索引。
+- 值类型深拷贝：`struct` 与带字段 `enum` 使用逐字段 `__copy`/`_del` 递归处理字符串、字节、嵌套
+  值类型、引用类与容器；任意泛型类的实例按替换类型深拷贝字段；自然命名的 `copy`/`copyOf`/
+  `clone`/`dup`、同类型构造函数与赋值钩子在类与值类型上均可作为自定义钩子。
+- 字符串所有权：局部 `str` 对借值初始化自动克隆并在离开作用域时释放；赋值先计算新值再释放旧值；
+- 固定 C 数组字段/值类型字段逐元素深拷贝和释放；按类型追踪文本/比较辅助（数据类、值类型、枚举
+  未解析时保守回退）并补齐 `__equals`/`__hash`/`__compare` 原型；生成的打印/格式化运行时辅助为
+  `static inline`，整数打印无 `snprintf`，大宽度格式化安全分配；局部值类型赋值走深拷贝+旧值析构。
+  返回/`del`/`throw` 正确转移或克隆；字符串字段仅在无用户析构时自动清理；插值借用片段先克隆，
+  打印新建字符串结果使用 `_s_free` 立即释放，修复容器 `toString()`/插值转换的临时泄漏。
+- RAII 覆盖赋值：字符串局部/成员/索引赋值先求值并克隆 RHS 再 `sinter_string_assign`（同指针安全）；
+  值类型/负载枚举的局部与成员赋值先拷贝再析构旧值，`copyFrom`/`moveFrom` 钩子自动分派且自赋值安全；
+  拥有资源的引用类字段按钩子/拷贝构造覆盖并析构旧值，非拥有/借用引用字段保持裸指针；原生指针索引
+  由容器管理，std 容器新槽位零初始化并克隆转移字符串，避免固定数组别名 UAF。
 
 ### 编译器与包管理融合
 
@@ -561,12 +621,39 @@ class Resource(val name: str) {
 }
 ```
 
-`try`/`catch`/`finally`/`throw` are lowered to C control flow. `~Name()` runs at scope exit;
-`del x` releases early. Destruction is idempotent: generated objects carry a `__destroyed` guard, so
-releasing twice never double-frees. A class without a user destructor destroys each owned field
-before freeing the object, and a field marked `@borrow` is a mere alias that is left alone.
-`@no_raii` disables automatic destruction. Basic double-delete and local-pointer-escape checks are
-available.
+`try`/`catch`/`finally`/`throw` are lowered to C control flow. `~Name()` runs at scope exit in
+reverse declaration order; after the destructor body, owned fields are destroyed in reverse field
+order (including classes with a user-written destructor). `del x` releases early, and
+`del a, b, c` explicitly releases several objects at once. Destruction is idempotent: generated
+objects carry a `__destroyed` guard, so releasing twice never double-frees. A field marked
+`@borrow` is a mere alias that is left alone; class references read from globals, fields or
+containers are borrowed and are not released by the current stack frame.
+
+Explicit ownership operations are available: `val b = a` is an alias/borrow, `copy(a)` (or
+`a.copy()`) returns an independent object with its owned fields deep-copied, and `move(a)` (or
+`move a` / `a.move()`) transfers ownership and nulls the source so scope exit will not destroy it
+again. Reassigning a class variable destroys the object it previously owned first.
+
+Temporary rvalues (constructor calls, class-returning function/method calls, `copy` results) are
+destroyed at the end of the full expression in reverse construction order, e.g. the temporary in
+`take(Resource("tmp"))`, `Resource("tmp")`, or `println(make().name)`. Constructor arguments and
+explicit raw-transfer methods (`addRaw`/`putRaw`) are excluded because the constructed object or
+container adopts their ownership.
+
+`copy` / `.copy()` deep-copies `List<T>`, `Vector<T>`, `Array<T>`, `Deque<T>`, `Map<K,V>` and
+`HashMap<K,V>` including buffers and elements; cloning methods (`add`, `set`, `push`, `put`, ...)
+store fresh clones, getters (`get`, `at`, `first`, `last`) return caller-owned clones, and only
+`addRaw` / `putRaw` transfer an existing object directly.
+
+User-defined copy/move hooks: a same-type one-parameter constructor (`C(other: C)`, or annotated
+`@copy`) or a zero-argument returning method named `copy` / annotated `@copy` acts as the copy
+hook; a same-type one-parameter constructor annotated `@move` or a zero-argument returning method
+named `move` / annotated `@move` acts as the move hook. Assignment hooks are single-parameter
+same-class methods `copyFrom` / `copyAssign` (or `@copy_assign`) for `a = b`, and `moveFrom` /
+`moveAssign` (or `@move_assign`) for `a = move(b)`. `copy(x)` / `x.copy()` and `move(x)` /
+`x.move()` route through these hooks; custom move hooks return a new object and leave the source
+as a destructible moved-from object. `@no_raii` disables automatic destruction. Basic
+double-delete and local-pointer-escape checks are available.
 
 ### C interop
 
@@ -640,6 +727,12 @@ same text as `println`. Every type emits `__type_name` metadata; enums also emit
 `operator fun` works on members and extensions: `+ - * / % == != < > <= >=`,
 `& | ^ << >>`, `=== !==`, unary `- ! ~ +` and index `get` / `set`.
 
+Methods, operators and constructors of `struct` / `class` / `enum` values are resolved by arity
+and parameter types (for example `plus(Vec)` vs `plus(i64)`, `label()` vs `label(prefix: str)`,
+and overloaded constructors). Free functions can also overload automatically when their parameter
+types involve user-defined `struct` / `class` / `enum` objects; duplicate built-in scalar
+signatures still require distinct link names.
+
 ### Current boundaries
 
 The backend now covers:
@@ -664,8 +757,49 @@ Still not implemented:
 
 - Full lifetime inference for the borrow checker (only local pointer escapes and double
   deletes are diagnosed).
-- `std.collections`; containers live in `std.box`, `std.list`, `std.map`, `std.hashmap`
-  and `std.arrays`.
+- Generic interface methods directly returning a primitive type parameter (the backend
+  still miscompiles that form).
+
+### Codegen quality and performance
+- Fixed C array and value fields copy/free element-wise; per-type text/equality helper tracking
+  (conservative fallback for unresolved data/value/enum uses) with `__equals`/`__hash`/
+  `__compare` prototypes; generated print/format helpers are `static inline`, integer printing
+  avoids `snprintf`, wide formats allocate safely; local value assignment deep-copies then
+  destroys the old fields.
+
+- Each module emits only the print/interpolation/fmt/generic helpers it uses, with section banners;
+  control flow lowers to plain `{ ... }` and `else if` chains, redundant outer parentheses are
+  stripped from conditions/returns/expression statements, and expression-bodied functions return
+  directly.
+- String interpolation uses a single-allocation two-pass join and resets temporary slots;
+  `from_bool` returns a literal, empty clones/construction allocate nothing, integer/float
+  printing no longer mallocs, and `__to_str` uses `concat_own` to avoid intermediate leaks.
+- Program-wide analysis (declarations, cross-references, generic instances, ownership/borrow
+  info) runs once per compilation and modules share it via `adoptFacts`; hash indexes, zero-copy
+  string predicates, a lazy flat AST child cache and a hash-based `sem` qualification pass cut
+  large-project and self-host compile times substantially.
+- `sinter compile -O` now includes the actual `-O` level in its link command; warm `sinter build`
+  prefers system CMake to avoid slow wrapper probing.
+
+- Reachability pruning: unreachable private functions, unused types and `_del`/`__copy`/`__to_str`/
+  `__equals` helpers are emitted only when needed; module headers include only referenced
+  cross-module dependencies (the standard prelude is kept), and `sinter_fwd.h` holds deduplicated
+  type/lifecycle prototypes; generic instantiation and extension lookup use hash indexes.
+- Value-type deep copy: `struct` and payload `enum` types use field-wise `__copy`/`_del` helpers
+  that recursively handle strings, bytes, nested value types, reference classes and containers;
+  any generic class instance copies substituted fields deeply; naturally named `copy`/`copyOf`/
+  `clone`/`dup`, same-type constructors and assignment hooks work for classes and value types.
+- String ownership: local `str` values clone borrowed initializers and free on scope exit;
+  assignment evaluates the new value before freeing the old one; returns/`del`/`throw` transfer or
+  clone as appropriate; string fields auto-clean only without a user destructor; borrowed
+  interpolation parts are cloned and fresh print results use `_s_free`, fixing temporary leaks in
+  container `toString()`/interpolation conversions.
+- RAII overwrite assignment: string local/member/index stores evaluate and clone the RHS before
+  `sinter_string_assign` (same-data safe); value types/payload enums copy before destroying the old
+  value and dispatch `copyFrom`/`moveFrom` hooks with self-assignment safety; owning reference-class
+  fields overwrite through hooks/copy construction and destroy the old value while non-owning/borrowed
+  references stay raw pointers; raw pointer indexes remain container-managed, with zero-initialized
+  std slots and cloned string transfers avoiding fixed-array alias UAFs.
 
 ### Compiler and package manager fusion
 

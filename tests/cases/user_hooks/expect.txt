@@ -1,0 +1,34 @@
+copyctor
+copyctor
+C 11 11
+movector
+M 2 102
+copyassign 1 -> 5
+A 5
+moveassign 3 -> 9
+MA 9 9
+copymethod
+copymethod
+CM 9 9
+movemethod
+movemethod
+MM 13 13
+duphook
+HC 11
+delHC 11
+delHC 8
+delMM 13
+delMM 13
+delMM 6
+delCM 9
+delCM 9
+delCM 4
+delMA 9
+delMA 9
+delA 5
+delA 5
+delM 102
+delM 2
+delC 11
+delC 11
+delC 1

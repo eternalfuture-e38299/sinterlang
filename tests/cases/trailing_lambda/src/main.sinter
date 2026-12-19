@@ -1,9 +1,24 @@
 module trailing_lambda
 import std
 
-fun apply2(f: (i64) -> i64): i64 => f(5)
+fun Panel(gap: i64, title: str, content: () -> void): void {
+    println("PANEL ${title} ${gap}")
+    content()
+}
 
-fun main(): i64 {
-    println(apply2 { it * 2 })
-    ret 0
+fun Item(name: str): void => println("ITEM ${name}")
+
+fun main(): void {
+    // trailing block lambda with named args
+    Panel(gap = 3, title = "a") {
+        Item("x")
+    }
+    // trailing block lambda with positional args
+    Panel(1, "b") {
+        Item("y")
+    }
+    // explicit named lambda argument
+    Panel(2, "c", content = {
+        Item("z")
+    })
 }

@@ -1,0 +1,56 @@
+module dlopen_globals
+
+import std
+import glib
+import manual
+
+var local_init: i64 = count + 1
+
+fun main(): i64 {
+    println("manual=" + fromInt(shared_count))
+    println("init=" + fromInt(local_init))
+    println("count=" + fromInt(count))
+    count = count + 2
+    println("count=" + fromInt(count))
+    count += 3
+    println("count=" + fromInt(count))
+    println("bump=" + fromInt(bump()))
+    shared_count += 10
+    println("shared=" + fromInt(shared_count))
+    if flag { println("flag=true") }
+    flag = false
+    println("flag=" + (flag ? "true" : "false"))
+    ratio += 0.5
+    println("ratio=" + (ratio > 1.9 ? "big" : "small"))
+    println("label=" + label)
+    label = "changed"
+    println("label=" + label)
+    label = "again" + "!"
+    println("label=" + label)
+    println("blob=" + fromInt(blob.len))
+    blob = bytes.from("abc")
+    println("blob=" + fromInt(blob.len) + ":" + blob.toString("utf8"))
+    val p = g_point
+    println("p=" + fromInt(p.x) + "," + fromInt(p.bump()))
+    p.x = 99
+    println("px=" + fromInt(g_point.x))
+    println("pair=" + fromInt(g_pair.a) + "," + fromInt(g_pair.b))
+    g_pair = Pair(7, 8)
+    println("pair=" + fromInt(g_pair.a) + "," + fromInt(g_pair.b))
+    println("sum=" + fromInt(sumPair()))
+    val addr = &count
+    *addr = 100
+    println("count=" + fromInt(count))
+    g_point = Point(42)
+    println("newp=" + fromInt(g_point.x))
+    println("type=" + typeName(g_point))
+    println("named=" + g_named.show())
+    g_named = Named("second")
+    println("named=" + g_named.show())
+    del label
+    println("label=[" + label + "]")
+    del blob
+    println("blob=" + fromInt(blob.len))
+    del g_named
+    ret 0
+}

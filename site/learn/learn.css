@@ -327,3 +327,21 @@
   .learn-sidebar ol { display: contents; }
   .learn-sidebar li { break-inside: avoid; }
 }
+
+/* --------------------------------------------------------- RTL details */
+html[dir="rtl"] .lesson ul,
+html[dir="rtl"] .lesson ol { padding-left: 0; padding-right: 24px; }
+html[dir="rtl"] .callout {
+  border-left: 0;
+  border-right: 4px solid var(--md-sys-color-primary);
+  border-radius: var(--md-sys-shape-corner-medium) 0 0 var(--md-sys-shape-corner-medium);
+  padding: 14px 18px 14px 16px;
+}
+html[dir="rtl"] .callout.warn { border-right-color: var(--md-sys-color-error); }
+html[dir="rtl"] .callout.tip { border-right-color: var(--md-sys-color-tertiary); }
+html[dir="rtl"] .num-table th, html[dir="rtl"] .num-table td,
+html[dir="rtl"] .ref-table th, html[dir="rtl"] .ref-table td { text-align: right; }
+html[dir="rtl"] .lesson pre .copy { right: auto; left: 8px; }
+html[dir="rtl"] .lesson pre[data-file]::before { left: auto; right: 0; direction: rtl; text-align: right; }
+html[dir="rtl"] .learn-hero h1,
+html[dir="rtl"] .lesson h2 { letter-spacing: 0; }

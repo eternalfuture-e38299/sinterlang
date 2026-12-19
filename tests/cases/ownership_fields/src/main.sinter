@@ -1,0 +1,66 @@
+// Ownership through a field receiver, a global-list alias, and a container
+// element read; also proves an unrelated `set` method does not steal ownership.
+module ownership_fields_demo
+
+import std
+import std.list
+
+class Item(val value: i64) {
+}
+
+class Bag(val items: List<Item>) {
+}
+
+class Offset(val tag: i64) {
+    fun set(x: Item): void {
+        println("offset ${x.value}")
+    }
+}
+
+pub var g_items: List<Item>? = null
+
+fun ensure(): void {
+    if g_items == null { g_items = List<Item>() }
+}
+
+fun installField(): void {
+    val bag = Bag(List<Item>())
+    val a = Item(11)
+    bag.items.add(a)
+    println("field ${bag.items.get(0).value}")
+}
+
+fun installGlobalAlias(): void {
+    val a = Item(22)
+    val listAlias = g_items!!
+    listAlias.add(a)
+}
+
+fun readAlias(): void {
+    val listAlias = g_items!!
+    val h = listAlias.get(0)
+    println("read ${h.value}")
+}
+
+fun stringList(): void {
+    val names = List<str>()
+    val s = "abc"
+    names.add(s)
+    println("str ${names.get(0)}")
+}
+
+fun offsetSet(): void {
+    val o = Offset(1)
+    val x = Item(33)
+    o.set(x)
+    println("offset done")
+}
+
+fun main(): void {
+    ensure()
+    installField()
+    installGlobalAlias()
+    readAlias()
+    stringList()
+    offsetSet()
+}

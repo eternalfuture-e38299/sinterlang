@@ -1,0 +1,9 @@
+42
+42
+hello, sinter
+11
+12
+7
+8
+E_DL_SYMBOL missing_symbol
+E_DL_OPEN does_not_exist

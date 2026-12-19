@@ -1,0 +1,11 @@
+# Runtime dlopen global accessors replace link-time binding.
+>=1|__sinter_dl_sym("glib_count")
+>=1|__sdl_g_glib_glib_count
+>=1|(*__sdl_g_glib_glib_count())
+>=1|__sdl_g_manual_glib_count
+>=1|sinter_string_assign(&(*__sdl_g_glib_glib_label())
+>=1|sinter_string_free((*__sdl_g_glib_glib_label()))
+>=1|if(CMAKE_DL_LIBS)
+==0|extern int64_t glib_count;
+==0|extern sinter_string glib_label;
+==0|target_link_libraries(dlopen_globals PRIVATE glib)

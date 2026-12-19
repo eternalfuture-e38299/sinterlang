@@ -1,0 +1,5 @@
+bl=1
+bm=2
+be=4 hooks=1
+bagl=9,1 hooks=5
+bagm=7,3 hooks=5

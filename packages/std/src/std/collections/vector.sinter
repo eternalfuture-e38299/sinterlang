@@ -100,8 +100,14 @@ pub class Vector<T> : Any {
         var next: i64 = self.cap
         if next < 8 { next = 8 }
         while next < need { next = next * 2 }
+        val oldCap = self.cap
         val grown: *T = sinter_gen_grow(self.data, next)
         if grown == null { ret }
+        var zi: i64 = oldCap
+        while zi < next {
+            grown[zi] = sinter_gen_blank()
+            zi = zi + 1
+        }
         self.data = grown
         self.cap = next
     }
@@ -164,6 +170,7 @@ pub class Vector<T> : Any {
 
     pub fun set(i: i64, v: T): void {
         if i < 0 || i >= self.cnt { ret }
+        sinter_gen_drop(self.data[i])
         self.data[i] = sinter_gen_clone(v)
     }
 
@@ -185,13 +192,13 @@ pub class Vector<T> : Any {
     pub fun erase(i: i64): T {
         if i < 0 || i >= self.cnt { ret self.blank() }
         val old: T = sinter_gen_clone(self.data[i])
+        sinter_gen_drop(self.data[i])
         var k: i64 = i
         while k + 1 < self.cnt {
             self.data[k] = self.data[k + 1]
             k = k + 1
         }
         self.cnt = self.cnt - 1
-        sinter_gen_drop(self.data[self.cnt])
         self.data[self.cnt] = sinter_gen_blank()
         ret old
     }

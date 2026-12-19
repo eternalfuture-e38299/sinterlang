@@ -8,6 +8,12 @@ Sinter 提供 stdio LSP：`sinter-lsp`。编译安装后确保它在 `PATH` 中�
 前端。CLion 插件用 Gradle `buildPlugin` 构建，TextMate 语法来自仓库根
 `tmlanguage.json`，项目配置写入 `.idea/`。不提供 Zed 插件。
 
+`sinter-lsp` 对 Sinter 支持扩展函数/重载解析、成员与函数 snippet 补全、签名帮助等；对 C/C++ 提供
+clangd 风格的 token 级索引/类型推断、namespace/class/struct/enum class/继承/访问控制作用域、
+成员与 include 补全、完整签名 hover、跨文档定义/引用/重命名、签名帮助、最近名称/缺失 include 及
+未使用变量/参数/私有函数/全局/宏的 codeAction 快速修复、层级符号、call/type hierarchy、semantic tokens、
+folding、document links、selection range 与 inlay hints（`tests/check_sinter_lsp.sh` 覆盖）。
+
 ## Neovim 0.10+
 
 ```lua
@@ -76,6 +82,6 @@ Helix 中 `gd` 跳转定义、`space+k` 显示 hover、`space+r` 引用、
 ## 验证
 
 ```sh
-"$BIN/sinter-lsp" --version   # 1.3.0
+"$BIN/sinter-lsp" --version   # 1.4.0
 sh tests/check_sinter_lsp.sh "$BIN"
 ```

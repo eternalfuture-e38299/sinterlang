@@ -1,0 +1,55 @@
+module container_ownership
+import std
+import std.list
+import std.vector
+import std.arrays
+import std.collections.linkedlist
+import std.collections.hashmap
+import std.collections.btreemap
+import std.map
+import std.collections.smallvec
+import std.alloc.rc
+fun main(): void {
+    val l = List<str>()
+    l.add("a" + "1"); l.add("b" + "1"); l.add("c" + "1")
+    val r = l.removeAt(1)
+    println("${l.size()} ${r} ${l.get(0)} ${l.get(1)}")
+    val t = l.takeAt(0)
+    println("${l.size()} ${t} ${l.get(0)}")
+    val v = Vector<str>()
+    v.push("x" + "1"); v.push("y" + "1"); v.push("z" + "1")
+    val e = v.erase(1)
+    println("${v.size()} ${e} ${v.get(0)} ${v.get(1)}")
+    val a = arrayOf<str>("p" + "1", "q" + "1", "r" + "1")
+    val ac = a.copyOf()
+    a.fill("f" + "1")
+    println("${a.get(0)} ${ac.get(1)}")
+    val ll = LinkedList<str>()
+    var i: i64 = 0
+    while i < 12 { ll.pushBack("n" + fromInt(i)); i = i + 1 }
+    println("${ll.size()} ${ll.get(0)} ${ll.get(11)}")
+    val h = HashMap<str, str>()
+    var k: i64 = 0
+    while k < 20 { h.put("k" + fromInt(k), "v" + fromInt(k)); k = k + 1 }
+    println("${h.size()} ${h.get("k" + fromInt(7))}")
+    val raw = "raw" + "1"
+    h.putRaw(raw, "rv" + "1")
+    println("${h.size()} ${h.get(raw)}")
+    val bm = BTreeMap<str, str>()
+    var j: i64 = 0
+    while j < 20 { bm.put("b" + fromInt(j), "w" + fromInt(j)); j = j + 1 }
+    bm.put("b" + fromInt(7), "seven")
+    println("${bm.get("b" + fromInt(7))} ${bm.remove("b" + fromInt(7))} ${bm.size()}")
+    val m = Map<str, str>()
+    m.put("a", "1" + "0"); m.put("b", "2" + "0"); m.put("c", "3" + "0")
+    println("${m.remove("b")} ${m.size()}")
+    val sv = SmallVec<str>()
+    var s: i64 = 0
+    while s < 8 { sv.push("s" + fromInt(s)); s = s + 1 }
+    println("${sv.len()} ${sv.get(5)}")
+    val u = Unique<str>("u" + "1")
+    println(u.get())
+    val rc = Rc<str>("r" + "1")
+    val rc2 = rc.clone()
+    println("${rc.strongCount()} ${rc2.get()}")
+}

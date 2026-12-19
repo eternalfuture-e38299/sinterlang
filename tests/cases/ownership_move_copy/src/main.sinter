@@ -1,0 +1,105 @@
+module ownership_move_copy
+import std
+
+class Inner(val tag: str) {
+    ~Inner() { println("inner " + self.tag) }
+}
+
+class Res(val name: str) {
+    var v: i64 = 0
+    var child: Inner? = null
+    ~Res() { println("dtor " + self.name) }
+}
+
+class Holder(val tag: str) {
+    var item: Res? = null
+    ~Holder() { println("holder " + self.tag) }
+}
+
+pub var g_res: Res? = null
+
+fun makeAlias(): Res {
+    val a = Res("orig")
+    val b = a
+    b.v = 7
+    ret b
+}
+
+fun main(): void {
+    // C++ RAII: locals destruct in reverse declaration order.
+    {
+        val a = Res("a")
+        val b = Res("b")
+        println("scope")
+    }
+
+    // copy() deep-copies the object and owned fields; .copy() does the same.
+    var c = Res("c")
+    c.v = 1
+    c.child = Inner("ic")
+    var d = copy(c)
+    d.v = 2
+    d.child!!.tag = "id"
+    var e = c.copy()
+    e.v = 3
+    println("copy " + fromInt(c.v) + " " + fromInt(d.v) + " " + fromInt(e.v) + " " + c.child!!.tag + " " + d.child!!.tag + " " + e.child!!.tag)
+
+    // move(x), move x, and x.move() transfer ownership and null the source.
+    var m = Res("m")
+    m.v = 9
+    val n = move(m)
+    println("move " + fromInt(n.v) + " " + (m == null ? "null" : "alive"))
+    var q = Res("q")
+    q.v = 10
+    val r = q.move()
+    println("moveMethod " + fromInt(r.v) + " " + (q == null ? "null" : "alive"))
+    var mv = Res("mv")
+    mv.v = 12
+    val mv2 = move mv
+    println("movePrefix " + fromInt(mv2.v) + " " + (mv == null ? "null" : "alive"))
+
+    // Assignment destroys the previous object, and move assignment transfers.
+    var z = Res("z1")
+    z = Res("z2")
+    println("assigned " + z.name)
+    z = move(r)
+    println("movedAssign " + z.name + " " + fromInt(z.v))
+
+    // Comma-separated explicit del releases all listed objects (including fields).
+    del c, d, e, n, z
+    println("after del")
+    var h2 = Holder("h2")
+    h2.item = Res("rr")
+    del h2.item
+    println("field del")
+    del mv2
+
+    // Returning a local alias copies it; the original dies at function return.
+    val x = makeAlias()
+    println("retAlias " + fromInt(x.v))
+    del x
+
+    // Borrows from globals/fields/containers must not be freed by the frame.
+    g_res = Res("g")
+    {
+        val g = g_res!!
+        g.v = 5
+        val h = Holder("h")
+        h.item = Res("field")
+        val f = h.item!!
+        f.v = 6
+        println("borrow " + fromInt(g.v) + " " + fromInt(f.v))
+    }
+    println("g2 " + fromInt(g_res!!.v))
+    del g_res
+
+    // bytes copy/move ownership.
+    var b = bytes(2)
+    b.data[0] = 65 as u8
+    var bc = copy(b)
+    bc.data[0] = 66 as u8
+    val bm = move(b)
+    println("bytes " + fromInt(b.len) + " " + fromInt(bc.data[0] as i64) + " " + fromInt(bm.data[0] as i64))
+    del bc, bm
+    println("end")
+}

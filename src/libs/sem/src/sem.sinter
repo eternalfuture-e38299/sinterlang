@@ -9,6 +9,7 @@ module sem
 import std
 import std.list
 import std.string
+import std.text
 import std.platform
 import std.env
 import syntax
@@ -122,6 +123,10 @@ class Qualifier {
     var alias_mods: List<str>
     var alias_names: List<str>
     var alias_types: List<str>
+    var decl_map: HashMap<str, str>
+    var global_map: HashMap<str, str>
+    var alias_decl_map: HashMap<str, str>
+    var alias_global_map: HashMap<str, str>
 
     Qualifier(tree: Ast, program: i64, entry_mod: str) {
         self.ast = tree
@@ -133,6 +138,10 @@ class Qualifier {
         self.alias_mods = List<str>()
         self.alias_names = List<str>()
         self.alias_types = List<str>()
+        self.decl_map = HashMap<str, str>()
+        self.global_map = HashMap<str, str>()
+        self.alias_decl_map = HashMap<str, str>()
+        self.alias_global_map = HashMap<str, str>()
     }
 
     fun isDecl(n: i64): bool {
@@ -166,47 +175,45 @@ class Qualifier {
                 self.decl_mods.add(m)
                 self.decl_names.add(name)
                 self.decl_quals.add(q)
+                val extMethod = self.ast.kind(n) == NodeKind.Fun && !self.ast.extIsEmpty(n)
+                if !extMethod {
+                    val dmKey = m + "|" + name
+                    if !self.decl_map.containsKey(dmKey) { self.decl_map.put(dmKey, q) }
+                    if !self.global_map.containsKey(name) { self.global_map.put(name, q) }
+                }
             } else if self.ast.kind(n) == NodeKind.TypeAlias {
-                self.alias_mods.add(self.ast.moduleOf(n))
-                self.alias_names.add(self.ast.text(n))
-                self.alias_types.add(self.ast.auxText(n))
+                val am = self.ast.moduleOf(n)
+                val an = self.ast.text(n)
+                val at = self.ast.auxText(n)
+                self.alias_mods.add(am)
+                self.alias_names.add(an)
+                self.alias_types.add(at)
+                val amKey = am + "|" + an
+                if !self.alias_decl_map.containsKey(amKey) { self.alias_decl_map.put(amKey, at) }
+                if !self.alias_global_map.containsKey(an) { self.alias_global_map.put(an, at) }
             }
             i = i + 1
         }
     }
 
     fun lookup(mod: str, name: str): str {
-        var i: i64 = 0
-        while i < self.decl_names.size() {
-            if self.decl_names.get(i) == name && self.decl_mods.get(i) == mod { ret self.decl_quals.get(i) }
-            i = i + 1
-        }
-        i = 0
-        while i < self.decl_names.size() {
-            if self.decl_names.get(i) == name { ret self.decl_quals.get(i) }
-            i = i + 1
-        }
+        val key = mod + "|" + name
+        if self.decl_map.containsKey(key) { ret self.decl_map.get(key) }
+        if self.global_map.containsKey(name) { ret self.global_map.get(name) }
         ret ""
     }
 
     fun aliasFor(mod: str, name: str): str {
-        var i: i64 = 0
-        while i < self.alias_names.size() {
-            if self.alias_names.get(i) == name && self.alias_mods.get(i) == mod { ret self.alias_types.get(i) }
-            i = i + 1
-        }
-        i = 0
-        while i < self.alias_names.size() {
-            if self.alias_names.get(i) == name { ret self.alias_types.get(i) }
-            i = i + 1
-        }
+        val key = mod + "|" + name
+        if self.alias_decl_map.containsKey(key) { ret self.alias_decl_map.get(key) }
+        if self.alias_global_map.containsKey(name) { ret self.alias_global_map.get(name) }
         ret ""
     }
 
     fun qualifyType(t: str, mod: str): str => self.qualifyTypeD(t, mod, 0)
 
     fun qualifyTypeD(t: str, mod: str, depth: i64): str {
-        var out = ""
+        val out = StringBuilder()
         var i: i64 = 0
         while i < t.length() {
             val c = t.at(i)
@@ -220,17 +227,17 @@ class Qualifier {
                 val word = t.substring(start, i)
                 val al = self.aliasFor(mod, word)
                 if al.length() > 0 && depth < 8 {
-                    out = out + self.qualifyTypeD(al, mod, depth + 1)
+                    out.append(self.qualifyTypeD(al, mod, depth + 1))
                 } else {
                     val q = self.lookup(mod, word)
-                    if q.length() > 0 { out = out + q } else { out = out + word }
+                    if q.length() > 0 { out.append(q) } else { out.append(word) }
                 }
             } else {
-                out = out + t.substring(i, i + 1)
+                out.append(t.substring(i, i + 1))
                 i = i + 1
             }
         }
-        ret out
+        ret out.toString()
     }
 
     fun rewriteDecls(): void {

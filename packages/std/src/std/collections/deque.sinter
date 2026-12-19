@@ -73,6 +73,10 @@ pub class Deque<T> : Any {
             grown[i] = self.data[(self.head + i) % self.cap]
             i = i + 1
         }
+        while i < next {
+            grown[i] = sinter_gen_blank()
+            i = i + 1
+        }
         if self.data != null { free(self.data) }
         self.data = grown
         self.cap = next

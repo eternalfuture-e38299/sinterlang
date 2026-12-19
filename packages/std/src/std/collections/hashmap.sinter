@@ -85,24 +85,26 @@ pub class HashMap<K, V> : Any {
         val old_vals: *V = self.vals
         val old_used: *u8 = self.used
         val old_slots: i64 = self.slots
-        self.keys = null
-        self.vals = null
-        self.used = null
-        self.slots = want
-        val nk: *K = sinter_gen_grow(self.keys, want)
+        val emptyK: *K = null
+        val nk: *K = sinter_gen_grow(emptyK, want)
         if (nk == null) { return }
-        self.keys = nk
-        val nv: *V = sinter_gen_grow(self.vals, want, V)
-        if (nv == null) { return }
-        self.vals = nv
-        val nu: *u8 = sinter_gen_grow(self.used, want, u8)
-        if (nu == null) { return }
-        self.used = nu
+        val emptyV: *V = null
+        val nv: *V = sinter_gen_grow(emptyV, want, V)
+        if (nv == null) { free(nk); return }
+        val emptyU: *u8 = null
+        val nu: *u8 = sinter_gen_grow(emptyU, want, u8)
+        if (nu == null) { free(nk); free(nv); return }
         var i: i64 = 0
         while (i < want) {
-            self.used[i] = 0
+            nu[i] = 0
+            nk[i] = sinter_gen_blank(K)
+            nv[i] = sinter_gen_blank(V)
             i = i + 1
         }
+        self.keys = nk
+        self.vals = nv
+        self.used = nu
+        self.slots = want
         self.cnt = 0
         var j: i64 = 0
         while (j < old_slots) {
@@ -111,9 +113,9 @@ pub class HashMap<K, V> : Any {
             }
             j = j + 1
         }
-        free(old_keys)
-        free(old_vals)
-        free(old_used)
+        if old_keys != null { free(old_keys) }
+        if old_vals != null { free(old_vals) }
+        if old_used != null { free(old_used) }
     }
 
     /// Find the slot for a key; returns packed(slot, hit flag)
@@ -136,6 +138,7 @@ pub class HashMap<K, V> : Any {
         val hit: i64 = self.probe(key)
         val at: i64 = sinter_gen_slot(hit)
         if (sinter_gen_hit(hit) == 1) {
+            sinter_gen_drop(self.vals[at], V)
             self.vals[at] = sinter_gen_clone(value, V)
             return
         }
@@ -151,7 +154,9 @@ pub class HashMap<K, V> : Any {
         val hit: i64 = self.probe(key)
         val at: i64 = sinter_gen_slot(hit)
         if (sinter_gen_hit(hit) == 1) {
+            sinter_gen_drop(self.vals[at], V)
             self.vals[at] = value
+            sinter_gen_drop(key, K)
             return
         }
         self.used[at] = 1

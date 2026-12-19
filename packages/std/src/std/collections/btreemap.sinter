@@ -94,6 +94,23 @@ pub class BTreeMap<K, V> : Any {
         val emptyB: *u8 = null
         val nl: *u8 = sinter_gen_grow(emptyB, nextCap)
         if nl == null { free(nk); free(nv); free(nc); free(nn); ret }
+        var zi: i64 = 0
+        while zi < nextCap * BT_KEY_STRIDE {
+            nk[zi] = sinter_gen_blank(K)
+            nv[zi] = sinter_gen_blank(V)
+            zi = zi + 1
+        }
+        zi = 0
+        while zi < nextCap * BT_CHILD_STRIDE {
+            nc[zi] = 0
+            zi = zi + 1
+        }
+        zi = 0
+        while zi < nextCap {
+            nn[zi] = 0
+            nl[zi] = 0
+            zi = zi + 1
+        }
 
         var i: i64 = 0
         while i < self.nodeCount * BT_KEY_STRIDE {
@@ -247,8 +264,8 @@ pub class BTreeMap<K, V> : Any {
             self.child[cbase + j] = self.child[cbase + j - 1]
             j = j - 1
         }
-        self.keys[base + pos] = self.upKey
-        self.vals[base + pos] = self.upVal
+        self.keys[base + pos] = sinter_gen_clone(self.upKey, K)
+        self.vals[base + pos] = sinter_gen_clone(self.upVal, V)
         self.child[cbase + pos + 1] = self.upRight
         self.upKey = sinter_gen_blank(K)
         self.upVal = sinter_gen_blank(V)
@@ -284,6 +301,8 @@ pub class BTreeMap<K, V> : Any {
         }
         self.nkeys[right] = total - mid - 1
         self.nkeys[node] = mid
+        sinter_gen_drop(self.keys[base + mid], K)
+        sinter_gen_drop(self.vals[base + mid], V)
         self.keys[base + mid] = sinter_gen_blank(K)
         self.vals[base + mid] = sinter_gen_blank(V)
 
@@ -326,8 +345,8 @@ pub class BTreeMap<K, V> : Any {
             self.vals[j] = sinter_gen_blank(V)
             j = j + 1
         }
-        self.keys[0] = self.upKey
-        self.vals[0] = self.upVal
+        self.keys[0] = sinter_gen_clone(self.upKey, K)
+        self.vals[0] = sinter_gen_clone(self.upVal, V)
         self.nkeys[0] = 1
         self.child[0] = oldRoot
         self.child[1] = self.upRight
@@ -386,12 +405,12 @@ pub class BTreeMap<K, V> : Any {
 
     pub fun getOr(key: K, fallback: V): V {
         val f = self.allocFound()
-        if f == null { ret fallback }
+        if f == null { ret sinter_gen_clone(fallback, V) }
         val v = self.findValue(0, key, f)
         val had = f[0]
         self.freeFound(f)
         if had != 0 { ret v }
-        ret fallback
+        ret sinter_gen_clone(fallback, V)
     }
 
     pub fun get(key: K): V => self.getOr(key, sinter_gen_blank(V))
@@ -523,7 +542,8 @@ pub class BTreeMap<K, V> : Any {
         val ks = self.keys()
         var i: i64 = 0
         while i < ks.size() {
-            if sinter_gen_cmp(ks.get(i), key) >= 0 { ret ks.get(i) }
+            val cur: K = ks.get(i)
+            if sinter_gen_cmp(cur, key) >= 0 { ret cur }
             i = i + 1
         }
         ret sinter_gen_blank(K)
@@ -532,15 +552,18 @@ pub class BTreeMap<K, V> : Any {
     pub override fun toString(): str {
         val sb: *u8 = sinter_gen_sb_new()
         sinter_gen_sb_mark(sb, 2)
-        val ks = self.keys()
-        val vs = self.values()
+        val ks = List<K>()
+        val vs = List<V>()
+        self.collect(0, ks, vs)
         var i: i64 = 0
         while i < ks.size() {
             if i > 0 { sinter_gen_sb_mark(sb, 4) }
-            val kt: str = sinter_gen_text(ks.get(i))
+            val k: K = ks.get(i)
+            val kt: str = sinter_gen_text(k)
             sinter_gen_sb_append_text(sb, kt)
             sinter_gen_sb_mark(sb, 5)
-            val vt: str = sinter_gen_text(vs.get(i))
+            val v: V = vs.get(i)
+            val vt: str = sinter_gen_text(v)
             sinter_gen_sb_append_text(sb, vt)
             i = i + 1
         }

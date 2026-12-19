@@ -103,6 +103,8 @@ pub class SkipList<K, V> : Any {
         }
         i = self.nodes
         while i < nextCap {
+            nk[i] = sinter_gen_blank(K)
+            nv[i] = sinter_gen_blank(V)
             var j: i64 = 0
             while j < self.stride() {
                 nn[i * self.stride() + j] = -1

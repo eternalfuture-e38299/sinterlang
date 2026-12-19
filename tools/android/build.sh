@@ -187,6 +187,9 @@ check_needed() {
     for n in $needed; do
         case "$n" in
             libc.so|libm.so|libdl.so|liblog.so|libandroid.so) ;;
+            # Public NDK system libraries: every Android device has them, and
+            # an OpenGL ES renderer cannot link without them.
+            libEGL.so|libGLESv3.so|libGLESv2.so) ;;
             *) echo "error: unexpected shared library $n in $elf" >&2; return 1 ;;
         esac
     done

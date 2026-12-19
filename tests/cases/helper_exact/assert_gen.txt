@@ -1,0 +1,11 @@
+==0|foo__to_str
+==0|only_name__to_str
+>=1|bar__to_str
+>=1|foo_toString
+>=1|foo__type_name
+>=1|only_name__type_name
+==0|foo__equals
+>=1|rec__equals
+>=1|rec__hash
+>=1|rec__compare
+==0|color__to_str

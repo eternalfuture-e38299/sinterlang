@@ -223,6 +223,11 @@ pub class Ast {
     /// `name|arg0|arg1|...`.  Empty when the node has no annotation.
     var anns: List<str>
     var suppress_anns: i64
+    /// Lazy flat child index: `child_start[parent]` is the slice start in
+    /// `child_flat`, `child_len[parent]` its length (-1 means not built yet).
+    var child_flat: List<i64>
+    var child_start: List<i64>
+    var child_len: List<i64>
 
     Ast() {
         self.kinds = List<i64>()
@@ -241,6 +246,9 @@ pub class Ast {
         self.aliases = List<str>()
         self.anns = List<str>()
         self.suppress_anns = 0
+        self.child_flat = List<i64>()
+        self.child_start = List<i64>()
+        self.child_len = List<i64>()
     }
 
     pub fun add(kind: NodeKind, text: str, line: i64, col: i64): i64 {
@@ -261,6 +269,8 @@ pub class Ast {
         self.exts.addRaw("")
         self.aliases.addRaw("")
         self.anns.addRaw("")
+        self.child_start.add(-1)
+        self.child_len.add(0)
         ret n
     }
 
@@ -275,20 +285,39 @@ pub class Ast {
         }
         self.lastchild.set(parent, child)
         self.counts.set(parent, n + 1)
+        self.child_start.set(parent, -1)
+        self.child_len.set(parent, 0)
     }
 
     pub fun child(parent: i64, i: i64): i64 {
-        var at = self.firstchild.get(parent)
-        var k: i64 = 0
-        while k < i {
-            at = self.nextsibling.get(at)
-            k = k + 1
+        if parent < 0 { ret -1 }
+        var start = self.child_start.get(parent)
+        if start < 0 {
+            start = self.child_flat.size()
+            var at = self.firstchild.get(parent)
+            var n: i64 = 0
+            while at >= 0 {
+                self.child_flat.add(at)
+                n = n + 1
+                at = self.nextsibling.get(at)
+            }
+            self.child_start.set(parent, start)
+            self.child_len.set(parent, n)
         }
-        ret at
+        if i < 0 || i >= self.child_len.get(parent) { ret -1 }
+        ret self.child_flat.get(start + i)
     }
 
     pub fun setModule(m: str): void => self.curmod = cloneText(m)
-    pub fun moduleOf(node: i64): str => self.mods.get(node)
+    pub fun moduleOf(node: i64): str {
+        if node < 0 || node >= self.mods.size() { ret "" }
+        if self.mods.equalsAt(node, "") { ret "" }
+        ret self.mods.get(node)
+    }
+    pub fun textIs(node: i64, s: str): bool => self.texts.equalsAt(node, s)
+    pub fun auxIsEmpty(node: i64): bool => self.aux.equalsAt(node, "")
+    pub fun extIsEmpty(node: i64): bool => self.exts.equalsAt(node, "")
+    pub fun aliasIsEmpty(node: i64): bool => self.aliases.equalsAt(node, "")
 
     /// Fill empty module tags (e.g. the entry file's declarations) with `m`.
     pub fun fillModule(node: i64, m: str): void {
@@ -300,9 +329,15 @@ pub class Ast {
         }
     }
     pub fun setExt(node: i64, r: str): void => self.exts.set(node, r)
-    pub fun extOf(node: i64): str => self.exts.get(node)
+    pub fun extOf(node: i64): str {
+        if self.exts.equalsAt(node, "") { ret "" }
+        ret self.exts.get(node)
+    }
     pub fun setAlias(node: i64, r: str): void => self.aliases.set(node, r)
-    pub fun aliasOf(node: i64): str => self.aliases.get(node)
+    pub fun aliasOf(node: i64): str {
+        if self.aliases.equalsAt(node, "") { ret "" }
+        ret self.aliases.get(node)
+    }
     /// Append an annotation record (`name|arg|...`) to a node.
     pub fun addAnnotation(node: i64, rec: str): void {
         if node < 0 || node >= self.anns.size() { ret }
@@ -312,6 +347,7 @@ pub class Ast {
     }
     pub fun annotationText(node: i64): str {
         if node < 0 || node >= self.anns.size() { ret "" }
+        if self.anns.equalsAt(node, "") { ret "" }
         ret self.anns.get(node)
     }
     pub fun setAnnotationText(node: i64, rec: str): void {
@@ -381,6 +417,8 @@ pub class Ast {
             self.lastchild.set(parent, order.get(order.size() - 1))
         }
         self.counts.set(parent, order.size())
+        self.child_start.set(parent, -1)
+        self.child_len.set(parent, 0)
     }
     pub fun childList(parent: i64): List<i64> {
         val out = List<i64>()
@@ -411,7 +449,10 @@ pub class Ast {
     pub fun kind(node: i64): NodeKind => self.kinds.get(node) as NodeKind
     pub fun text(node: i64): str => self.texts.get(node)
     pub fun setName(node: i64, v: str): void => self.texts.set(node, v)
-    pub fun auxText(node: i64): str => self.aux.get(node)
+    pub fun auxText(node: i64): str {
+        if self.aux.equalsAt(node, "") { ret "" }
+        ret self.aux.get(node)
+    }
     pub fun flag(node: i64): i64 => self.flags.get(node)
     pub fun setFlags(node: i64, v: i64): void => self.flags.set(node, v)
     pub fun line(node: i64): i64 => self.lines.get(node)

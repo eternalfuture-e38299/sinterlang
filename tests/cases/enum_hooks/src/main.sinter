@@ -1,0 +1,34 @@
+module enum_hooks
+import std
+var dead: i64 = 0
+enum E(val v: i64, val s: str) {
+    A(1, "a"), B(2, "b")
+    @copy fun copy(): E {
+        dead = dead + 1
+        ret E(self.v + 10, self.s + "c")
+    }
+    @move fun move(): E {
+        dead = dead + 100
+        ret E(self.v + 20, self.s + "m")
+    }
+    @copy_assign fun assignFrom(o: E): void {
+        dead = dead + 1000
+        self.v = o.v
+        self.s = o.s
+    }
+    ~E() { dead = dead + 10000 }
+}
+fun main(): void {
+    var a = E.A
+    {
+        var b = a
+        println("${a.v},${a.s} | ${b.v},${b.s} | ${dead}")
+        var c = copy(a)
+        println("${c.v},${c.s} | ${dead}")
+        var d = move(a)
+        println("${d.v},${d.s} | ${a.v},${a.s} | ${dead}")
+        b = c
+        println("${b.v},${b.s} | ${dead}")
+    }
+    println("end=${dead}")
+}

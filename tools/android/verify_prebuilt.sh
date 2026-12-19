@@ -124,7 +124,7 @@ entry = "src/main.sinter"
 features = ["full"]
 
 [dependencies]
-std = { version = "1.8.0", source = "path:$STD_DIR" }
+std = { version = "1.9.0", source = "path:$STD_DIR" }
 EOF
     cat > "$PROJECT/src/main.sinter" <<'EOF'
 module android_prebuilt_smoke
@@ -191,6 +191,7 @@ for abi in $ABIS; do
     for n in $needed; do
         case "$n" in
             libc.so|libm.so|libdl.so|liblog.so|libandroid.so) ;;
+            libEGL.so|libGLESv3.so|libGLESv2.so) ;;
             *) bad_needed="$bad_needed $n" ;;
         esac
     done
@@ -221,7 +222,7 @@ for abi in $ABIS; do
         fail=1
         continue
     fi
-    if ! grep -q -- '-Wl,-Bstatic' "$link_log" || ! grep -q -- '-lmbedtls' "$link_log" || ! grep -q -- '-llz4' "$link_log"; then
+    if ! grep -q -- '-Wl,-Bstatic' "$link_log" || ! grep -q -- '-lmbedtls' "$link_log"; then
         echo "SINTER_ANDROID_VERIFY abi=$abi status=fail stage=print-link-audit log=$link_log" >&2
         fail=1
         continue

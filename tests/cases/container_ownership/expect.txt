@@ -1,0 +1,12 @@
+2 b1 a1 c1
+1 a1 c1
+2 y1 x1 z1
+f1 q1
+12 n0 n11
+20 v7
+21 rv1
+seven seven 19
+20 2
+8 s5
+u1
+2 r1

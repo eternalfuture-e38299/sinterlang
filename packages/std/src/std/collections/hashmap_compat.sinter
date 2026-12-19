@@ -101,6 +101,8 @@ pub class HashMap<K, V> : Any {
         var i: i64 = 0
         while (i < want) {
             self.used[i] = 0
+            self.keys[i] = sinter_gen_blank(K)
+            self.vals[i] = sinter_gen_blank(V)
             i = i + 1
         }
         self.cnt = 0
@@ -136,6 +138,7 @@ pub class HashMap<K, V> : Any {
         val hit: i64 = self.probe(key)
         val at: i64 = sinter_gen_slot(hit)
         if (sinter_gen_hit(hit) == 1) {
+            sinter_gen_drop(self.vals[at], V)
             self.vals[at] = sinter_gen_clone(value, V)
             return
         }

@@ -1,0 +1,87 @@
+module object_overloads
+import std
+
+struct P(val x: i64) {
+    operator fun plus(o: P): P => P(self.x + o.x)
+    operator fun plus(k: i64): P => P(self.x + k)
+    operator fun equals(o: P): bool => self.x == o.x
+    operator fun get(i: i64): i64 => self.x + i
+    operator fun set(i: i64, v: i64): void { }
+    fun f(a: i64): i64 => self.x + a
+    fun f(a: P): i64 => self.x + a.x
+}
+
+ext fun P.bump(): i64 => self.x + 100
+ext fun P.bump(k: i64): i64 => self.x + k
+
+class V(val x: i64) {
+    operator fun plus(o: V): V => V(self.x + o.x)
+    operator fun plus(k: i64): V => V(self.x + k)
+    operator fun times(k: i64): V => V(self.x * k)
+    operator fun unaryMinus(): V => V(0 - self.x)
+    fun f(): str => "zero"
+    fun f(a: i64): str => "one " + fromInt(a)
+    fun f(a: i64, b: i64): str => "two " + fromInt(a + b)
+    static fun make(): V => V(1)
+    static fun make(n: i64): V => V(n)
+}
+
+enum E(val v: i64) {
+    A(1),
+    B(2);
+    fun label(): str => "E" + fromInt(self.v)
+    fun label(p: str): str => p + fromInt(self.v)
+    operator fun plus(o: E): E => E(self.v + o.v)
+}
+
+class Over {
+    var x: i64 = 0
+    var y: i64 = 0
+    Over(a: i64) { self.x = a }
+    Over(a: i64, b: i64) { self.x = a; self.y = b }
+    Over() { self.x = 7; self.y = 8 }
+    fun text(): str => fromInt(self.x) + "," + fromInt(self.y)
+}
+
+fun show(p: P): str => "P" + fromInt(p.x)
+fun show(v: V): str => "V" + fromInt(v.x)
+fun show(e: E): str => "E" + fromInt(e.v)
+fun show(n: i64): str => "N" + fromInt(n)
+
+fun main(): void {
+    val a = P(1)
+    val b = P(2)
+    println((a + b).x)
+    println((a + 5).x)
+    println(a == P(1))
+    println(a.f(3))
+    println(a.f(b))
+    println(a[4])
+    println(a.bump())
+    println(a.bump(8))
+    val u = V(2)
+    val w = V(3)
+    println((u + w).x)
+    println((u + 7).x)
+    println((u * 4).x)
+    println((-u).x)
+    println(u.f())
+    println(u.f(9))
+    println(u.f(2, 3))
+    println(V.make().x)
+    println(V.make(6).x)
+    val o1 = Over(1)
+    val o2 = Over(2, 3)
+    val o3 = Over()
+    println(o1.text())
+    println(o2.text())
+    println(o3.text())
+    val e1 = E.A
+    val e2 = E.B
+    println((e1 + e2).v)
+    println(e1.label())
+    println(e2.label("x"))
+    println(show(a) + show(u) + show(e1) + show(5))
+    val ec = copy(e1)
+    println(ec.v)
+}

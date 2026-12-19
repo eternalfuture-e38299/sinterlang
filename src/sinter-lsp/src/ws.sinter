@@ -276,6 +276,8 @@ pub class Sym {
     var kind: i64
     var module: str
     var owner: str
+    var ext: bool
+    var extType: str
     var sig: str
     var typeText: str
     var retType: str
@@ -305,6 +307,8 @@ pub class Sym {
         self.kind = 0
         self.module = ""
         self.owner = ""
+        self.ext = false
+        self.extType = ""
         self.sig = ""
         self.typeText = ""
         self.retType = ""
@@ -435,11 +439,11 @@ pub class Workspace {
         var next = self.docs.size()
         var i: i64 = 0
         while i < other.docs.size() {
-            val d = other.docs.get(i)
+            val d = other.docs.data[i]
             if self.docByUri.containsKey(d.uri) {
                 remap.put(i, -1)
             } else {
-                self.docs.add(d)
+                self.docs.addRaw(d)
                 self.docByUri.put(d.uri, next)
                 self.fileCount = self.fileCount + 1
                 remap.put(i, next)
@@ -449,27 +453,27 @@ pub class Workspace {
         }
         i = 0
         while i < other.syms.size() {
-            val s = other.syms.get(i)
+            val s = other.syms.data[i]
             val target = remap.getOr(s.docIndex, -1)
             if target >= 0 {
                 s.docIndex = target
                 symRemap.put(i, self.syms.size())
-                self.syms.add(s)
+                self.syms.addRaw(s)
+                other.syms.data[i] = null
             }
             i = i + 1
         }
-        // Docs are shared with the worker workspace; their sym lists must
-        // point at the adopted indices, not the worker-local ones.
         i = 0
         while i < other.docs.size() {
             if remap.getOr(i, -1) >= 0 {
-                val d = other.docs.get(i)
+                val d = other.docs.data[i]
                 var j: i64 = 0
                 while j < d.syms.size() {
-                    val mapped = symRemap.getOr(d.syms.get(j), -1)
+                    val mapped = symRemap.getOr(d.syms.data[j], -1)
                     if mapped >= 0 { d.syms.set(j, mapped) }
                     j = j + 1
                 }
+                other.docs.data[i] = null
             }
             i = i + 1
         }
@@ -605,7 +609,7 @@ pub class Workspace {
         val mtime = std.file.modifiedAt(p)
         if self.docByUri.containsKey(uri) {
             val idx = self.docByUri.get(uri)
-            val old = self.docs.get(idx)
+            val old = self.docs.data[idx]
             // 打开中的缓冲区以编辑器内容为准；磁盘未变则完全跳过解析。
             if old.open || (old.size == size && old.mtime == mtime) { ret idx }
             val oldModule = old.module
@@ -630,7 +634,7 @@ pub class Workspace {
         d.open = false
         d.lineStarts = self.computeLineStarts(d.text)
         val idx = self.docs.size()
-        self.docs.add(d)
+        self.docs.addRaw(d)
         self.docByUri.put(uri, idx)
         self.fileCount = self.fileCount + 1
         self.parseDoc(idx)
@@ -648,7 +652,7 @@ pub class Workspace {
     pub fun docAt(uri: str): Doc {
         val i = self.docIndex(uri)
         if i < 0 { ret Doc() }
-        ret self.docs.get(i)
+        ret self.docs.data[i]
     }
 
     @no_raii
@@ -665,23 +669,23 @@ pub class Workspace {
             d.open = true
             d.lineStarts = self.computeLineStarts(text)
             idx = self.docs.size()
-            self.docs.add(d)
+            self.docs.addRaw(d)
             self.docByUri.put(uri, idx)
             self.fileCount = self.fileCount + 1
         } else {
-            val d = self.docs.get(idx)
+            val d = self.docs.data[idx]
             d.text = text
             d.version = version
             d.open = true
             d.deleted = false
             d.lineStarts = self.computeLineStarts(text)
         }
-        val oldModule = self.docs.get(idx).module
+        val oldModule = self.docs.data[idx].module
         self.parseDoc(idx)
         self.indexDoc(idx)
         // 每次按键都全量 rebuildMaps 是 O(全工程符号数)。模块没变时只把
         // 当前文件的新符号挂到链头；旧符号已 alive=false，查询会跳过。
-        if oldModule != self.docs.get(idx).module { self.rebuildMaps() }
+        if oldModule != self.docs.data[idx].module { self.rebuildMaps() }
         else { self.updateMapsForDoc(idx) }
         ret idx
     }
@@ -695,7 +699,7 @@ pub class Workspace {
     pub fun closeDoc(uri: str): void {
         val idx = self.docIndex(uri)
         if idx < 0 { ret }
-        val d = self.docs.get(idx)
+        val d = self.docs.data[idx]
         d.open = false
     }
 
@@ -703,13 +707,13 @@ pub class Workspace {
     pub fun deleteDoc(uri: str): void {
         val idx = self.docIndex(uri)
         if idx < 0 { ret }
-        val d = self.docs.get(idx)
+        val d = self.docs.data[idx]
         d.deleted = true
         d.text = ""
         d.parsed = false
         var i: i64 = 0
         while i < d.syms.size() {
-            self.syms.get(d.syms.get(i)).alive = false
+            self.syms.data[d.syms.data[i]].alive = false
             i = i + 1
         }
         d.syms = List<i64>()
@@ -720,7 +724,7 @@ pub class Workspace {
     pub fun reindexAll(): void {
         var i: i64 = 0
         while i < self.docs.size() {
-            if !self.docs.get(i).deleted {
+            if !self.docs.data[i].deleted {
                 self.parseDoc(i)
                 self.indexDoc(i)
             }
@@ -732,7 +736,7 @@ pub class Workspace {
     @no_raii
     pub fun parseDoc(idx: i64): void {
         if idx < 0 || idx >= self.docs.size() { ret }
-        val d = self.docs.get(idx)
+        val d = self.docs.data[idx]
         val toks = Tokens()
         val diags = Diagnostics()
         Lexer(d.text).tokenize(toks, diags)
@@ -894,7 +898,9 @@ pub class Workspace {
         }
         if k == NodeKind.Enum { ret "enum " + name }
         val sb = StringBuilder()
-        sb.append("fun " + name + "(")
+        val extRecv = k == NodeKind.Fun ? d.ast.extOf(n) : ""
+        if extRecv.length() > 0 { sb.append("ext fun " + extRecv + "." + name + "(") }
+        else { sb.append("fun " + name + "(") }
         var first = true
         var i: i64 = 0
         while i < d.ast.size(n) {
@@ -937,6 +943,8 @@ pub class Workspace {
         s.docIndex = idx
         s.docText = self.docComment(d, s.line)
         if d.ast.kind(node) == NodeKind.Fun {
+            val extRecv = d.ast.extOf(node)
+            if extRecv.length() > 0 { s.ext = true; s.extType = cloneText(extRecv) }
             val retTypeText = d.ast.auxText(node)
             s.retType = cloneText(retTypeText)
             s.sig = self.signatureOf(d, node)
@@ -962,7 +970,7 @@ pub class Workspace {
             else { s.sig = name }
         }
         val si = self.syms.size()
-        self.syms.add(s)
+        self.syms.addRaw(s)
         d.syms.add(si)
         ret si
     }
@@ -1003,12 +1011,12 @@ pub class Workspace {
     @no_raii
     pub fun indexDoc(idx: i64): void {
         if idx < 0 || idx >= self.docs.size() { ret }
-        val d = self.docs.get(idx)
+        val d = self.docs.data[idx]
         // retire only this doc's symbols: scanning all symbols here makes a full
         // workspace scan O(files * symbols). d.syms already has the exact list.
         var i: i64 = 0
         while i < d.syms.size() {
-            self.syms.get(d.syms.get(i)).alive = false
+            self.syms.data[d.syms.data[i]].alive = false
             i = i + 1
         }
         d.syms = List<i64>()
@@ -1056,11 +1064,11 @@ pub class Workspace {
     @no_raii
     pub fun updateMapsForDoc(idx: i64): void {
         if idx < 0 || idx >= self.docs.size() { ret }
-        val d = self.docs.get(idx)
+        val d = self.docs.data[idx]
         var i: i64 = 0
         while i < d.syms.size() {
-            val si = d.syms.get(i)
-            val s = self.syms.get(si)
+            val si = d.syms.data[i]
+            val s = self.syms.data[si]
             if s.alive {
                 if self.headName.containsKey(s.name) { s.nextName = self.headName.get(s.name) }
                 else { s.nextName = -1 }
@@ -1094,7 +1102,7 @@ pub class Workspace {
         self.moduleDoc = HashMap<str, i64>()
         var i: i64 = 0
         while i < self.syms.size() {
-            val s = self.syms.get(i)
+            val s = self.syms.data[i]
             if s.alive {
                 if self.headName.containsKey(s.name) {
                     s.nextName = self.headName.get(s.name)
@@ -1125,7 +1133,7 @@ pub class Workspace {
     @no_raii
     pub fun sym(i: i64): Sym {
         if i < 0 || i >= self.syms.size() { ret Sym() }
-        ret self.syms.get(i)
+        ret self.syms.data[i]
     }
 
     @no_raii
@@ -1133,7 +1141,7 @@ pub class Workspace {
         if !self.headName.containsKey(name) { ret -1 }
         var i = self.headName.get(name)
         while i >= 0 {
-            val s = self.sym(i)
+            val s = self.syms.data[i]
             if s.alive { ret i }
             i = s.nextName
         }
@@ -1146,7 +1154,7 @@ pub class Workspace {
         if !self.headQual.containsKey(q) { ret -1 }
         var i = self.headQual.get(q)
         while i >= 0 {
-            val s = self.sym(i)
+            val s = self.syms.data[i]
             if s.alive { ret i }
             i = s.nextQual
         }
@@ -1159,8 +1167,8 @@ pub class Workspace {
         if !self.headMember.containsKey(owner) { ret -1 }
         var i = self.headMember.get(owner)
         while i >= 0 {
-            if self.sym(i).alive { ret i }
-            i = self.sym(i).nextMember
+            if self.syms.data[i].alive { ret i }
+            i = self.syms.data[i].nextMember
         }
         ret -1
     }
@@ -1171,8 +1179,8 @@ pub class Workspace {
         if !self.headModule.containsKey(module) { ret -1 }
         var i = self.headModule.get(module)
         while i >= 0 {
-            if self.sym(i).alive { ret i }
-            i = self.sym(i).nextModule
+            if self.syms.data[i].alive { ret i }
+            i = self.syms.data[i].nextModule
         }
         ret -1
     }
@@ -1186,7 +1194,7 @@ pub class Workspace {
         val seen = HashMap<str, i64>()
         var i: i64 = 0
         while i < self.docs.size() {
-            val d = self.docs.get(i)
+            val d = self.docs.data[i]
             if !d.deleted && d.module.length() > 0 && !seen.containsKey(d.module) {
                 seen.put(d.module, 1)
                 out.add(cloneText(d.module))
@@ -1346,11 +1354,11 @@ pub class Workspace {
         var bestSpan: i64 = 0
         var i: i64 = 0
         while i < d.syms.size() {
-            val s = self.sym(d.syms.get(i))
+            val s = self.syms.data[d.syms.data[i]]
             if s.line <= line0 && s.endLine >= line0 {
                 val span = s.endLine - s.line
                 if best < 0 || span < bestSpan {
-                    best = d.syms.get(i)
+                    best = d.syms.data[i]
                     bestSpan = span
                 }
             }
@@ -1365,8 +1373,8 @@ pub class Workspace {
         if name.length() == 0 { ret -1 }
         var i: i64 = 0
         while i < d.syms.size() {
-            val si = d.syms.get(i)
-            val s = self.sym(si)
+            val si = d.syms.data[i]
+            val s = self.syms.data[si]
             if s.name == name && s.line == line0 { ret si }
             i = i + 1
         }

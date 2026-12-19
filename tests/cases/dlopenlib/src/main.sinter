@@ -1,0 +1,36 @@
+module dlopenlib
+
+import std
+import mlib
+import broken
+import nolib
+
+fun main(): void {
+    println(fromInt(add(20, 22)))
+    println(fromInt(twice(21)))
+    println(greet("sinter"))
+    val p = make(10)
+    println(fromInt(p.bump()))
+    println(fromInt(p.bump()))
+    val q = Point(7)
+    println(fromInt(q.x))
+    println(fromInt(q.bump()))
+    try {
+        println(fromInt(missing(1)))
+    } catch (e: str) {
+        if e.contains("E_DL_SYMBOL") && e.contains("missing_symbol") {
+            println("E_DL_SYMBOL missing_symbol")
+        } else {
+            println("unexpected: " + e)
+        }
+    }
+    try {
+        println(fromInt(absent()))
+    } catch (e: str) {
+        if e.contains("E_DL_OPEN") && e.contains("does_not_exist") {
+            println("E_DL_OPEN does_not_exist")
+        } else {
+            println("unexpected: " + e)
+        }
+    }
+}

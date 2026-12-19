@@ -1,0 +1,92 @@
+module user_hooks
+import std
+
+class C {
+    var v: i64 = 0
+    C(x: i64) { self.v = x }
+    @copy C(other: C) { println("copyctor"); self.v = other.v + 10 }
+    ~C() { println("delC " + fromInt(self.v)) }
+}
+
+class M {
+    var v: i64 = 0
+    M(x: i64) { self.v = x }
+    @move M(other: M) { println("movector"); self.v = other.v + 100 }
+    ~M() { println("delM " + fromInt(self.v)) }
+}
+
+class A {
+    var v: i64 = 0
+    A(x: i64) { self.v = x }
+    fun copyFrom(other: A): void {
+        println("copyassign " + fromInt(self.v) + " -> " + fromInt(other.v))
+        self.v = other.v
+    }
+    ~A() { println("delA " + fromInt(self.v)) }
+}
+
+class MA {
+    var v: i64 = 0
+    MA(x: i64) { self.v = x }
+    fun moveFrom(other: MA): void {
+        println("moveassign " + fromInt(self.v) + " -> " + fromInt(other.v))
+        self.v = other.v
+    }
+    ~MA() { println("delMA " + fromInt(self.v)) }
+}
+
+class CM {
+    var v: i64 = 0
+    CM(x: i64) { self.v = x }
+    fun copy(): CM { println("copymethod"); ret CM(self.v + 5) }
+    ~CM() { println("delCM " + fromInt(self.v)) }
+}
+
+class MM {
+    var v: i64 = 0
+    MM(x: i64) { self.v = x }
+    fun move(): MM { println("movemethod"); ret MM(self.v + 7) }
+    ~MM() { println("delMM " + fromInt(self.v)) }
+}
+
+class HC {
+    var v: i64 = 0
+    HC(x: i64) { self.v = x }
+    @copy fun dup(): HC { println("duphook"); ret HC(self.v + 3) }
+    ~HC() { println("delHC " + fromInt(self.v)) }
+}
+
+fun main(): void {
+    val ca = C(1)
+    val cb = copy(ca)
+    val cc = ca.copy()
+    println("C " + fromInt(cb.v) + " " + fromInt(cc.v))
+
+    var ma = M(2)
+    val mb = move(ma)
+    println("M " + fromInt(ma.v) + " " + fromInt(mb.v))
+
+    var a1 = A(1)
+    val a2 = A(5)
+    a1 = a2
+    println("A " + fromInt(a1.v))
+
+    var x1 = MA(3)
+    val x2 = MA(9)
+    x1 = move(x2)
+    println("MA " + fromInt(x1.v) + " " + fromInt(x2.v))
+
+    val cm1 = CM(4)
+    val cm2 = copy(cm1)
+    val cm3 = cm1.copy()
+    println("CM " + fromInt(cm2.v) + " " + fromInt(cm3.v))
+
+    val mm1 = MM(6)
+    val mm2 = move(mm1)
+    val mm3 = mm1.move()
+    println("MM " + fromInt(mm2.v) + " " + fromInt(mm3.v))
+
+    val hc1 = HC(8)
+    val hc2 = copy(hc1)
+    println("HC " + fromInt(hc2.v))
+}

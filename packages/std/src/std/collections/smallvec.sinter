@@ -38,10 +38,6 @@ pub class SmallVec<T> : Any {
     }
 
     ~SmallVec() {
-        self.dropAt(0)
-        self.dropAt(1)
-        self.dropAt(2)
-        self.dropAt(3)
         self.used = 0
     }
 

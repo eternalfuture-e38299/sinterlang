@@ -88,3 +88,21 @@ only compiled when imported, and the link audit only runs for Android targets.
 `tools/android/prebuilt` ships static mbedTLS 3.6.7 and LZ4 1.10.0 for
 arm64-v8a, armeabi-v7a, x86_64 and x86, so every Android ABI in the table above
 links without a local third-party build.
+
+## Host verification notes
+
+- **Windows / Wine**: `tests/check_windows.sh` cross-compiles with MinGW and
+  passes the std test under Wine 11.22. Runtime `LoadLibraryA`/`GetProcAddress`
+  dlopen wrappers (including exported module-level globals) are smoke-tested
+  under Wine with a MinGW DLL.
+- **Android real device**: `tools/android/device_smoke/run.sh` passes on an
+  arm64-v8a device (Android 12 / API 31), including JNI/SAF/AAsset,
+  eventfd/timerfd, liblog and CA checks; an API 24 x86_64 emulator also passes.
+- **macOS / QEMU**: Mach-O x86_64/aarch64 cross builds succeed. A local QEMU
+  Sequoia 15.7.7 (24G720) x86_64 image (`/home/eternalfuture/macos-vm/sequoia.qcow2`,
+  OpenCore 0.7 + OVMF) boots to SSH under TCG (`-accel tcg,thread=multi -cpu
+  Skylake-Client,-hle,-rtm`); KVM on this host CPU (Xeon E5-2689 without AVX2)
+  cannot boot macOS 15 and panics with missing dyld cryptex. Inside the guest,
+  cross-built `sinter 1.4.0`, `sinter-lsp 1.4.0` (`--self-test`), and
+  `sinterd 1.4.0` (21 self-tests) all run successfully; x86_64/aarch64 Mach-O
+  cross builds for `sinter`/`sinterd`/`sinter-lsp` pass.

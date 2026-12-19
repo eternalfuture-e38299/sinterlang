@@ -1,0 +1,14 @@
+dtor r1
+caller-defer
+caught1 boom
+catch1 e1
+fin1
+outer e2
+fin2
+outer2 e4
+inCatch caught x
+inCatch fin o
+dtor o
+rc=5
+anoncaught
+done

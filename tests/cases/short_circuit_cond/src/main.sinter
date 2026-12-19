@@ -1,0 +1,42 @@
+module short_circuit_cond
+import std
+
+var g_hits: i64 = 0
+
+class Box(val label: str) {
+    var calls: i64 = 0
+    fun get(): str {
+        self.calls = self.calls + 1
+        ret self.label
+    }
+}
+
+fun flag(v: bool): bool {
+    if v { g_hits = g_hits + 1 }
+    ret v
+}
+
+fun side(): bool {
+    g_hits = g_hits + 10
+    ret true
+}
+
+fun main(): void {
+    val box = Box("x")
+    if (flag(false) && side()) { println("bad1") }
+    println(fromInt(g_hits))
+    if (flag(true) || side()) { println("ok1") }
+    println(fromInt(g_hits))
+    g_hits = 0
+    if (flag(false) && box.get() == "x") { println("bad2") }
+    println(fromInt(box.calls))
+    if (flag(true) && box.get() == "x") { println("ok2") }
+    println(fromInt(box.calls))
+    var i = 0
+    while (flag(false) && box.get() == "x" && i < 2) {
+        i = i + 1
+    }
+    println(fromInt(i) + " " + fromInt(box.calls))
+    if (flag(false) || (box.get() == "x" && side())) { println("ok3") }
+    println(fromInt(box.calls) + " " + fromInt(g_hits))
+}

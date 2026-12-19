@@ -41,16 +41,30 @@ gcc、clang、CMake 或 Zig 完成最终构建。包管理与编译器已融合�
 | 接入现有 C/C++ 工程 | `sinter emit-cmake`，把生成的 C 与 CMake 纳入外部工程 |
 | 交叉编译 | `SINTER_TARGET=x86_64-windows-gnu sinter build -j8`，由 `zig cc -target` 完成最终构建 |
 | 库与复用 | `packages/` 放标准库与独立包；`src/libs/` 放编译器自身库 |
-| 编辑器支持 | `sinter-lsp` 提供 Sinter/C 诊断、符号、hover、跳转、补全；官方 VS Code、Kate 与 CLion 插件只做 LSP 前端；`sinter fmt` 统一格式 |
+| 编辑器支持 | `sinter-lsp` 提供 Sinter/C 诊断、符号、hover、跳转、扩展函数/重载解析、函数与成员 snippet 补全；官方 VS Code、Kate 与 CLion 插件只做 LSP 前端；`sinter fmt` 统一格式 |
 | 严格 C 检查 / CMake 集成 | `sinter ccheck`、`sinter cmake-info`、`sinter cmake-import`、`build --strict` |
 
 优势可以概括为：**源码现代，产物朴素**。类型检查、泛型展开、可见性与资源生命周期尽量在编译期
 解决；运行时只保留字符串、数组、分配和少量 ABI 胶水。
 
-生成物按模块切分：每个模块一个 `sinter_<module>.c/.h`，模块头只包含它直接 `import` 的模块头，
-外加程序级 `sinter_fwd.h`；非 `pub` 的函数与全局量生成为 C `static`。优化交给 C 工具链
-（`-O1` 起 `-ffunction-sections`/`-fdata-sections` + 链接期 `--gc-sections`），前端不做激进的
-编译期死代码消除。
+生成物按模块切分：每个模块一个 `sinter_<module>.c/.h`，模块头只包含它实际引用的跨模块
+`import` 头（标准库 prelude 等保留），外加程序级 `sinter_fwd.h`；非 `pub` 的函数与全局量
+生成为 C `static`。前端做可达性裁剪：私有不可达函数、未使用类型与 `__to_str`/`__equals`/
+`_del` 辅助按需发出，泛型实例与扩展查找走哈希索引；剩余优化仍交给 C 工具链
+（`-O1` 起 `-ffunction-sections`/`-fdata-sections` + 链接期 `--gc-sections`）。
+
+生成 C 保持可读：模块按需发出运行时辅助并带分节注释，控制流展开为普通 `{ }` 与 `else if`
+链，去除条件/返回/表达式语句的多余括号和不可达尾部返回；字符串插值与空串路径减少分配。
+值类型/负载枚举和泛型类支持逐字段深拷贝与清理，局部 `str` 按所有权自动克隆/释放，打印与
+容器 `toString()` 的临时字符串正确释放。编译管线每次只做一次程序级分析并由各模块共享事实，
+字典/索引与惰性 AST 子节点缓存避免重复扫描；暖缓存 `sinter build` 优先系统 CMake（约 25ms）。
+第 75 轮把覆盖赋值统一为 C++ 风格 RAII：字符串成员旧值经 `sinter_string_assign` 释放，值类型
+与拥有资源的类字段在覆盖前按赋值钩子或拷贝构造新值并析构旧值，非拥有引用字段保持裸指针语义，
+原生指针索引交由 std 容器管理并配合新槽位零初始化避免别名 UAF。
+第 76 轮把 text/typeName/equals/hash/compare 辅助按真实类型精确裁剪，并补齐泛型实例、数组字段/
+构造参数/枚举常量初始化、枚举析构与 copy/move/assign 钩子、值类型与容器所有权边界；异常路径
+改用运行时清理栈登记局部析构回调，支持同函数/跨函数展开、finally 在所有返回/重抛路径执行和
+跨模块显式 `std.*` include 精确裁剪。
 
 ### 语言特性一览
 
@@ -65,10 +79,11 @@ Sinter 是具备多种特性的现代语言，当前 C 后端已支持：
 - **函数式能力**：表达式体函数、`=>`、`ret`/`return`、默认参数、命名参数、可变参数、
   重载链接名、扩展函数、lambda 与函数类型参数。
 - **面向对象与抽象**：`class`、`struct`、`data class`、`enum`、`interface`、`annotation class`、
-  构造与析构、`self`/`this`、继承与虚表、`pub`/`priv` 可见性。
+  构造与析构、方法/运算符/构造函数重载、`self`/`this`、继承与虚表、`pub`/`priv` 可见性。
 - **泛型**：泛型函数与泛型类在语义分析前单态化，无装箱与运行时类型擦除开销。
-- **错误处理与资源**：`try`/`catch`/`finally`/`throw`、`~Name()` 析构、`del`、
-  `@no_raii`，并带有基础重复删除与局部指针逃逸检查。
+- **错误处理与资源**：`try`/`catch`/`finally`/`throw`、`~Name()` 析构、`copy`/`move` 显式所有权、
+  `del a, b` 多对象释放、C++ 逆序 RAII、临时右值自动析构、泛型容器深拷贝、用户自定义
+  copy/move 钩子、`@no_raii`，并带有基础重复删除与局部指针逃逸检查。
 - **C 互操作**：`embed C { ... }`、`embed C header { ... }`、`bind C fun ...`、`bind C struct ...`。
 - **容器与算法**：`std.vector`（STL/Rust 风格的连续容器）、`std.algorithm`（map/filter/fold/
   sort/find/any/all 等），以及 ` Option` / `Result` 的 Rust/Kotlin 风格组合子。
@@ -143,6 +158,8 @@ sh tool/build_release.sh
 
 详见 [`docs/SELFHOST_PACKAGES.md`](docs/SELFHOST_PACKAGES.md) 的“全平台发布包”。
 
+动态库是一等公民：`artifact = "shared"` 的包构建共享对象（`lib<name>.so` / `lib<name>.dylib` / `<name>.dll`）并在清单旁发布 `<name>.sinterlib` 声明模块。使用方只需 `import <name>`，编译器默认生成同名 C wrapper，首次调用时通过 `dlopen`/`dlsym`（Windows 为 `LoadLibraryA`/`GetProcAddress`）惰性解析符号，因此产物不添加 `-l<name>`、`BUILD_RPATH` 或 `DT_NEEDED` 绑定；加载失败抛 `E_DL_OPEN`，缺符号抛 `E_DL_SYMBOL`。首部指令支持 `// sinterlib lib=<名字>`、`// sinterlib dlopen=<路径或 soname>` / `path=` / `file=` 指定候选路径，以及 `// sinterlib link` 显式恢复链接期绑定（`target_link_directories` / `target_link_libraries` / `BUILD_RPATH`）。手写 `.sinterlib` 可用同一格式绑定原生库（如 `// sinterlib lib=m` 加载 `libm`）；模块级 `pub var` 全局变量也会导出并通过惰性 `dlsym` 访问器透明代理读写（支持整数/浮点/布尔、`str`/`bytes`、值结构体、类指针等，`@export` 可指定真实符号名）。`std.dl` 仍提供手动 `dlOpen`/`dlSym` 接口。
+
 ### 自举状态
 
 | 组件 | 状态 |
@@ -153,13 +170,14 @@ sh tool/build_release.sh
 | `src/libs/cfront` | C99 词法/解析、严格符号检查 (`csem`) 与 CMakeLists 读取 (`cmak`) |
 | `src/libs/sfmt` / `sver` | Sinter 源码格式化 / 构建期版本 |
 | `sinter` | 自举前端：`build` / `emit-c` / `emit-cmake` / `fmt` / `ccheck` / `cmake-info` / `cmake-import` / `tree` / `install` / `add` / `remove` / `info` / `clean` |
-| `sinter-lsp` | Sinter/C 诊断、文档与工作区符号、hover、定义、引用、补全、跨项目分析 |
+| `sinter-lsp` | Sinter/C/C++ 诊断、clangd 风格 C/C++（含 namespace/class/enum class/继承/访问控制）索引/成员与 include 补全/签名帮助/未使用符号代码动作/inlay hints、文档与工作区符号、hover、定义/声明、引用、扩展函数与重载签名帮助、函数/成员补全、跨项目分析 |
 | `sinterd` | JSON-line Unix socket 守护进程，`--self-test` 21 项通过 |
 
 ### 文档
 
 | 文档 | 内容 |
 | --- | --- |
+| [`docs/AI_SKILL.md`](docs/AI_SKILL.md) | 面向 AI 的 Sinter 速成 skill：心智模型、语法速查、所有权/RAII、std、构建与验证清单 |
 | [`docs/LANGUAGE.md`](docs/LANGUAGE.md) | 语言特性、语法边界与可运行示例 |
 | [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md) | 条件编译、注解、`defer`、`match`、f-string 等语法扩展 |
 | [`docs/SELFHOST.md`](docs/SELFHOST.md) | 自编译固定点、编译器分层与工具服务 |
@@ -221,7 +239,7 @@ deployment and interoperability stay in C.
 | Existing C/C++ project | `sinter emit-cmake` and vendor the generated C/CMake |
 | Cross build | `SINTER_TARGET=x86_64-windows-gnu sinter build -j8` via `zig cc -target` |
 | Libraries and reuse | `packages/` for std and standalone packages; `src/libs/` for compiler libraries |
-| Editor support | `sinter-lsp` for Sinter/C diagnostics, symbols, hover, navigation and completion; official VS Code, Kate and CLion plugins are LSP-only frontends; `sinter fmt` for formatting |
+| Editor support | `sinter-lsp` for Sinter/C diagnostics, symbols, hover, navigation, extension/overload resolution and function/member snippet completion; official VS Code, Kate and CLion plugins are LSP-only frontends; `sinter fmt` for formatting |
 | Strict C checks / CMake integration | `sinter ccheck`, `sinter cmake-info`, `sinter cmake-import`, `build --strict` |
 
 In short: **modern at the source layer, plain at the artifact layer**. Type checking, generic
@@ -229,10 +247,35 @@ expansion, visibility and resource lifetimes are resolved at compile time; the r
 strings, arrays, allocation and a small ABI shim.
 
 Output is split per module: one `sinter_<module>.c/.h` per module, where a module header includes
-only the headers of modules it directly imports plus the program-wide `sinter_fwd.h`; non-`pub`
-functions and globals become C `static`. Optimization is delegated to the C toolchain
-(`-ffunction-sections`/`-fdata-sections` from `-O1` plus link-time `--gc-sections`) instead of
-aggressive front-end dead code elimination.
+only referenced cross-module imports (the standard prelude is kept) plus the program-wide
+`sinter_fwd.h`; non-`pub` functions and globals become C `static`. Front-end reachability pruning
+omits unreachable private functions, unused types and unused `__to_str`/`__equals`/`_del` helpers,
+with hash indexes for generic instantiation and extension lookup; remaining optimization is
+delegated to the C toolchain (`-ffunction-sections`/`-fdata-sections` from `-O1` plus link-time
+`--gc-sections`).
+
+Generated C stays readable: modules emit only the runtime helpers they actually use with section
+banners, control flow lowers to ordinary `{ }` and `else if` chains, redundant boundary
+parentheses and unreachable trailing returns are removed, and string interpolation/empty-string
+paths allocate less. Value types/payload enums and generic classes support field-wise deep copy
+and cleanup; local `str` values clone/free by ownership, and temporary strings from printing and
+container `toString()` are released. The compiler pipeline computes program-wide analysis once
+and shares facts across modules, using hash indexes and a lazy flat AST child cache to avoid
+repeated scans; warm `build` reuses system CMake and completes in ~25 ms.
+Round 74 adds per-type text/equality helper tracking and missing cross-module prototypes,
+element-wise fixed-array deep copy/cleanup, `static inline` runtime helpers, manual decimal
+integer printing and bounds-safe format buffers.
+Round 75 unifies overwrite assignment with C++-style RAII: string members release old storage via
+`sinter_string_assign`, value types and owning class fields construct the new value through
+assignment hooks/copy construction and destroy the old one, non-owning reference fields keep raw
+pointer semantics, and raw pointer indexes remain container-managed with zero-initialized slots
+to avoid alias UAFs.
+Round 76 prunes text/typeName/equals/hash/compare helpers per exact type usage, completes generic
+instance discovery, array constructor/default/enum payload initialization, enum destructors and
+copy/move/assign hooks, and value/container ownership boundaries; exception paths register local
+destructors on a runtime cleanup stack for same-function and cross-function unwinding with finally
+on every return/rethrow path, and explicit `std.*` includes are pruned to actually referenced
+modules.
 
 ### Language highlights
 
@@ -247,11 +290,14 @@ Sinter is a modern language with a broad feature set. The current C backend supp
 - **Functional style**: expression-bodied functions, `=>`, `ret`/`return`, default/named/variadic
   parameters, overload link names, extension functions, lambdas and function-typed parameters.
 - **Object-oriented and abstract types**: `class`, `struct`, `data class`, `enum`, `interface`,
-  `annotation class`, constructors/destructors, `self`/`this`, inheritance and vtables, `pub`/`priv`.
+  `annotation class`, constructors/destructors, method/operator/constructor overloading,
+  `self`/`this`, inheritance and vtables, `pub`/`priv`.
 - **Generics**: generic functions and classes are monomorphized before semantic analysis, with no
   boxing or runtime type-erasure cost.
-- **Errors and resources**: `try`/`catch`/`finally`/`throw`, `~Name()` destructors, `del`,
-  `@no_raii`, plus basic double-delete and local-pointer-escape checks.
+- **Errors and resources**: `try`/`catch`/`finally`/`throw`, `~Name()` destructors, explicit
+  `copy`/`move` ownership, `del a, b` multi-object release, reverse-order C++ RAII, temporary
+  rvalue destruction, deep-copied generic containers, user copy/move hooks, `@no_raii`, plus
+  basic double-delete and local-pointer-escape checks.
 - **C interop**: `embed C { ... }`, `embed C header { ... }`, `bind C fun ...`, `bind C struct ...`.
 - **Containers and algorithms**: `std.vector` (STL/Rust-style contiguous container),
   `std.algorithm` (map/filter/fold/sort/find/any/all), plus Rust/Kotlin-style
@@ -333,13 +379,14 @@ See the “Release bundles for all platforms” section in
 | `src/libs/cfront` | C99 lexer/parser, strict symbol checks (`csem`) and CMakeLists reader (`cmak`) |
 | `src/libs/sfmt` / `sver` | Sinter source formatter / build-time version |
 | `sinter` | self-hosted frontend: `build` / `emit-c` / `emit-cmake` / `fmt` / `ccheck` / `cmake-info` / `cmake-import` / `tree` / `install` / `add` / `remove` / `info` / `clean` |
-| `sinter-lsp` | Sinter/C diagnostics, document/workspace symbols, hover, definition, references, completion, cross-project analysis |
+| `sinter-lsp` | Sinter/C/C++ diagnostics, clangd-style C/C++ (namespace/class/enum class/inheritance/access) index, member and include completion, signature help, unused-symbol code actions and inlay hints, document/workspace symbols, hover, definition/declaration, references, extension/overload signature help, function/member completion and cross-project analysis |
 | `sinterd` | JSON-line Unix-socket daemon; `--self-test` passes 21 checks |
 
 ### Documentation
 
 | Document | Contents |
 | --- | --- |
+| [`docs/AI_SKILL.md`](docs/AI_SKILL.md) | AI-oriented Sinter quick-start skill: mental model, syntax cheat sheet, ownership/RAII, std, CLI and validation checklist |
 | [`docs/LANGUAGE.md`](docs/LANGUAGE.md) | language features, syntax boundaries and examples |
 | [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md) | conditional compilation, annotations, `defer`, `match`, f-strings |
 | [`docs/SELFHOST.md`](docs/SELFHOST.md) | self-compilation fixpoint, compiler layers and tool services |
@@ -361,6 +408,18 @@ Current development, documentation, packages and tests all live here.
 
 MIT, see [`LICENSE`](LICENSE). Copyright © 2026 Sinter contributors.
 
+## Official website (GitHub Pages)
+
+`site/` is a static, build-free website (Material 3 Expressive design) with a 19-language UI
+(English, 简体中文, 繁體中文, 日本語, 한국어, Deutsch, Français, Español, Português, Русский, Italiano,
+العربية with RTL layout, हिन्दी, Türkçe, Tiếng Việt, ไทย, Bahasa Indonesia, Nederlands, Polski),
+automatic browser-language detection with manual switching, Material 3 dynamic color themes, the
+real WebAssembly Sinter playground with Sinter syntax highlighting and completion (keywords, types,
+locals/params, declarations, std library and extension members, `import` module paths, annotations;
+keyboard navigation and Ctrl+Space), highlighted Learn code blocks, fully localized Learn home and
+language guide pages in all 19 languages (with Arabic RTL and LTR code blocks), installation/language/docs
+sections, and GitHub Actions deployment via `.github/workflows/pages.yml`.
+
 ## Install
 
 ```sh
@@ -369,16 +428,16 @@ PREFIX="$HOME/.sinter" sh install.sh
 
 export PATH="$HOME/.sinter/bin:$PATH"
 export SINTER_HOME="$HOME/.sinter"
-export SINTER_STD="$HOME/.sinter/packages/std/1.8.0"
+export SINTER_STD="$HOME/.sinter/packages/std/1.9.0"
 ```
 
 `install.sh` builds `sinter`, `sinterd`, `sinter-lsp` with `-Oz`/`--opt=z`, strips hosted binaries, and installs every package under `packages/` (`std`, `std-lite`) versioned under `$SINTER_HOME/packages/<name>/<version>`. Only `sinter.toml`, package source, and `LICENSE` are copied; generated artifacts are not. The installed package copy is minified (non-semantic comments and blank lines removed) while this checkout is left untouched; `// @lite`, `// sinterlib`, SPDX and copyright lines are preserved because they carry semantics or licensing information.
 
 Package resolution lives in `src/libs/pkg` and is shared by the compiler, CLI and LSP. `sinter compile --manifest <sinter.toml>` resolves the entry and all dependency include roots itself; `sinter resolve <dir>` prints the same resolution as JSON for editors. `sinter build` shares the same module graph, so analysis and builds cannot drift.
 
-Dynamic libraries are first class. A package with `artifact = "shared"` builds a native shared object (`lib<name>.so` / `lib<name>.dylib` / `<name>.dll`) and publishes `<name>.sinterlib` beside its manifest — a **declaration-only** Sinter module listing exported classes, structs, enums and functions (`bind C fun <name>[<c symbol>](...)`). Consumers just `import <name>`; the compiler records the hit in `<gen>/sinterlibs.txt` and `sinter build` adds `target_link_directories` / `target_link_libraries` / `BUILD_RPATH` automatically.
+Dynamic libraries are first class. A package with `artifact = "shared"` builds a native shared object (`lib<name>.so` / `lib<name>.dylib` / `<name>.dll`) and publishes `<name>.sinterlib` beside its manifest — a **declaration-only** Sinter module listing exported classes, structs, enums and functions (`bind C fun <name>[<c symbol>](...)`). Consumers just `import <name>`. By default the compiler emits same-named C wrappers that resolve symbols lazily with `dlopen`/`dlsym` (`LoadLibraryA`/`GetProcAddress` on Windows), so the executable has no `-l<name>` link flag, `BUILD_RPATH` or `DT_NEEDED` dependency; load failures throw `E_DL_OPEN` and missing symbols throw `E_DL_SYMBOL`. Leading directives `// sinterlib lib=<name>`, `// sinterlib dlopen=<path-or-soname>` / `path=` / `file=` and `// sinterlib link` tune the library name, explicit runtime candidates, or restore link-time binding with `target_link_directories` / `target_link_libraries` / `BUILD_RPATH`.
 
-The same file format binds native (non-Sinter) libraries. A hand-written `m.sinterlib` containing `// sinterlib lib=m` and `bind C fun sqrt(x: f64): f64` makes `import m` link `-lm`; the file name selects the library (`mylib.sinterlib` → `-lmylib`) unless the directive overrides it. A Sinter shared library exports its full public API — classes, structs, enums, constructors, fields and methods — so consumers regenerate a layout-identical C interface and call the library symbols. At run time `std.dl` (`dlOpen` / `dlSym` / `dlClose` / `dlError`, plus `LoadLibraryA` on Windows) loads any native library and casts a resolved symbol with `as (i64) -> i64` before calling it; `std.md5` provides RFC 1321 digests over `ByteArray` and text.
+The same file format binds native (non-Sinter) libraries. A hand-written `m.sinterlib` containing `// sinterlib lib=m` and `bind C fun sqrt(x: f64): f64` loads `libm` at run time by default; add `// sinterlib link` to link `-lm` instead. A Sinter shared library exports its full public API — classes, structs, enums, constructors, fields, methods and module-level `pub var` globals — so consumers regenerate a layout-identical C interface and call the library symbols through the generated wrappers; dlopen-mode globals are transparently proxied by lazy `dlsym` accessors (integers/floats/bools, `str`/`bytes`, value structs and class pointers, with `@export` symbol aliases). At run time `std.dl` (`dlOpen` / `dlSym` / `dlClose` / `dlError`, plus `LoadLibraryA` on Windows) remains available for manual loading and casts; `std.md5` provides RFC 1321 digests over `ByteArray` and text.
 
 ## Android / Termux
 
@@ -402,14 +461,16 @@ covers 32-bit devices.
 
 `site/` 是无需构建步骤的静态网站（M3E / Material 3 风格），包含：
 
-- 7 种语言：en / zh-CN / ja / ko / de / fr / es（不支持繁体中文），自动跟随浏览器语言并可手动切换；
+- 19 种语言：en / zh-CN / zh-TW / ja / ko / de / fr / es / pt / ru / it / ar / hi / tr / vi / th / id / nl / pl；自动跟随浏览器语言（含 zh-TW/Hant 识别与 RTL 阿拉伯语布局）并可手动切换；
 - 使用 Google 官方库：`@material/web`（Material 3 组件）与 `@material/material-color-utilities`
   （动态色调），默认种子色为 Material 蓝，主题自动跟随系统浅色/深色；
 - 在线 Playground：**真实的 Sinter 编译器**（同一套 `compiler` 库：词法、语法、语义与 C 代码生成）
   通过 `src/wasm` 包装后用 `zig cc -target wasm32-wasi` 编译为 WebAssembly，在浏览器内的
   WASI 内存文件系统中挂载用户源码与 `packages/std` 源码，调用 `compiler.emitDir` 生成真正的 C，
-  并原样显示编译器诊断；代码不会离开浏览器。可用 `tool/build_wasm.sh` 重新生成
-  `site/wasm/sinter_wasm.wasm`；
+  并原样显示编译器诊断；代码不会离开浏览器。Playground 编辑器提供 Sinter 语法高亮与补全（关键字/
+  类型/声明与参数/标准库与用户扩展函数/成员访问/import 模块路径/注解，支持键盘与 Ctrl+Space），
+  主页与 Learn 静态代码块也自动高亮；Learn 首页与完整语言指南支持全部 19 种语言切换（含阿拉伯语
+  RTL 与代码块 LTR）；可用 `tool/build_wasm.sh` 重新生成 `site/wasm/sinter_wasm.wasm`；
 - 安装、语言速览与文档入口。
 
 发布使用 **GitHub Actions**：`.github/workflows/pages.yml` 在 `main` 的 `site/**` 变化时

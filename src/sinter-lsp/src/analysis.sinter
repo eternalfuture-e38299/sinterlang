@@ -25,6 +25,8 @@ pub class Target {
     var path: str
     var module: str
     var owner: str
+    var ext: bool
+    var extType: str
     var sig: str
     var typeText: str
     var retType: str
@@ -48,6 +50,8 @@ pub class Target {
         self.path = ""
         self.module = ""
         self.owner = ""
+        self.ext = false
+        self.extType = ""
         self.sig = ""
         self.typeText = ""
         self.retType = ""
@@ -72,7 +76,7 @@ pub fun emptyTarget(): Target => Target()
 pub fun targetFromSym(w: Workspace, si: i64): Target {
     val t = Target()
     if si < 0 { ret t }
-    val s = w.sym(si)
+    val s = w.syms.data[si]
     t.sym = si
     t.name = s.name
     t.kind = s.kind
@@ -80,6 +84,8 @@ pub fun targetFromSym(w: Workspace, si: i64): Target {
     t.path = s.path
     t.module = s.module
     t.owner = s.owner
+    t.ext = s.ext
+    t.extType = s.extType
     t.sig = s.sig
     t.typeText = s.typeText
     t.retType = s.retType
@@ -202,8 +208,8 @@ pub fun enclosingFunction(w: Workspace, d: Doc, line0: i64): i64 {
     var bestSpan: i64 = 0
     var i: i64 = 0
     while i < d.syms.size() {
-        val si = d.syms.get(i)
-        val s = w.sym(si)
+        val si = d.syms.data[i]
+        val s = w.syms.data[si]
         if ((s.kind == SK_FUNCTION || s.kind == SK_METHOD || s.kind == SK_CONSTRUCTOR) && s.line <= line0 && s.endLine >= line0) {
             val span = s.endLine - s.line
             if best < 0 || span < bestSpan {
@@ -222,8 +228,8 @@ pub fun enclosingType(w: Workspace, d: Doc, line0: i64): i64 {
     var bestSpan: i64 = 0
     var i: i64 = 0
     while i < d.syms.size() {
-        val si = d.syms.get(i)
-        val s = w.sym(si)
+        val si = d.syms.data[i]
+        val s = w.syms.data[si]
         if ((s.kind == SK_CLASS || s.kind == SK_STRUCT || s.kind == SK_INTERFACE || s.kind == SK_ENUM) && s.line <= line0 && s.endLine >= line0) {
             val span = s.endLine - s.line
             if best < 0 || span < bestSpan {
@@ -261,7 +267,7 @@ fun addOwnerFields(w: Workspace, owner: str, env: HashMap<str, str>): void {
     if owner.length() == 0 { ret }
     var i = w.firstMember(owner)
     while i >= 0 {
-        val s = w.sym(i)
+        val s = w.syms.data[i]
         if s.alive && (s.kind == SK_FIELD || s.kind == SK_ENUM_MEMBER) {
             if !env.containsKey(s.name) { env.put(s.name, s.typeText) }
         }
@@ -325,7 +331,7 @@ fun scanEnv(w: Workspace, d: Doc, node: i64, env: HashMap<str, str>, fnSym: i64,
 pub fun buildEnv(w: Workspace, d: Doc, fnSym: i64, cursorLine: i64): HashMap<str, str> {
     val env = HashMap<str, str>()
     if fnSym >= 0 {
-        val f = w.sym(fnSym)
+        val f = w.syms.data[fnSym]
         if f.owner.length() > 0 {
             env.put("self", f.owner)
             env.put("this", f.owner)
@@ -350,7 +356,7 @@ pub fun findType(w: Workspace, name: str): i64 {
     if w.headName.containsKey(name) {
         var i = w.headName.get(name)
         while i >= 0 {
-            val s = w.sym(i)
+            val s = w.syms.data[i]
             if s.alive && (s.kind == SK_CLASS || s.kind == SK_STRUCT || s.kind == SK_INTERFACE || s.kind == SK_ENUM) { ret i }
             i = s.nextName
         }
@@ -365,7 +371,7 @@ pub fun findTypeInProject(w: Workspace, name: str, project: str): i64 {
         var i = w.headName.get(name)
         var fallback: i64 = -1
         while i >= 0 {
-            val s = w.sym(i)
+            val s = w.syms.data[i]
             if s.alive && (s.kind == SK_CLASS || s.kind == SK_STRUCT || s.kind == SK_INTERFACE || s.kind == SK_ENUM) {
                 if s.project == project { ret i }
                 if fallback < 0 { fallback = i }
@@ -378,21 +384,20 @@ pub fun findTypeInProject(w: Workspace, name: str, project: str): i64 {
 }
 
 @no_raii
-pub fun findMemberDepth(w: Workspace, owner: str, name: str, depth: i64): i64 {
+fun findMemberScan(w: Workspace, owner: str, name: str, depth: i64, wantExt: bool): i64 {
     if owner.length() == 0 || name.length() == 0 || depth > 12 { ret -1 }
     var i = w.firstMember(owner)
     while i >= 0 {
-        val s = w.sym(i)
-        if s.alive && s.name == name { ret i }
+        val s = w.syms.data[i]
+        if s.alive && s.name == name && s.ext == wantExt { ret i }
         i = s.nextMember
     }
     val ti = findType(w, owner)
     if ti >= 0 {
-        val bases = w.sym(ti).bases
+        val bases = w.syms.data[ti].bases
         var b: i64 = 0
         while b < bases.size() {
-            val bt = baseType(bases.get(b))
-            val r = findMemberDepth(w, bt, name, depth + 1)
+            val r = findMemberScan(w, baseType(bases.get(b)), name, depth + 1, wantExt)
             if r >= 0 { ret r }
             b = b + 1
         }
@@ -401,16 +406,24 @@ pub fun findMemberDepth(w: Workspace, owner: str, name: str, depth: i64): i64 {
 }
 
 @no_raii
+pub fun findMemberDepth(w: Workspace, owner: str, name: str, depth: i64): i64 {
+    if owner.length() == 0 || name.length() == 0 || depth > 12 { ret -1 }
+    val r = findMemberScan(w, owner, name, depth, false)
+    if r >= 0 { ret r }
+    ret findMemberScan(w, owner, name, depth, true)
+}
+
+@no_raii
 pub fun findMember(w: Workspace, owner: str, name: str): i64 =>
     findMemberDepth(w, owner, name, 0)
 
 @no_raii
-fun collectMembers(w: Workspace, owner: str, out: List<i64>, seen: HashMap<str, i64>, depth: i64): void {
+fun collectMembersPass(w: Workspace, owner: str, out: List<i64>, seen: HashMap<str, i64>, depth: i64, wantExt: bool): void {
     if owner.length() == 0 || depth > 12 { ret }
     var i = w.firstMember(owner)
     while i >= 0 {
-        val s = w.sym(i)
-        if s.alive && !seen.containsKey(s.name) {
+        val s = w.syms.data[i]
+        if s.alive && s.ext == wantExt && !seen.containsKey(s.name) {
             seen.put(s.name, 1)
             out.add(i)
         }
@@ -418,10 +431,10 @@ fun collectMembers(w: Workspace, owner: str, out: List<i64>, seen: HashMap<str, 
     }
     val ti = findType(w, owner)
     if ti >= 0 {
-        val bases = w.sym(ti).bases
+        val bases = w.syms.data[ti].bases
         var b: i64 = 0
         while b < bases.size() {
-            collectMembers(w, baseType(bases.get(b)), out, seen, depth + 1)
+            collectMembersPass(w, baseType(bases.get(b)), out, seen, depth + 1, wantExt)
             b = b + 1
         }
     }
@@ -431,8 +444,166 @@ fun collectMembers(w: Workspace, owner: str, out: List<i64>, seen: HashMap<str, 
 pub fun membersOf(w: Workspace, owner: str): List<i64> {
     val out = List<i64>()
     val seen = HashMap<str, i64>()
-    collectMembers(w, owner, out, seen, 0)
+    // Intrinsic members first, extension functions afterwards.
+    collectMembersPass(w, owner, out, seen, 0, false)
+    collectMembersPass(w, owner, out, seen, 0, true)
     ret out
+}
+
+/// All overloads of a member name (including base classes and extensions).
+@no_raii
+fun collectMemberOverloads(w: Workspace, owner: str, name: str, out: List<i64>, seen: HashMap<str, i64>, depth: i64, wantExt: bool): void {
+    if owner.length() == 0 || depth > 12 { ret }
+    var i = w.firstMember(owner)
+    while i >= 0 {
+        val s = w.syms.data[i]
+        if s.alive && s.name == name && s.ext == wantExt {
+            val key = fromInt(i)
+            if !seen.containsKey(key) {
+                seen.put(key, 1)
+                out.add(i)
+            }
+        }
+        i = s.nextMember
+    }
+    val ti = findType(w, owner)
+    if ti >= 0 {
+        val bases = w.syms.data[ti].bases
+        var b: i64 = 0
+        while b < bases.size() {
+            collectMemberOverloads(w, baseType(bases.get(b)), name, out, seen, depth + 1, wantExt)
+            b = b + 1
+        }
+    }
+}
+
+@no_raii
+pub fun memberOverloads(w: Workspace, owner: str, name: str): List<i64> {
+    val out = List<i64>()
+    val seen = HashMap<str, i64>()
+    collectMemberOverloads(w, owner, name, out, seen, 0, false)
+    collectMemberOverloads(w, owner, name, out, seen, 0, true)
+    ret out
+}
+
+/// Top-level overloads visible from `d` (current module, imports, workspace).
+@no_raii
+pub fun functionOverloads(w: Workspace, d: Doc, name: str): List<i64> {
+    val out = List<i64>()
+    val seen = HashMap<str, i64>()
+    if name.length() == 0 || !w.headName.containsKey(name) { ret out }
+    var i = w.headName.get(name)
+    while i >= 0 {
+        val s = w.syms.data[i]
+        if s.alive && s.owner.length() == 0 && s.name == name {
+            val key = fromInt(i)
+            if !seen.containsKey(key) {
+                seen.put(key, 1)
+                out.add(i)
+            }
+        }
+        i = s.nextName
+    }
+    ret out
+}
+
+/// Pick the member overload matching an argument count (`argc < 0` means not
+/// a call).  Intrinsic members are tried before extensions.
+@no_raii
+pub fun findMemberForArgs(w: Workspace, owner: str, name: str, argc: i64): i64 {
+    if argc < 0 { ret findMember(w, owner, name) }
+    val ms = memberOverloads(w, owner, name)
+    var fallback: i64 = -1
+    var i: i64 = 0
+    while i < ms.size() {
+        val si = ms.get(i)
+        val s = w.syms.data[si]
+        if s.kind == SK_FIELD || s.kind == SK_ENUM_MEMBER || s.kind == SK_PROPERTY { ret si }
+        val np = s.params.size()
+        if np == argc { ret si }
+        if np > argc && fallback < 0 { fallback = si }
+        i = i + 1
+    }
+    if fallback >= 0 { ret fallback }
+    if ms.size() > 0 { ret ms.get(0) }
+    ret -1
+}
+
+@no_raii
+pub fun findFunctionForArgs(w: Workspace, d: Doc, name: str, argc: i64): i64 {
+    if argc < 0 { ret findInDoc(w, d, name) }
+    val fs = functionOverloads(w, d, name)
+    var fallback: i64 = -1
+    var i: i64 = 0
+    while i < fs.size() {
+        val si = fs.get(i)
+        val s = w.syms.data[si]
+        if s.kind == SK_FUNCTION || s.kind == SK_METHOD || s.kind == SK_CONSTRUCTOR {
+            val np = s.params.size()
+            if np == argc { ret si }
+            if np > argc && fallback < 0 { fallback = si }
+        }
+        i = i + 1
+    }
+    if fallback >= 0 { ret fallback }
+    ret findInDoc(w, d, name)
+}
+
+/// Argument count of the call whose callee token is under the cursor, or -1
+/// when the token is not followed by an argument list.
+@no_raii
+pub fun callArgCountAt(w: Workspace, d: Doc, line0: i64, charUtf16: i64, name: str): i64 {
+    if name.length() == 0 { ret -1 }
+    var ti = w.tokenAt(d, line0, charUtf16)
+    if ti < 0 { ret -1 }
+    if d.toks.text(ti) != name {
+        // Accept cursors at a token boundary by scanning the line.
+        var k = 0
+        var found: i64 = -1
+        while k < d.toks.size() {
+            if d.toks.line(k) - 1 == line0 && d.toks.text(k) == name && d.toks.kind(k) == TokenKind.Ident { found = k; break }
+            if d.toks.line(k) - 1 > line0 { break }
+            k = k + 1
+        }
+        if found < 0 { ret -1 }
+        ti = found
+    }
+    var j = ti + 1
+    while j < d.toks.size() {
+        val nt = d.toks.text(j)
+        if nt == "(" { break }
+        if nt == "
+" || nt == "
+" || nt.length() == 0 { j = j + 1; continue }
+        ret -1
+    }
+    if j >= d.toks.size() { ret -1 }
+    var depth: i64 = 0
+    var commas: i64 = 0
+    var anyTok = false
+    var k = j + 1
+    while k < d.toks.size() {
+        val t = d.toks.text(k)
+        if t == "(" || t == "[" || t == "{" {
+            if depth == 0 { anyTok = true }
+            depth = depth + 1
+        } else if t == ")" || t == "]" || t == "}" {
+            if depth == 0 && t == ")" {
+                if !anyTok { ret 0 }
+                ret commas + 1
+            }
+            if depth > 0 { depth = depth - 1 }
+        } else if t == "," && depth == 0 {
+            commas = commas + 1
+            anyTok = true
+        } else if t != "
+" && t != "
+" && t.length() > 0 {
+            if depth == 0 { anyTok = true }
+        }
+        k = k + 1
+    }
+    ret -1
 }
 
 @no_raii
@@ -444,8 +615,8 @@ fun findByNamePreferred(w: Workspace, name: str, project: str, module: str): i64
     var moduleHit: i64 = -1
     var fallback: i64 = -1
     while i >= 0 {
-        val s = w.sym(i)
-        if s.alive {
+        val s = w.syms.data[i]
+        if s.alive && s.owner.length() == 0 {
             if fallback < 0 { fallback = i }
             if s.project == project && projectHit < 0 { projectHit = i }
             if s.module == module && moduleHit < 0 { moduleHit = i }
@@ -460,11 +631,11 @@ fun findByNamePreferred(w: Workspace, name: str, project: str, module: str): i64
 @no_raii
 pub fun findInDoc(w: Workspace, d: Doc, name: str): i64 {
     val localMod = w.firstQual(d.module, "", name)
-    if localMod >= 0 && w.sym(localMod).alive { ret localMod }
+    if localMod >= 0 && w.syms.data[localMod].alive { ret localMod }
     var i: i64 = 0
     while i < d.imports.size() {
         val si = w.firstQual(d.imports.get(i), "", name)
-        if si >= 0 && w.sym(si).alive { ret si }
+        if si >= 0 && w.syms.data[si].alive { ret si }
         i = i + 1
     }
     ret findByNamePreferred(w, name, d.project, d.module)
@@ -475,11 +646,11 @@ pub fun findQualified(w: Workspace, d: Doc, prefix: str, name: str): i64 {
     if prefix.length() == 0 { ret findInDoc(w, d, name) }
     if w.moduleExists(prefix) {
         val si = w.firstQual(prefix, "", name)
-        if si >= 0 && w.sym(si).alive { ret si }
+        if si >= 0 && w.syms.data[si].alive { ret si }
     }
     val ti = findTypeInProject(w, baseType(prefix), d.project)
     if ti >= 0 {
-        val m = findMember(w, w.sym(ti).name, name)
+        val m = findMember(w, w.syms.data[ti].name, name)
         if m >= 0 { ret m }
     }
     ret -1
@@ -496,7 +667,7 @@ pub fun typeOfNode(w: Workspace, d: Doc, node: i64, env: HashMap<str, str>, fnSy
         if env.containsKey(name) { ret env.get(name) }
         val si = findInDoc(w, d, name)
         if si >= 0 {
-            val s = w.sym(si)
+            val s = w.syms.data[si]
             if s.kind == SK_CLASS || s.kind == SK_STRUCT || s.kind == SK_INTERFACE || s.kind == SK_ENUM { ret cloneText(s.name) }
             if s.kind == SK_FUNCTION || s.kind == SK_METHOD || s.kind == SK_CONSTRUCTOR { ret cloneText(s.retType) }
             ret cloneText(s.typeText)
@@ -504,7 +675,7 @@ pub fun typeOfNode(w: Workspace, d: Doc, node: i64, env: HashMap<str, str>, fnSy
         ret ""
     }
     if k == NodeKind.ThisExpr {
-        if fnSym >= 0 { ret cloneText(w.sym(fnSym).owner) }
+        if fnSym >= 0 { ret cloneText(w.syms.data[fnSym].owner) }
         ret ""
     }
     if k == NodeKind.Member {
@@ -516,7 +687,7 @@ pub fun typeOfNode(w: Workspace, d: Doc, node: i64, env: HashMap<str, str>, fnSy
             m = findQualified(w, d, d.ast.text(recv), d.ast.text(node))
         }
         if m >= 0 {
-            val s = w.sym(m)
+            val s = w.syms.data[m]
             if s.kind == SK_CONSTRUCTOR { ret cloneText(s.owner) }
             if s.retType.length() > 0 && (s.kind == SK_METHOD || s.kind == SK_FUNCTION) { ret cloneText(s.retType) }
             ret cloneText(s.typeText)
@@ -529,9 +700,14 @@ pub fun typeOfNode(w: Workspace, d: Doc, node: i64, env: HashMap<str, str>, fnSy
         val ck = d.ast.kind(callee)
         if ck == NodeKind.IdentExpr {
             val name = d.ast.text(callee)
-            val si = findInDoc(w, d, name)
+            val argc = d.ast.size(node) - 1
+            var si = findFunctionForArgs(w, d, name, argc)
+            if si < 0 && fnSym >= 0 {
+                val owner = w.syms.data[fnSym].owner
+                if owner.length() > 0 { si = findMemberForArgs(w, owner, name, argc) }
+            }
             if si >= 0 {
-                val s = w.sym(si)
+                val s = w.syms.data[si]
                 if s.kind == SK_CLASS || s.kind == SK_STRUCT || s.kind == SK_INTERFACE { ret cloneText(s.name) }
                 ret cloneText(s.retType)
             }
@@ -541,12 +717,13 @@ pub fun typeOfNode(w: Workspace, d: Doc, node: i64, env: HashMap<str, str>, fnSy
             if d.ast.size(callee) == 0 { ret "" }
             val recv = d.ast.child(callee, 0)
             val owner = baseType(typeOfNode(w, d, recv, env, fnSym, depth + 1))
-            var m = findMember(w, owner, d.ast.text(callee))
+            val argc = d.ast.size(node) - 1
+            var m = findMemberForArgs(w, owner, d.ast.text(callee), argc)
             if m < 0 && d.ast.kind(recv) == NodeKind.IdentExpr {
                 m = findQualified(w, d, d.ast.text(recv), d.ast.text(callee))
             }
             if m >= 0 {
-                val s = w.sym(m)
+                val s = w.syms.data[m]
                 if s.kind == SK_CONSTRUCTOR { ret cloneText(s.owner) }
                 if s.kind == SK_CLASS || s.kind == SK_STRUCT || s.kind == SK_INTERFACE || s.kind == SK_ENUM { ret cloneText(s.name) }
                 ret cloneText(s.retType)
@@ -628,7 +805,7 @@ pub fun localsOf(w: Workspace, d: Doc, fn: i64, cursorLine: i64): List<Target> {
     val out = List<Target>()
     if fn < 0 { ret out }
     val seen = HashMap<str, i64>()
-    val f = w.sym(fn)
+    val f = w.syms.data[fn]
     val env = buildEnv(w, d, fn, cursorLine)
     val stack = List<i64>()
     stack.add(f.node)
@@ -668,20 +845,31 @@ pub fun resolveTarget(w: Workspace, d: Doc, line0: i64, charUtf16: i64): Target 
     if node >= 0 && d.ast.kind(node) == NodeKind.Member {
         if d.ast.size(node) > 0 {
             val owner = baseType(typeOfNode(w, d, d.ast.child(node, 0), env, fn, 0))
-            val m = findMember(w, owner, name)
+            val argc = callArgCountAt(w, d, line0, charUtf16, name)
+            val m = findMemberForArgs(w, owner, name, argc)
             if m >= 0 { ret targetFromSym(w, m) }
         }
     }
 
     if env.containsKey(name) {
         if fn >= 0 {
-            val fnNode = w.sym(fn).node
+            val fnNode = w.syms.data[fn].node
             val ln = findLocalDecl(d, fnNode, name, line0)
-            if ln >= 0 { ret targetFromLocal(w, d, w.docIndex(d.uri), ln, name, w.sym(fn).endLine, env.getOr(name, "")) }
+            if ln >= 0 { ret targetFromLocal(w, d, w.docIndex(d.uri), ln, name, w.syms.data[fn].endLine, env.getOr(name, "")) }
         }
     }
 
-    val si = findInDoc(w, d, name)
+    if fn >= 0 {
+        val fowner = w.syms.data[fn].owner
+        if fowner.length() > 0 {
+            val argc = callArgCountAt(w, d, line0, charUtf16, name)
+            val mm = findMemberForArgs(w, fowner, name, argc)
+            if mm >= 0 { ret targetFromSym(w, mm) }
+        }
+    }
+
+    val argcAll = callArgCountAt(w, d, line0, charUtf16, name)
+    val si = findFunctionForArgs(w, d, name, argcAll)
     if si >= 0 { ret targetFromSym(w, si) }
 
     // Qualified name: `module.name` or `Type.member` (cursor on the tail).
@@ -731,7 +919,7 @@ pub class IssueList {
         it.severity = severity
         it.code = cloneText(code)
         it.message = cloneText(msg)
-        self.items.add(it)
+        self.items.addRaw(it)
     }
     @no_raii
     pub fun size(): i64 => self.items.size()
@@ -773,6 +961,8 @@ fun checkNodeTypes(w: Workspace, d: Doc, il: IssueList, seen: HashMap<str, i64>,
     } else if k == NodeKind.Fun {
         val rt = d.ast.auxText(node)
         if rt.length() > 0 { checkType(w, d, il, seen, tparams, rt, line, col) }
+        val er = d.ast.extOf(node)
+        if er.length() > 0 { checkType(w, d, il, seen, tparams, er, line, col) }
     } else if k == NodeKind.Class {
         val bases = splitBases(d.ast.extOf(node))
         var i: i64 = 0
@@ -893,8 +1083,8 @@ pub fun analyze(w: Workspace, d: Doc): IssueList {
     // Duplicate type-like declarations in one module/owner.
     i = 0
     while i < d.syms.size() {
-        val si = d.syms.get(i)
-        val s = w.sym(si)
+        val si = d.syms.data[i]
+        val s = w.syms.data[si]
         if s.kind == SK_CLASS || s.kind == SK_STRUCT || s.kind == SK_INTERFACE || s.kind == SK_ENUM || s.kind == SK_FIELD || s.kind == SK_CONSTANT {
             val key = "dup:" + s.module + "|" + s.owner + "|" + s.name + "|" + fromInt(s.kind)
             if seen.containsKey(key) {
@@ -927,8 +1117,8 @@ pub fun analyze(w: Workspace, d: Doc): IssueList {
 
     i = 0
     while i < d.syms.size() {
-        val si = d.syms.get(i)
-        val s = w.sym(si)
+        val si = d.syms.data[i]
+        val s = w.syms.data[si]
         if s.kind == SK_FUNCTION || s.kind == SK_METHOD || s.kind == SK_CONSTRUCTOR {
             val env = buildEnv(w, d, si, s.endLine)
             checkMembers(w, d, il, seen, s.node, si, env, 0)

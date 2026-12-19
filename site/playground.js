@@ -1,5 +1,6 @@
 // Playground: drives the real Sinter compiler (WebAssembly) from the page.
 import { compileSinter, warmCompiler } from './compiler.js';
+import { attachSinterEditor } from './sinter-syntax.js';
 
 const EXAMPLES = {
   hello: {
@@ -348,6 +349,7 @@ export function initPlayground(translate) {
   const diagnostics = document.getElementById('diagnostics');
   const status = document.getElementById('status');
   const outputTabs = document.getElementById('output-tabs');
+  const editorControl = editor ? attachSinterEditor(editor) : null;
 
   // Examples. Rebuilt whenever the interface language changes.
   function fillExamples() {
@@ -373,10 +375,14 @@ export function initPlayground(translate) {
     exampleSelect.addEventListener('change', () => {
       currentExample = exampleSelect.value;
       editor.value = EXAMPLES[currentExample].source;
+      if (editorControl) editorControl.refresh();
       runCompile();
     });
   }
-  if (editor) editor.value = EXAMPLES[currentExample].source;
+  if (editor) {
+    editor.value = EXAMPLES[currentExample].source;
+    if (editorControl) editorControl.refresh();
+  }
 
   // Output tabs.
   function selectTab(index) {

@@ -87,6 +87,19 @@ pub class CProject {
         self.targets.add(t)
         ret t
     }
+
+    @no_raii
+    fun saveTarget(t: CTarget): void {
+        var i: i64 = 0
+        while i < self.targets.size() {
+            if self.targets.get(i).name == t.name {
+                self.targets.set(i, t)
+                ret
+            }
+            i = i + 1
+        }
+        self.targets.add(t)
+    }
 }
 
 @no_raii
@@ -241,6 +254,7 @@ fun command(p: CProject, name: str, args: List<str>): void {
             if a == "SHARED" || a == "MODULE" || a == "OBJECT" { t.kind = lowerText(a) }
             i = i + 1
         }
+        p.saveTarget(t)
         ret
     }
     if name == "add_subdirectory" {
@@ -261,6 +275,7 @@ fun command(p: CProject, name: str, args: List<str>): void {
             if isLinkFlag(a) { addUnique(t.includes, resolve(p, a)); addUnique(p.includes, resolve(p, a)) }
             i = i + 1
         }
+        p.saveTarget(t)
         ret
     }
     if name == "link_libraries" {
@@ -280,6 +295,7 @@ fun command(p: CProject, name: str, args: List<str>): void {
             if isLinkFlag(a) { addUnique(t.libs, a); addUnique(p.libs, a) }
             i = i + 1
         }
+        p.saveTarget(t)
         ret
     }
     if name == "add_definitions" || name == "target_compile_definitions" {

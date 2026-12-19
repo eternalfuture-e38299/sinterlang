@@ -1,0 +1,2 @@
+>=1|sinter_string_assign(&v_s,
+>=1|sinter_string_assign(&(v_n->name),

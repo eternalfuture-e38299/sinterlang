@@ -1,0 +1,45 @@
+module helper_exact
+import std
+import std.box
+
+class Foo {
+    var x: i64 = 0
+    Foo(v: i64) { self.x = v }
+    fun toString(): str => "foo" + fromInt(self.x)
+}
+class Bar {
+    var y: i64 = 0
+    Bar(v: i64) { self.y = v }
+}
+class OnlyName {
+    var q: i64 = 0
+    OnlyName(v: i64) { self.q = v }
+}
+@derive(Eq, Hash, Ord)
+class Rec(val a: i64) { }
+enum Color { red, blue }
+enum Payload(val n: i64, val t: str) { A(1, "a"), B(2, "b") }
+
+fun show<T>(v: T): str => "${v}"
+
+fun main(): void {
+    val f = Foo(3)
+    val b = Bar(4)
+    val o = OnlyName(5)
+    println(show<Foo>(f))
+    println(show<Bar>(b))
+    eprintln("${f}")
+    val bx = Box<Foo>(f)
+    val bb = Box<Bar>(b)
+    println(bx.describe())
+    println(bb.describe())
+    println(typeName(o))
+    println(typeName(f))
+    println(typeName(Color.red))
+    val r = Rec(1)
+    println(r.hash() == Rec(2).hash() ? "hash-diff" : "hash-same")
+    println(r.compare(Rec(2)))
+    println(r == Rec(1))
+    println("${b}")
+    println("${Payload.A}")
+}

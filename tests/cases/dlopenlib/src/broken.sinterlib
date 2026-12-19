@@ -1,0 +1,4 @@
+// sinterlib dlopen lib=mlib
+module broken
+
+bind C fun missing[missing_symbol](x: i64): i64

@@ -1,1 +1,6 @@
-10
+PANEL a 3
+ITEM x
+PANEL b 1
+ITEM y
+PANEL c 2
+ITEM z

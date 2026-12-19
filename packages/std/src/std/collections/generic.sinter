@@ -266,9 +266,13 @@ embed C header {
 
     static void sinter_gen_sb_put(sinter_gen_sb* b, const char* s, int64_t n) {
         if (!b || n <= 0) return;
+        if (n > 0x7fffffffffffffffLL - b->n - 1) return;
         if (b->n + n + 1 > b->cap) {
             int64_t nc = b->cap ? b->cap : 32;
-            while (nc < b->n + n + 1) nc *= 2;
+            while (nc < b->n + n + 1) {
+                if (nc > 0x3fffffffffffffffLL) { nc = b->n + n + 1; break; }
+                nc *= 2;
+            }
             char* np = (char*)realloc(b->p, (std_gen_size_t)nc);
             if (!np) return;
             b->p = np;
@@ -298,11 +302,18 @@ embed C header {
 
     static inline sinter_string sinter_gen_sb_finish(uint8_t* h) {
         sinter_gen_sb* b = (sinter_gen_sb*)h;
-        sinter_string out = sinter_string_from_buf(b && b->p ? b->p : "", b ? b->n : 0);
-        if (b) {
+        if (!b) return sinter_string_from_literal("", 0);
+        if (!b->p || b->n <= 0) {
             free(b->p);
             free(b);
+            return sinter_string_from_literal("", 0);
         }
+        sinter_string out;
+        out.data = b->p;
+        out.len = b->n;
+        out.cap = b->cap;
+        out.owned = 1;
+        free(b);
         return out;
     }
 

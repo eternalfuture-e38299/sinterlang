@@ -1,0 +1,32 @@
+module value_hooks
+import std
+
+var calls: i64 = 0
+
+struct Duo(val x: i64) {
+    Duo(o: Duo) { calls = calls + 1; self.x = o.x * 2 }
+}
+
+struct Tri(val x: i64) {
+    fun copy(): Tri { calls = calls + 10; ret Tri(self.x + 1) }
+    fun move(): Tri { calls = calls + 100; ret Tri(self.x + 2) }
+}
+
+fun main(): void {
+    val a = Duo(3)
+    val b = a
+    println("${a.x} ${b.x} ${calls}")
+    val c = Tri(4)
+    val d = c
+    println("${c.x} ${d.x} ${calls}")
+    val e = c.copy()
+    println("${e.x} ${calls}")
+    val f = move(c)
+    println("${f.x} ${calls}")
+    var h = Duo(1)
+    h = a
+    println("${h.x} ${calls}")
+    var i = Tri(1)
+    i = c
+    println("${i.x} ${calls}")
+}
